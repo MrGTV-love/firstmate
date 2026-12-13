@@ -18,32 +18,15 @@ SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 DEFAULT_ROOT="$(cd "$SELF_DIR/.." && pwd -P)"
 export FM_PREFLIGHT_DEFAULT_ROOT="$DEFAULT_ROOT"
 
-exec python3 -I - "$@" <<'PY'
+exec python3 -B -I - "$@" <<'PY'
 from __future__ import annotations
 
-import errno
-import hashlib
-import json
-import os
-import re
-import stat
-import subprocess
-import sys
-import tempfile
+import concurrent.futures, contextlib, errno, hashlib, importlib.util, io, json, os, re, stat, subprocess, sys, tempfile
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 LABEL_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
-LINT_POLICY_FILES = {
-    ".shellcheckrc",
-    "bin/fm-lint.sh",
-    "bin/fm-lint-cache.pl",
-    "bin/fm-lint-workflows.sh",
-    "bin/fm-tools-lib.sh",
-    "bin/fm-tools.tsv",
-    "bin/fm-test-fixed-waits.py",
-    "bin/fm-duration.py",
-}
+LINT_POLICY_FILES = {".shellcheckrc", "bin/fm-lint.sh", "bin/fm-lint-cache.pl", "bin/fm-lint-workflows.sh", "bin/fm-tools-lib.sh", "bin/fm-tools.tsv", "bin/fm-test-fixed-waits.py", "bin/fm-duration.py"}
 
 
 class PreflightError(Exception):
@@ -70,6 +53,8 @@ def resolve_root(raw_root: Optional[str]) -> str:
     cand = os.path.abspath(raw_root or os.environ.get("FM_PREFLIGHT_DEFAULT_ROOT", "."))
     if not os.path.isdir(cand):
         raise PreflightError(f"fm-preflight: root directory does not exist: {cand}", 2)
+    if os.path.exists(os.path.join(cand, ".git")):
+        return os.path.realpath(cand)
     top = git_run(cand, "rev-parse", "--show-toplevel")
     if top.returncode != 0 or not top.stdout.strip():
         raise PreflightError(f"fm-preflight: not a git work tree: {cand}", 2)
@@ -185,11 +170,66 @@ def hash_worktree_entry(root: str, rel: str) -> str:
         os.close(fd)
 
 
-SPECIAL_SCAN_DIRS = ("bin", "tests", "ci", "scripts", ".claude", ".codex", ".cursor", ".dsh", ".grok", ".omp", ".opencode", ".pi", ".agents")
+def git_unignored_subset(root: str, rel_paths: Sequence[str]) -> Set[str]:
+    if not rel_paths:
+        return set()
+    proc = subprocess.run(
+        ["git", "-C", root, "check-ignore", "-z", "--stdin"],
+        input=b"\0".join(p.encode("utf-8", "surrogateescape") for p in rel_paths) + b"\0",
+        capture_output=True,
+    )
+    ignored = {raw.decode("utf-8", "surrogateescape") for raw in proc.stdout.split(b"\x00") if raw}
+    return {p for p in rel_paths if p not in ignored}
+
+
+def find_worktree_special_files(root: str, known_paths: Set[str]) -> Set[str]:
+    known_dirs: Set[str] = {""}
+    for p in known_paths:
+        idx = p.find("/")
+        while idx != -1:
+            known_dirs.add(p[:idx])
+            idx = p.find("/", idx + 1)
+    frontier: List[str] = [""]
+    special_candidates: List[str] = []
+    while frontier:
+        unknown_dirs: List[str] = []
+        next_frontier: List[str] = []
+        for rel_dir in frontier:
+            abs_dir = root if not rel_dir else os.path.join(root, rel_dir)
+            try:
+                it = os.scandir(abs_dir)
+            except OSError:
+                continue
+            with it:
+                for entry in it:
+                    if entry.name == ".git":
+                        continue
+                    rel = entry.name if not rel_dir else f"{rel_dir}/{entry.name}"
+                    try:
+                        st_mode = entry.stat(follow_symlinks=False).st_mode
+                    except OSError:
+                        continue
+                    if stat.S_ISLNK(st_mode) or stat.S_ISREG(st_mode):
+                        continue
+                    if stat.S_ISDIR(st_mode):
+                        if rel in known_dirs:
+                            next_frontier.append(rel)
+                        else:
+                            unknown_dirs.append(rel)
+                    else:
+                        special_candidates.append(rel)
+        if unknown_dirs:
+            next_frontier.extend(sorted(git_unignored_subset(root, unknown_dirs)))
+        frontier = next_frontier
+    return git_unignored_subset(root, special_candidates)
 
 
 def list_worktree_paths(root: str, merge_base: str, excluded_rel_prefix: Optional[str]) -> Tuple[List[str], Set[str], Dict[str, str]]:
-    staged = git_run(root, "ls-files", "--stage", "-z", text=False)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+        f_staged = ex.submit(git_run, root, "ls-files", "--stage", "-z", text=False)
+        f_st = ex.submit(git_run, root, "status", "--porcelain=v1", "-z", "--untracked-files=all", text=False)
+        f_mb = ex.submit(git_run, root, "diff", "--name-only", "--no-renames", "-z", merge_base, "--", text=False)
+        staged, st, mb_diff = f_staged.result(), f_st.result(), f_mb.result()
     if staged.returncode != 0:
         raise PreflightError("fm-preflight: git ls-files --stage failed", 1)
     index_entries: Dict[str, str] = {}
@@ -205,7 +245,6 @@ def list_worktree_paths(root: str, merge_base: str, excluded_rel_prefix: Optiona
             index_entries[p] = f"idx:{parts[0]}:{parts[1]}"
     changed: Set[str] = set()
     wt_dirty: Set[str] = set()
-    st = git_run(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", text=False)
     if st.returncode == 0:
         items = st.stdout.split(b"\x00")
         idx = 0
@@ -222,29 +261,13 @@ def list_worktree_paths(root: str, merge_base: str, excluded_rel_prefix: Optiona
                     orig = items[idx].decode("utf-8", "surrogateescape")
                     changed.add(orig); wt_dirty.add(orig); all_paths.add(orig)
                 idx += 1
-    mb_diff = git_run(root, "diff", "--name-only", "--no-renames", "-z", merge_base, "--", text=False)
     if mb_diff.returncode == 0:
         for raw in mb_diff.stdout.split(b"\x00"):
             if raw:
                 p = raw.decode("utf-8", "surrogateescape")
                 changed.add(p); all_paths.add(p)
-    # git ls-files omits untracked FIFOs/sockets/devices; detect non-regular special files in governed trees.
-    for sdir in SPECIAL_SCAN_DIRS:
-        top_d = os.path.join(root, sdir)
-        if not os.path.isdir(top_d) or os.path.islink(top_d):
-            continue
-        for dp, dnames, fnames in os.walk(top_d):
-            dnames[:] = [d for d in dnames if d not in (".git", "node_modules", "__pycache__")]
-            for fn in fnames:
-                full = os.path.join(dp, fn)
-                try:
-                    m = os.lstat(full).st_mode
-                except OSError:
-                    continue
-                if not (stat.S_ISREG(m) or stat.S_ISLNK(m) or stat.S_ISDIR(m)):
-                    rel = os.path.relpath(full, root).replace(os.sep, "/")
-                    if git_run(root, "check-ignore", "-q", rel).returncode != 0:
-                        all_paths.add(rel); changed.add(rel); wt_dirty.add(rel)
+    for rel in find_worktree_special_files(root, all_paths):
+        all_paths.add(rel); changed.add(rel); wt_dirty.add(rel)
     for dp in wt_dirty:
         index_entries.pop(dp, None)
     if excluded_rel_prefix:
@@ -381,129 +404,174 @@ def check_working_tree_ratchet(root: str, merge_base: str, changed: Set[str]) ->
     return problems
 
 
+VALID_GUARD_LAYERS = {"ci-static", "git-hook", "runtime-block", "runtime-warn-after-write", "supervision", "audit-only"}
+EXEC_RES = (re.compile(r"(^|[\s`\"'(])(bin|scripts|tests)/[A-Za-z0-9._/-]+"), re.compile(r"`[^`\r\n]+`"), re.compile(r"(^|[ \t(])env -u "), re.compile(r"(^|[ \t(])git [a-z]"), re.compile(r"FM_[A-Z_]+="))
+REMEDY_TOK_RE = re.compile(r"^(bin|scripts|tests|docs|\.agents|\.github)/[A-Za-z0-9._/-]+$")
+
+
+def validate_touched_guards_r1_r9(root: str, reg: dict, touched_ids: Sequence[str]) -> List[str]:
+    tset, errs, retired_ids = set(touched_ids), [], set()
+    ret_path = os.path.join(root, "docs", "guards", "retired.json")
+    if os.path.isfile(ret_path):
+        try:
+            rrows = json.loads(Path(ret_path).read_text(encoding="utf-8-sig"))
+            for row in (rrows.values() if isinstance(rrows, dict) else rrows if isinstance(rrows, list) else []):
+                if isinstance(row, dict) and isinstance(row.get("id"), str):
+                    retired_ids.add(row["id"])
+        except Exception as exc:
+            errs.append(f"retired.json invalid: {exc}")
+    for entry in reg.get("guards", []):
+        if not isinstance(entry, dict) or entry.get("id") not in tset:
+            continue
+        gid = str(entry["id"])
+        if gid in retired_ids:
+            errs.append(f"VIOLATION R1 {gid}: retired guard is still registered")
+        if entry.get("layer") not in VALID_GUARD_LAYERS:
+            errs.append(f"VIOLATION R4 {gid}: unknown layer '{entry.get('layer')}'")
+        if not entry.get("invariant"):
+            errs.append(f"VIOLATION R1 {gid}: invariant is empty")
+        if not entry.get("source") or not entry.get("trigger"):
+            errs.append(f"VIOLATION R3 {gid}: source or trigger is empty")
+        if entry.get("proxy") is True and not entry.get("proxy_reason"):
+            errs.append(f"VIOLATION R3 {gid}: proxy source with no proxy_reason")
+        if entry.get("decision") not in ("deny", "warn", "allow"):
+            errs.append(f"VIOLATION R4 {gid}: invalid decision '{entry.get('decision')}'")
+        if entry.get("fail_direction") not in ("closed", "open"):
+            errs.append(f"VIOLATION R4 {gid}: invalid fail_direction '{entry.get('fail_direction')}'")
+        rem = str(entry.get("remedy") or "")
+        if not rem or not any(p.search(ln) for ln in rem.split("\n") for p in EXEC_RES):
+            errs.append(f"VIOLATION R2 {gid}: remedy missing executable token")
+        for tok in re.split(r'[\s()`",;]+', rem):
+            tok = tok.rstrip(".,;:")
+            if tok and REMEDY_TOK_RE.match(tok) and not os.path.exists(os.path.join(root, tok)):
+                errs.append(f"VIOLATION R2 {gid}: remedy names missing '{tok}'")
+        braw = entry.get("budget")
+        if isinstance(braw, bool) or not isinstance(braw, int) or braw < 1 or (braw > 3 and not entry.get("budget_reason")):
+            errs.append(f"VIOLATION R5 {gid}: invalid budget '{braw}'")
+        if entry.get("layer") == "runtime-warn-after-write" and not entry.get("precheck_gap"):
+            errs.append(f"VIOLATION R6 {gid}: post-write guard with no precheck_gap")
+        owner = str(entry.get("owner") or "")
+        if not owner:
+            errs.append(f"VIOLATION R7 {gid}: owner is empty")
+        for part in re.split(r"[,+]", owner):
+            f = part.strip()
+            if f and not os.path.exists(os.path.join(root, f)):
+                errs.append(f"VIOLATION R7 {gid}: nonexistent owner file {f}")
+        titems = [p.strip() for p in str(entry.get("test") or "").split(",") if p.strip()]
+        if not titems or any(not os.path.exists(os.path.join(root, t)) for t in titems):
+            errs.append(f"VIOLATION R7 {gid}: missing or nonexistent test file")
+        if not entry.get("telemetry"):
+            errs.append(f"VIOLATION R8 {gid}: telemetry is empty")
+        for ex in (entry.get("exemptions").values() if isinstance(entry.get("exemptions"), dict) else (entry.get("exemptions") or [])):
+            if not isinstance(ex, dict) or not ex.get("case") or not ex.get("derivation") or not ex.get("demotion"):
+                errs.append(f"VIOLATION R9 {gid}: incomplete exemption")
+    return errs
+
+
+def check_guard_sites_and_registry(root: str, merge_base: str, changed: Set[str]) -> List[str]:
+    reg_path, sites_py, guard_lint_sh = os.path.join(root, "docs", "guards", "registry.json"), os.path.join(root, "bin", "fm-guard-sites.py"), os.path.join(root, "bin", "fm-guard-lint.sh")
+    if not (os.path.isfile(reg_path) and os.path.isfile(sites_py)):
+        return []
+    sites_problems: List[str] = []
+    try:
+        reg = json.loads(Path(reg_path).read_text(encoding="utf-8"))
+        if not isinstance(reg, dict) or not isinstance(reg.get("guards"), list):
+            raise ValueError("missing guards array")
+    except Exception as exc:
+        return [f"registry.json invalid: {exc}"]
+    touched_ids, touched_site_files = touched_guard_ids(root, merge_base, reg)
+    if touched_ids:
+        sites_problems.extend(validate_touched_guards_r1_r9(root, reg, touched_ids))
+    scan_candidates = sorted(p for p in (changed | touched_site_files) if os.path.isfile(os.path.join(root, p)) and not p.startswith("tests/"))
+    with tempfile.TemporaryDirectory(prefix="fm-preflight-") as tmpd:
+        only_f, frag_f = os.path.join(tmpd, "only.txt"), os.path.join(tmpd, "fragile.txt")
+        Path(only_f).write_text("\n".join(scan_candidates) + ("\n" if scan_candidates else ""), encoding="utf-8")
+        Path(frag_f).write_text("\n".join(touched_ids) + ("\n" if touched_ids else ""), encoding="utf-8")
+        sres = subprocess.run([sys.executable, sites_py, "--root", root, "--registry", reg_path, "--only-files", only_f, "--touched-since", merge_base, "--check-fragile-guards", frag_f], capture_output=True, text=True)
+        if sres.returncode != 0:
+            sites_problems.append(f"fm-guard-sites.py failed (exit {sres.returncode}): {sres.stderr.strip()}")
+        else:
+            sdoc = json.loads(sres.stdout)
+            allow_s1: Set[str] = set()
+            allow_path = os.path.join(root, "docs", "guards", "lint-allowlist.json")
+            if os.path.isfile(allow_path):
+                try:
+                    for row in json.loads(Path(allow_path).read_text(encoding="utf-8")).get("allowed") or []:
+                        if isinstance(row, dict) and row.get("rule") == "S1" and isinstance(row.get("id"), str):
+                            allow_s1.add(row["id"])
+                except ValueError:
+                    pass
+            for site in sdoc.get("sites", []):
+                if site.get("entry") is None and (site.get("touched") or site.get("key", "") not in allow_s1):
+                    sites_problems.append(f"VIOLATION S1 {site.get('key', '')}: {site.get('file')}:{site.get('line')} [{site.get('sig')}] unmapped site")
+            for err in sdoc.get("errors", []):
+                sites_problems.append(f"VIOLATION {err.get('rule')} {err.get('id')}: {err.get('message')}")
+            if ("docs/guards/lint-allowlist.json" in changed or "docs/guards/retired.json" in changed) and os.path.isfile(guard_lint_sh):
+                gl = subprocess.run(["bash", guard_lint_sh, "--root", root, "--mode", "new-or-touched", "--base", merge_base], capture_output=True, text=True)
+                if gl.returncode != 0:
+                    sites_problems.append((gl.stdout + "\n" + gl.stderr).strip())
+    # FM_DECISION_D5_PREFLIGHT_SITES
+    return sites_problems
+
+
+def check_bash_syntax(root: str, changed: Set[str]) -> List[str]:
+    errs: List[str] = []
+    for rel in sorted(p for p in changed if p.endswith(".sh") and os.path.isfile(os.path.join(root, p)) and not os.path.islink(os.path.join(root, p))):
+        bn = subprocess.run(["bash", "-n", os.path.join(root, rel)], capture_output=True, text=True)
+        if bn.returncode != 0:
+            errs.append(f"bash -n syntax failure ({rel}):\n{bn.stderr.strip()}")
+    return errs
+
+
+def run_inproc_py_linters(tasks: Sequence[Tuple[str, str, List[str]]]) -> List[str]:
+    errs: List[str] = []
+    for mod_name, sp, argv in tasks:
+        spec = importlib.util.spec_from_file_location(mod_name, sp)
+        if spec is None or spec.loader is None:
+            r = subprocess.run([sys.executable, sp, *argv], capture_output=True, text=True)
+            if r.returncode != 0:
+                errs.append(f"{os.path.basename(sp)} failed:\n{(r.stdout + r.stderr).strip()}")
+            continue
+        mod, buf_out, buf_err = importlib.util.module_from_spec(spec), io.StringIO(), io.StringIO()
+        rc = 0
+        with contextlib.redirect_stdout(buf_out), contextlib.redirect_stderr(buf_err):
+            try:
+                spec.loader.exec_module(mod)
+                rc = int(mod.main(argv) or 0)
+            except SystemExit as exc:
+                rc = exc.code if isinstance(exc.code, int) else (1 if exc.code else 0)
+        if rc != 0:
+            errs.append(f"{os.path.basename(sp)} failed:\n{(buf_out.getvalue() + buf_err.getvalue()).strip()}")
+    return errs
+
+
 def run_preflight_checks(root: str, base_ref: str, merge_base: str) -> Tuple[bool, str, str, List[str]]:
     code_sha, lint_sha, changed = compute_closures(root, merge_base)
     problems: List[str] = []
-
-    # 1. Registry JSON + fast touched-file S1/S2/S3 refusal-site and R1-R9 validation
-    reg_path = os.path.join(root, "docs", "guards", "registry.json")
-    sites_py = os.path.join(root, "bin", "fm-guard-sites.py")
-    guard_lint_sh = os.path.join(root, "bin", "fm-guard-lint.sh")
-    if os.path.isfile(reg_path) and os.path.isfile(sites_py):
-        try:
-            reg = json.loads(Path(reg_path).read_text(encoding="utf-8"))
-            if not isinstance(reg, dict) or not isinstance(reg.get("guards"), list):
-                raise ValueError("missing guards array")
-        except Exception as exc:
-            problems.append(f"registry.json invalid: {exc}")
-            reg = {"guards": []}
-        touched_ids, touched_site_files = touched_guard_ids(root, merge_base, reg)
-        scan_candidates = sorted(
-            p for p in (changed | touched_site_files)
-            if os.path.isfile(os.path.join(root, p)) and not p.startswith("tests/")
-        )
-        sites_problems: List[str] = []
-        with tempfile.TemporaryDirectory(prefix="fm-preflight-") as tmpd:
-            only_file = os.path.join(tmpd, "only.txt")
-            frag_file = os.path.join(tmpd, "fragile.txt")
-            sites_json = os.path.join(tmpd, "sites.json")
-            Path(only_file).write_text("\n".join(scan_candidates) + ("\n" if scan_candidates else ""), encoding="utf-8")
-            Path(frag_file).write_text("\n".join(touched_ids) + ("\n" if touched_ids else ""), encoding="utf-8")
-            cmd = [
-                sys.executable,
-                sites_py,
-                "--root",
-                root,
-                "--registry",
-                reg_path,
-                "--only-files",
-                only_file,
-                "--touched-since",
-                merge_base,
-                "--check-fragile-guards",
-                frag_file,
-            ]
-            sres = subprocess.run(cmd, capture_output=True, text=True)
-            if sres.returncode != 0:
-                sites_problems.append(f"fm-guard-sites.py failed (exit {sres.returncode}): {sres.stderr.strip()}")
-            else:
-                Path(sites_json).write_text(sres.stdout, encoding="utf-8")
-                sdoc = json.loads(sres.stdout)
-                allow_s1: Set[str] = set()
-                allow_path = os.path.join(root, "docs", "guards", "lint-allowlist.json")
-                if os.path.isfile(allow_path):
-                    try:
-                        adoc = json.loads(Path(allow_path).read_text(encoding="utf-8"))
-                        for row in adoc.get("allowed") or []:
-                            if isinstance(row, dict) and row.get("rule") == "S1" and isinstance(row.get("id"), str):
-                                allow_s1.add(row["id"])
-                    except ValueError:
-                        pass
-                for site in sdoc.get("sites", []):
-                    if site.get("entry") is None:
-                        skey = site.get("key", "")
-                        if site.get("touched") or skey not in allow_s1:
-                            sites_problems.append(
-                                f"VIOLATION S1 {skey}: {site.get('file')}:{site.get('line')} [{site.get('sig')}] unmapped site"
-                            )
-                for err in sdoc.get("errors", []):
-                    sites_problems.append(f"VIOLATION {err.get('rule')} {err.get('id')}: {err.get('message')}")
-                if ("docs/guards/registry.json" in changed or "docs/guards/lint-allowlist.json" in changed or "docs/guards/retired.json" in changed) and os.path.isfile(guard_lint_sh):
-                    gl_cmd = ["bash", guard_lint_sh, "--root", root, "--mode", "new-or-touched", "--base", merge_base]
-                    if "docs/guards/lint-allowlist.json" not in changed:
-                        gl_cmd.extend(["--sites-json", sites_json, "--partial-sites"])
-                    gl = subprocess.run(gl_cmd, capture_output=True, text=True)
-                    if gl.returncode != 0:
-                        sites_problems.append((gl.stdout + "\n" + gl.stderr).strip())
-        # FM_DECISION_D5_PREFLIGHT_SITES
-        problems.extend(sites_problems)
-
-    # 2. bash -n on changed/untracked shell files
-    changed_sh = sorted(
-        p for p in changed
-        if p.endswith(".sh") and os.path.isfile(os.path.join(root, p)) and not os.path.islink(os.path.join(root, p))
-    )
-    if changed_sh:
-        bn = subprocess.run(["bash", "-n", *[os.path.join(root, p) for p in changed_sh]], capture_output=True, text=True)
-        if bn.returncode != 0:
-            problems.append(f"bash -n syntax failure:\n{bn.stderr.strip()}")
-
-    # 3. Working-tree + HEAD size ratchet
-    if changed:
-        problems.extend(check_working_tree_ratchet(root, merge_base, changed))
-
-    # 4. Fast static Python lints when relevant files changed
     non_guard_reg_changed = any(not p.startswith("docs/guards/") for p in changed)
+    changed_tests = sorted(os.path.join(root, p) for p in changed if p.startswith("tests/") and os.path.isfile(os.path.join(root, p)))
+    py_tasks: List[Tuple[str, str, List[str]]] = []
     if non_guard_reg_changed:
-        for script, extra in (
-            ("fm-sweep-config-lint.py", ["--root", root]),
-            ("fm-defaults-lint.py", ["--root", root, "--base", merge_base]),
-            ("fm-correct-lint.py", ["--root", root, "--base", merge_base]),
-        ):
+        for mname, script, extra in (("fm_sweep_lint", "fm-sweep-config-lint.py", ["--root", root]), ("fm_defaults_lint", "fm-defaults-lint.py", ["--root", root, "--base", merge_base]), ("fm_correct_lint", "fm-correct-lint.py", ["--root", root, "--base", merge_base])):
             sp = os.path.join(root, "bin", script)
             if os.path.isfile(sp):
-                r = subprocess.run([sys.executable, sp, *extra], capture_output=True, text=True)
-                if r.returncode != 0:
-                    problems.append(f"{script} failed:\n{(r.stdout + r.stderr).strip()}")
-
-    changed_tests = sorted(
-        os.path.join(root, p) for p in changed
-        if p.startswith("tests/") and os.path.isfile(os.path.join(root, p))
-    )
+                py_tasks.append((mname, sp, extra))
     fw_py = os.path.join(root, "bin", "fm-test-fixed-waits.py")
     if changed_tests and os.path.isfile(fw_py):
-        r = subprocess.run([sys.executable, fw_py, "check", *changed_tests], capture_output=True, text=True)
-        if r.returncode != 0:
-            problems.append(f"fm-test-fixed-waits.py failed:\n{(r.stdout + r.stderr).strip()}")
-
+        py_tasks.append(("fm_fixed_waits", fw_py, ["check", *changed_tests]))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+        futs = [ex.submit(check_guard_sites_and_registry, root, merge_base, changed), ex.submit(check_bash_syntax, root, changed)]
+        if changed:
+            futs.append(ex.submit(check_working_tree_ratchet, root, merge_base, changed))
+        if py_tasks:
+            futs.append(ex.submit(run_inproc_py_linters, py_tasks))
+        for fut in futs:
+            problems.extend(fut.result())
     return len(problems) == 0, code_sha, lint_sha, problems
 
 
 def cmd_check(args: List[str]) -> int:
-    raw_root: Optional[str] = None
-    base_arg = ""
-    as_json = False
-    i = 0
+    raw_root, base_arg, as_json, i = None, "", False, 0
     while i < len(args):
         a = args[i]
         if a == "--root" and i + 1 < len(args):
@@ -520,19 +588,7 @@ def cmd_check(args: List[str]) -> int:
     base_ref, merge_base = resolve_base(root, base_arg)
     ok, code_sha, lint_sha, problems = run_preflight_checks(root, base_ref, merge_base)
     if as_json:
-        sys.stdout.write(
-            json.dumps(
-                {
-                    "ok": ok,
-                    "base_ref": base_ref,
-                    "base_sha": merge_base,
-                    "code_closure_sha256": code_sha,
-                    "lint_closure_sha256": lint_sha,
-                    "problems": problems,
-                }
-            )
-            + "\n"
-        )
+        sys.stdout.write(json.dumps({"ok": ok, "base_ref": base_ref, "base_sha": merge_base, "code_closure_sha256": code_sha, "lint_closure_sha256": lint_sha, "problems": problems}) + "\n")
     elif ok:
         sys.stdout.write(f"PREFLIGHT_OK base={merge_base} code_closure={code_sha} lint_closure={lint_sha}\n")
     else:
@@ -542,11 +598,7 @@ def cmd_check(args: List[str]) -> int:
 
 
 def cmd_closure_hash(args: List[str]) -> int:
-    raw_root: Optional[str] = None
-    base_arg = ""
-    rec_arg = ""
-    as_json = False
-    i = 0
+    raw_root, base_arg, rec_arg, as_json, i = None, "", "", False, 0
     while i < len(args):
         a = args[i]
         if a == "--root" and i + 1 < len(args):
@@ -563,22 +615,10 @@ def cmd_closure_hash(args: List[str]) -> int:
             raise PreflightError(f"fm-preflight: unknown closure-hash argument '{a}'", 2)
     root = resolve_root(raw_root)
     _base_ref, merge_base = resolve_base(root, base_arg)
-    excl_rel: Optional[str] = None
-    if rec_arg:
-        _canon_rec, excl_rel = validate_record_dir(root, rec_arg)
+    excl_rel = validate_record_dir(root, rec_arg)[1] if rec_arg else None
     code_sha, lint_sha, _changed = compute_closures(root, merge_base, excl_rel)
     if as_json:
-        sys.stdout.write(
-            json.dumps(
-                {
-                    "ok": True,
-                    "base_sha": merge_base,
-                    "code_closure_sha256": code_sha,
-                    "lint_closure_sha256": lint_sha,
-                }
-            )
-            + "\n"
-        )
+        sys.stdout.write(json.dumps({"ok": True, "base_sha": merge_base, "code_closure_sha256": code_sha, "lint_closure_sha256": lint_sha}) + "\n")
     else:
         sys.stdout.write(f"BASE_SHA={merge_base}\nCODE_CLOSURE_SHA256={code_sha}\nLINT_CLOSURE_SHA256={lint_sha}\n")
     return 0
@@ -713,16 +753,7 @@ def cmd_verify_head(args: List[str]) -> int:
         if fres.returncode != 0:
             raise PreflightError(f"fm-preflight: fm-fast-guards.sh failed on HEAD:\n{(fres.stdout + fres.stderr).strip()}", 1)
     head_sha = git_run(root, "rev-parse", "HEAD").stdout.strip()
-    payload = {
-        "schema": "fm-exact-head-receipt.v1",
-        "ok": True,
-        "exit_code": 0,
-        "head_sha": head_sha,
-        "base_sha": merge_base,
-        "code_closure_sha256": cur_code,
-        "lint_closure_sha256": cur_lint,
-        "verified_receipts": list(required),
-    }
+    payload = {"schema": "fm-exact-head-receipt.v1", "ok": True, "exit_code": 0, "head_sha": head_sha, "base_sha": merge_base, "code_closure_sha256": cur_code, "lint_closure_sha256": cur_lint, "verified_receipts": list(required)}
     atomic_write_json(exact_file, payload)
     if as_json:
         sys.stdout.write(json.dumps(payload) + "\n")

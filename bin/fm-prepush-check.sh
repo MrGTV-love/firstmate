@@ -589,13 +589,12 @@ PY
 
 check_diff_design_readiness || exit 1
 
-GUARD_FAILED=0
+GUARD_FAILED=0; LAST_CI_GUARD_RC=0
 run_ci_guard() {  # <repo-relative script> <args...>
   local script=$1 rc=0 start=$SECONDS
-  shift
-  [ -x "$script" ] || return 0
+  shift; LAST_CI_GUARD_RC=0; [ -x "$script" ] || return 0
   echo "fm-prepush-check: running $script $*"
-  "./$script" "$@" || rc=$?
+  "./$script" "$@" || rc=$?; LAST_CI_GUARD_RC=$rc
   echo "CI_GUARD $script rc=$rc secs=$((SECONDS - start))"
   [ "$rc" -eq 0 ] || GUARD_FAILED=1
 }
@@ -608,7 +607,7 @@ fi
 CODE_CLOSURE_SHA=""
 LINT_CLOSURE_SHA=""
 run_lint_with_closure_cache() {
-  local clean_tree=0 gcommon="" marker="" LINT_CLOSURE_REUSABLE=0 prev_failed=$GUARD_FAILED
+  local clean_tree=0 gcommon="" marker="" LINT_CLOSURE_REUSABLE=0
   if [ -x "$TOPLEVEL/bin/fm-preflight.sh" ]; then
     local ch_out=""
     ch_out=$("$TOPLEVEL/bin/fm-preflight.sh" closure-hash --root "$TOPLEVEL" --base "$BASE_SHA" 2>/dev/null || true)
@@ -630,7 +629,7 @@ run_lint_with_closure_cache() {
     return 0
   fi
   run_ci_guard bin/fm-lint.sh --changed-base "$BASE_SHA"
-  if [ "$GUARD_FAILED" -eq "$prev_failed" ] && [ "$clean_tree" -eq 1 ] && [ -n "$LINT_CLOSURE_SHA" ] && [ -n "$gcommon" ]; then
+  if [ "$LAST_CI_GUARD_RC" -eq 0 ] && [ "$clean_tree" -eq 1 ] && [ -n "$LINT_CLOSURE_SHA" ] && [ -n "$gcommon" ]; then
     mkdir -p "$gcommon/fm-cache/lint-closures" 2>/dev/null && python3 -c 'import json,os,sys,tempfile
 d,sha,b,h = sys.argv[1:5]
 fd,tp = tempfile.mkstemp(prefix=".tmp.", dir=d)

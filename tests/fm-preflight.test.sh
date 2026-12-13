@@ -233,13 +233,26 @@ SH
   gitc "$repo" add -A
   gitc "$repo" commit -qm "seed chain"
 
-  # 1. Differential parity for --bounded-static heredoc-aware directive scan:
-  # touching should-never-match.sh must select ONLY should-never-match.sh, never caller-one.sh's heredoc line.
+  # 1. Differential parity for --bounded-static heredoc-aware and quote-aware directive scan:
+  # touching should-never-match.sh must select ONLY should-never-match.sh (skipping actual heredocs),
+  # while a quoted heredoc-looking string like printf '%s\n' '<<EOF' must NOT suppress real directives after it!
+  cat > "$repo/bin/caller-quoted-hd.sh" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' '<<EOF'
+printf "%s\n" "<<EOF2"
+# shellcheck source=bin/lib-mid.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib-mid.sh"
+SH
+  chmod +x "$repo/bin/caller-quoted-hd.sh"
+  gitc "$repo" add bin/caller-quoted-hd.sh
+  gitc "$repo" commit -qm "add caller-quoted-hd"
   local sel
   sel=$(printf 'bin/should-never-match.sh\0' | perl "$repo/bin/fm-lint-cache.pl" select "$repo" --bounded-static | tr '\0' '\n')
   assert_equals "bin/should-never-match.sh" "$sel" "heredoc # shellcheck source= must not match --bounded-static"
   sel=$(printf 'bin/lib-mid.sh\0' | perl "$repo/bin/fm-lint-cache.pl" select "$repo" --bounded-static | tr '\0' '\n' | paste -sd ',' -)
-  assert_equals "bin/caller-one.sh,bin/lib-mid.sh" "$sel" "--bounded-static must select direct static directive caller"
+  assert_equals "bin/caller-one.sh,bin/caller-quoted-hd.sh,bin/lib-mid.sh" "$sel" "--bounded-static must preserve real directives after quoted <<EOF"
+  gitc "$repo" rm -q bin/caller-quoted-hd.sh
+  gitc "$repo" commit -qm "remove caller-quoted-hd"
 
   # 2. ~500 KB script with nested $(...) command substitutions parses dependencies identically and cleanly.
   python3 - "$repo/bin/heavy-nested.sh" <<'PY'
@@ -280,14 +293,27 @@ PY
   assert_equals "1" "$(wc -l < "$sc_log" | tr -d ' ')" "mutating transitive leaf library must invalidate caller cache (D1)"
   assert_not_contains "$out" "cache hit bin/caller-one.sh" "mutated transitive closure must not hit stale cache"
 
-  # 5. Corrupt .deps and .passed files (D3) fail-safe to cold analysis (never false-green!).
+  # 5. Corrupt .deps (both truncated AND structurally intact 5-line damaged edge payload!) and .passed files (D3) fail-safe to cold analysis!
   local f
+  for f in "$xdg"/firstmate/lint/deps-v1/*.deps; do
+    [ -f "$f" ] && python3 -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); p.write_bytes(p.read_bytes().replace(b"bin/lib-mid.sh", b"bin/lib-mid.s"))' "$f"
+  done
+  rm -f "$xdg"/firstmate/lint/*.passed
+  : > "$sc_log"
+  out=$(XDG_CACHE_HOME="$xdg" FM_LINT_SLOT_DIR=off "$repo/bin/fm-lint.sh" --jobs 1 bin/caller-one.sh 2>&1); rc=$?
+  expect_code 0 "$rc" "5-line damaged-payload .deps must recover via cold run: $out"
+  assert_equals "1" "$(wc -l < "$sc_log" | tr -d ' ')" "damaged .deps cold run must invoke ShellCheck"
+  printf '# mid edit after damaged deps recovery\n' >> "$repo/bin/lib-mid.sh"
+  : > "$sc_log"
+  out=$(XDG_CACHE_HOME="$xdg" FM_LINT_SLOT_DIR=off "$repo/bin/fm-lint.sh" --jobs 1 bin/caller-one.sh 2>&1); rc=$?
+  expect_code 0 "$rc" "caller recheck after damaged-deps healing must pass: $out"
+  assert_equals "1" "$(wc -l < "$sc_log" | tr -d ' ')" "damaged .deps payload must not poison transitive invalidation (D3)"
   for f in "$xdg"/firstmate/lint/deps-v1/*.deps "$xdg"/firstmate/lint/*.passed; do
     [ -f "$f" ] && printf 'CORRUPT_TRUNCATED\n' > "$f"
   done
   : > "$sc_log"
   out=$(XDG_CACHE_HOME="$xdg" FM_LINT_SLOT_DIR=off "$repo/bin/fm-lint.sh" --jobs 1 bin/caller-one.sh 2>&1); rc=$?
-  expect_code 0 "$rc" "corrupt .deps/.passed must recover cleanly via cold run: $out"
+  expect_code 0 "$rc" "truncated .deps/.passed must recover cleanly via cold run: $out"
   assert_equals "1" "$(wc -l < "$sc_log" | tr -d ' ')" "corrupt .passed record must never be accepted as cache hit (D3)"
   assert_not_contains "$out" "cache hit bin/caller-one.sh" "corrupt .passed record must run cold"
 
@@ -556,11 +582,13 @@ PY
   gitc "$repo" reset -q --hard origin/main
   gitc "$repo" clean -q -fd
 
-  # 5. Uncommitted bash -n syntax error and >800-line new bin/*.sh size-ratchet overrun fail preflight!
-  printf '#!/usr/bin/env bash\nif [ ; then\n' > "$repo/bin/broken-syntax.sh"
+  # 5. Multi-file bash -n syntax check (alphabetically first valid + second malformed must STILL catch second!) and >800-line size-ratchet!
+  printf '#!/usr/bin/env bash\necho ok\n' > "$repo/bin/a-valid.sh"
+  printf '#!/usr/bin/env bash\nif [ ; then\n' > "$repo/bin/z-broken-syntax.sh"
   out=$("$PREFLIGHT" check --root "$repo" --base origin/main 2>&1); rc=$?
-  expect_code 1 "$rc" "bash -n syntax error must fail preflight: $out"
-  rm -f "$repo/bin/broken-syntax.sh"
+  expect_code 1 "$rc" "alphabetically second malformed shell file must fail preflight bash -n: $out"
+  assert_contains "$out" "z-broken-syntax.sh" "preflight bash -n must report the malformed second file"
+  rm -f "$repo/bin/a-valid.sh" "$repo/bin/z-broken-syntax.sh"
 
   awk 'BEGIN { print "#!/usr/bin/env bash"; for (i = 1; i <= 805; i++) print "# line " i }' > "$repo/bin/oversized-new.sh"
   out=$("$PREFLIGHT" check --root "$repo" --base origin/main 2>&1); rc=$?
@@ -568,18 +596,12 @@ PY
   assert_contains "$out" "SIZE_RATCHET" "preflight must report SIZE_RATCHET on 806-line new bin/*.sh"
   rm -f "$repo/bin/oversized-new.sh"
 
-  # 6. Live repo watcher-arm-pretool uses semantic rule-ID anchors (0 S3 violations on watcher-arm-pretool).
-  python3 - "$ROOT" <<'PY'
-import json, subprocess, sys
-root = sys.argv[1]
-reg = json.load(open(f"{root}/docs/guards/registry.json"))
-wap = [g for g in reg["guards"] if g["id"] == "watcher-arm-pretool"]
-assert len(wap) == 1, "watcher-arm-pretool missing"
-policy_markers = [m for m in wap[0]["sites"] if m["file"] == "bin/fm-arm-command-policy.mjs" and m["match"].startswith("deny(")]
-assert len(policy_markers) == 9, f"expected 9 semantic deny markers, got {len(policy_markers)}"
-assert sum(m.get("count", 1) for m in policy_markers) == 11, "semantic deny counts must sum to 11"
-assert all(m["match"] != 'deny("' for m in policy_markers), "bare deny(\" must be gone"
-PY
+  # 6. Behavioral check via fm-guard-sites.py that live watcher-arm-pretool emits 0 unmapped sites and 0 S2/S3 errors.
+  local wap_frag="$TMP_ROOT/r2/wap.frag" wap_only="$TMP_ROOT/r2/wap.only"
+  printf 'watcher-arm-pretool\n' > "$wap_frag"
+  printf 'bin/fm-arm-command-policy.mjs\nbin/fm-arm-pretool-check.sh\n' > "$wap_only"
+  python3 "$ROOT/bin/fm-guard-sites.py" --root "$ROOT" --only-files "$wap_only" --check-fragile-guards "$wap_frag" \
+    | python3 -c 'import json,sys; d=json.load(sys.stdin); assert not d["errors"], d["errors"]; assert all(s["entry"]=="watcher-arm-pretool" for s in d["sites"]), d["sites"]'
   pass "fm-preflight.sh catches S1/S2/S3, bash -n, and size-ratchet defects pre-commit while passing positive controls and live watcher-arm-pretool"
 }
 
@@ -617,7 +639,18 @@ test_closure_hash_receipts_and_verify_head() {
   mkfifo "$repo/bin/planted.fifo"
   out=$("$PREFLIGHT" closure-hash --root "$repo" --base origin/main 2>&1); rc=$?
   rm -f "$repo/bin/planted.fifo"
-  [ "$rc" -ne 0 ] || fail "FIFO inside worktree must fail closure-hash under O_NOFOLLOW/O_NONBLOCK (D6)"
+  [ "$rc" -ne 0 ] || fail "FIFO inside bin/ must fail closure-hash under O_NOFOLLOW/O_NONBLOCK (D6)"
+
+  mkfifo "$repo/root-level.fifo"
+  out=$("$PREFLIGHT" check --root "$repo" --base origin/main 2>&1); rc=$?
+  rm -f "$repo/root-level.fifo"
+  [ "$rc" -ne 0 ] || fail "FIFO at worktree root must fail preflight check closed (D6): $out"
+
+  mkdir -p "$repo/ordinary-dir"
+  mkfifo "$repo/ordinary-dir/nested.fifo"
+  out=$("$PREFLIGHT" closure-hash --root "$repo" --base origin/main 2>&1); rc=$?
+  rm -rf "$repo/ordinary-dir"
+  [ "$rc" -ne 0 ] || fail "FIFO inside ordinary unignored directory must fail closure-hash closed (D6): $out"
 
   # 3. record-receipt TOCTOU guard (D7) and non-zero command handling:
   printf '# feature edit\n' >> "$repo/bin/sample-guard.sh"
@@ -806,15 +839,23 @@ EOF
   expect_code 0 "$rc" "fm-tools.tsv edit prepush must pass: $out"
   assert_equals "1" "$(wc -l < "$lint_calls" | tr -d ' ')" "editing fm-tools.tsv must invalidate lint_closure_sha256 (D9)"
 
-  # Pass 7 (shell defect commit, D9): invalidates lint_closure_sha256 and fails closed!
+  # Pass 7 (shell defect commit + simultaneous earlier guard failure, D9): must NOT mint .ok receipt!
   printf '# PLANT_LINT_FAIL\n' >> "$repo/bin/sample-guard.sh"
   gitc "$repo" add bin/sample-guard.sh
   gitc "$repo" commit -qm "plant shell defect"
+  rm -rf "$repo/.git/fm-cache/lint-closures"
   : > "$lint_calls"; : > "$fast_calls"
   out=$(cd "$repo" && FAIL_FAST_GUARD=1 bash bin/fm-prepush-check.sh --base origin/main --repair-lane 2>&1); rc=$?
   expect_code 1 "$rc" "shell defect + failing fast guard must fail prepush (D9): $out"
   assert_equals "1" "$(wc -l < "$fast_calls" | tr -d ' ')" "fast-guards must run"
   assert_equals "1" "$(wc -l < "$lint_calls" | tr -d ' ')" "shell edit must invalidate lint_closure_sha256 and run fm-lint.sh (D9)"
+  [ ! -d "$repo/.git/fm-cache/lint-closures" ] || [ -z "$(ls -A "$repo/.git/fm-cache/lint-closures" 2>/dev/null)" ] \
+    || fail "failed lint after earlier guard failure must never mint a .ok lint-closure receipt"
+  # Subsequent retry after transient fast-guard recovery MUST re-run fm-lint.sh and still fail!
+  : > "$lint_calls"; : > "$fast_calls"
+  out=$(cd "$repo" && bash bin/fm-prepush-check.sh --base origin/main --repair-lane 2>&1); rc=$?
+  expect_code 1 "$rc" "retry after fast-guard recovery must not skip failed lint: $out"
+  assert_equals "1" "$(wc -l < "$lint_calls" | tr -d ' ')" "retry after failed lint must re-run fm-lint.sh cold"
 
   # Pass 8 (unwritable .git/fm-cache): degrades gracefully without failing prepush.
   gitc "$repo" reset -q --hard HEAD~1
@@ -827,22 +868,16 @@ EOF
   pass "fm-pr-guards.sh single-scan --sites-json and fm-prepush-check.sh <lint_closure_sha256>.ok receipt reuse/invalidation hold"
 }
 
-# R5 (C4): AGENTS.md process-correction rule, docs/scripts.md entry, and manifest coverage checks.
+# R5 (C4): Workflow-level manifest coverage, doc-audience, and live-repo preflight verification (no raw source grepping per CV-09).
 test_docs_manifests_and_coverage() {
   local out rc
-  grep -q 'fm-preflight.sh' "$ROOT/AGENTS.md" || fail "AGENTS.md must document bin/fm-preflight.sh"
-  grep -q 'out://' "$ROOT/AGENTS.md" || fail "AGENTS.md must document exact-HEAD receipt gating for out:// progress reports"
-  # shellcheck disable=SC2016 # Literal markdown backticks in docs/scripts.md table row.
-  grep -q '`fm-preflight.sh`' "$ROOT/docs/scripts.md" || fail "docs/scripts.md must list fm-preflight.sh"
-  grep -qx 'fm-preflight.test.sh' "$ROOT/tests/manifests/families/pure-contract-unit.tests" \
-    || fail "pure-contract-unit.tests must list fm-preflight.test.sh"
-  grep -q $'\ttests/fm-preflight.test.sh\t' "$ROOT/tests/manifests/weight-hints.tsv" \
-    || fail "weight-hints.tsv must list tests/fm-preflight.test.sh"
   out=$(cd "$ROOT" && bash bin/fm-test-run.sh --check-coverage 2>&1); rc=$?
   expect_code 0 "$rc" "fm-test-run.sh --check-coverage must exit 0: $out"
   out=$(cd "$ROOT" && bash bin/fm-doc-audience-check.sh --root "$ROOT" 2>&1); rc=$?
   expect_code 0 "$rc" "fm-doc-audience-check.sh must exit 0: $out"
-  pass "AGENTS.md rule, docs/scripts.md entry, manifests, coverage, and doc-audience checks pass"
+  out=$("$PREFLIGHT" check --root "$ROOT" --base HEAD 2>&1); rc=$?
+  expect_code 0 "$rc" "fm-preflight.sh check must exit 0 on live checkout: $out"
+  pass "manifest coverage, doc-audience, and live preflight checks pass"
 }
 
 fm_test_run_cases \
