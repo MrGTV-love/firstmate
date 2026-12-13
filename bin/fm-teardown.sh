@@ -1625,6 +1625,38 @@ fm_backlog_record_present "$META" "task record" "$STATE" || {
   echo "error: teardown refused after locking: $FM_BACKLOG_TRANSITION_ERROR" >&2
   exit 1
 }
+teardown_guard_open_restack_journal() {
+  [ "$FORCE" != --force ] || return 0
+  local jpath reason j_task_id j_pr_url
+  for jpath in "$STATE"/.stacked-restack-*.json; do
+    [ -e "$jpath" ] || [ -L "$jpath" ] || continue
+    reason=
+    j_task_id=
+    j_pr_url=
+    if [ -L "$jpath" ]; then
+      reason="journal is a symlink"
+    elif [ ! -f "$jpath" ]; then
+      reason="journal is not a regular file"
+    elif [ ! -r "$jpath" ]; then
+      reason="journal is unreadable"
+    elif ! command -v jq >/dev/null 2>&1; then
+      reason="jq is unavailable to verify journal ownership"
+    elif ! j_task_id=$(jq -er 'if type == "object" and (.task_id | type) == "string" and (.task_id | test("^[A-Za-z0-9._-]+$")) then .task_id else error("invalid task_id") end' "$jpath" 2>/dev/null); then
+      reason="journal is malformed JSON or has a missing/invalid task_id"
+    else
+      j_pr_url=$(jq -r 'if type == "object" and (.pr_url | type) == "string" then .pr_url else "" end' "$jpath" 2>/dev/null || true)
+      if [ "$j_task_id" = "$ID" ]; then
+        reason="stacked child restack is still open for $ID"
+      else
+        continue
+      fi
+    fi
+    printf 'UNKNOWN: stacked restack journal %s blocks teardown for %s (%s); run bin/fm-pr-merge.sh %s %s (or --force if authorized) first\n' \
+      "$jpath" "$ID" "$reason" "$ID" "${j_pr_url:-<pr-url>}" >&2
+    exit "$FM_PROJECT_LOCK_BUSY_EXIT"
+  done
+}
+teardown_guard_open_restack_journal
 if [ "${FM_IDLE_REAP_ADMISSION:-0}" = 1 ]; then
   if [ -n "$FORCE" ] || ! (
     trap - EXIT
@@ -1700,6 +1732,9 @@ case "$TEARDOWN_WINDOW_COUNT:$(fm_meta_get "$META" window)" in
     esac
     ;;
 esac
+if [ "$TEARDOWN_WINDOWLESS_SHAPE" = 1 ] && [ "$(fm_meta_get "$META" harness)" = headless ]; then
+  TEARDOWN_WINDOWLESS=1
+fi
 if [ "$TEARDOWN_CLEANUP_RECOVERY" != orca ]; then
   if fm_backlog_transition_applies "$CONFIG" "$DATA" "$TEARDOWN_META_KIND"; then
     TEARDOWN_BACKLOG_APPLIES=1

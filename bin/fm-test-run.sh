@@ -2392,7 +2392,8 @@ families_for_changed_path() {
         printf '%s\n' "__script__:fm-afk-launch.test.sh"
       fi
       ;;
-    bin/fm-open-loops.sh|bin/fm_open_loops.py)
+    bin/fm-open-loops.sh|bin/fm_open_loops.py|bin/fm_open_loops_meta.py|bin/fm_open_loops_custody.py|bin/fm_open_loops_git.py)
+      printf '%s\n' "__script__:fm-open-loops-orphan.test.sh"
       printf '%s\n' "__script__:fm-open-loops-steer-result.test.sh"
       printf '%s\n' "__script__:fm-open-loops-episodes.test.sh"
       printf '%s\n' "__script__:fm-open-loops.test.sh"
@@ -2718,10 +2719,11 @@ families_for_changed_path() {
       printf '%s\n' live-harness-optin
       retirement_tests_for_reference "$path" || true
       ;;
-    bin/fm-bearings-snapshot.sh|bin/fm-fleet-snapshot.sh|bin/fm-fleet-view.sh|bin/fm-contributions.sh|bin/fm-contributions.jq|\
+    bin/fm-bearings-snapshot.sh|bin/fm-fleet-snapshot.sh|bin/fm-fleet-snapshot-state-lib.sh|bin/fm-fleet-view.sh|bin/fm-contributions.sh|bin/fm-contributions.jq|\
     bin/fm-home-summary-refresh.sh)
       printf '%s\n' snapshot-bearings
-      if [ "$path" = bin/fm-fleet-snapshot.sh ]; then
+      if [ "$path" = bin/fm-fleet-snapshot.sh ] || [ "$path" = bin/fm-fleet-snapshot-state-lib.sh ]; then
+        printf '%s\n' __script__:fm-open-loops-orphan.test.sh
         printf '%s\n' __script__:fm-open-loops.test.sh
         printf '%s\n' __script__:fm-open-loops-silence.test.sh
         printf '%s\n' __script__:fm-open-loops-inbox.test.sh
@@ -2761,7 +2763,7 @@ families_for_changed_path() {
     bin/fm-captain-hold.sh|bin/fm-hold-reason-lib.sh|bin/fm-supervision*|bin/fm-transition-lib.sh|\
     bin/fm-tmux-lib.sh|bin/fm-marker-lib.sh|bin/fm-operational-input.sh|\
     bin/fm-vendor-auth-probe.sh|\
-    bin/fm-posture.sh|bin/fm-posture-lib.sh|bin/fm-primary-scope-lib.sh|bin/fm-project-mode.sh|bin/fm-forge-detect.sh|bin/fm-promote.sh|\
+    bin/fm-preflight.sh|bin/fm-posture.sh|bin/fm-posture-lib.sh|bin/fm-primary-scope-lib.sh|bin/fm-project-mode.sh|bin/fm-forge-detect.sh|bin/fm-promote.sh|\
     bin/fm-ff-lib.sh|bin/fm-gotmp*|bin/*pretool*)
       printf '%s\n' pure-contract-unit
       retirement_tests_for_reference "$path" || true

@@ -58,6 +58,7 @@ fm-operational-input.test.sh
 fm-pi-primary-types.test.sh
 fm-posture-reader.test.sh
 fm-posture.test.sh
+fm-preflight.test.sh
 fm-primary-hook-scope.test.sh
 fm-project-mode.test.sh
 fm-rovo-harness.test.sh

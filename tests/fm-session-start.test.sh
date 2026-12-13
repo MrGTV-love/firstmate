@@ -543,10 +543,10 @@ SH
 # make_fake_herdr_deadly_read <fakebin> <live-pane> <kill-pane>: like
 # make_fake_herdr, but `pane get <kill-pane>` KILLs the shell running the
 # endpoint read. The read's shell is the fake's grandparent (fm_backend_herdr_cli's
-# stderr-capture subshell sits in between), so the fake walks one /proc hop
-# above $PPID. This is the digest-death shape: a per-task herdr liveness
-# read whose process died mid-read, which used to take the whole
-# session-start digest with it.
+# stderr-capture subshell sits in between), so the fake walks one hop above
+# $PPID (/proc on Linux, POSIX /bin/ps fallback on macOS). This is the
+# digest-death shape: a per-task herdr liveness read whose process died
+# mid-read, which used to take the whole session-start digest with it.
 make_fake_herdr_deadly_read() {
   local fakebin=$1 live=$2 killpane=$3
   cat > "$fakebin/herdr" <<SH
@@ -554,8 +554,12 @@ make_fake_herdr_deadly_read() {
 set -u
 if [ "\${1:-}" = pane ] && [ "\${2:-}" = get ]; then
   if [ "\${3:-}" = "$killpane" ]; then
-    read_shell=\$(sed 's/^[^)]*) //' /proc/\$PPID/stat 2>/dev/null | awk '{print \$2}')
-    kill -KILL "\$read_shell" 2>/dev/null
+    if [ -r "/proc/\$PPID/stat" ]; then
+      read_shell=\$(sed 's/^[^)]*) //' "/proc/\$PPID/stat" 2>/dev/null | awk '{print \$2}')
+    else
+      read_shell=\$(/bin/ps -o ppid= -p "\$PPID" 2>/dev/null | tr -d ' ')
+    fi
+    [ -n "\$read_shell" ] && kill -KILL "\$read_shell" 2>/dev/null
     exit 0
   fi
   [ "\${3:-}" = "$live" ] && exit 0
@@ -817,8 +821,8 @@ EOF
     . "$1/bin/fm-wake-lib.sh"
     fm_lock_acquire_wait "$2/state/.home-summary-refresh.lock"
     : > "$3"
-    sleep 120
-  ' _ "$ROOT" "$home" "$marker" &
+    exec sleep 120
+  ' _ "$ROOT" "$home" "$marker" </dev/null >/dev/null 2>&1 &
   holder=$!
   fm_test_wait_until --while-alive "$holder" -- test -e "$marker" || { kill "$holder" 2>/dev/null; fail "could not hold the refresh lock"; }
   out=$(FM_HOME_SUMMARY_TIMEOUT=20 run_session_start "$home" "$root" "$fakebin:$BASE_PATH") \
@@ -1543,7 +1547,6 @@ EOF
 
 test_endpoint_read_death_is_isolated_and_reported() {
   local rec root home fakebin out status=0
-  [ -r /proc/self/stat ] || { echo "skip: /proc not readable (the read-death shape needs process ancestry)"; return 0; }
   rec=$(new_world endpoint-death)
   IFS='|' read -r root home fakebin <<EOF
 $rec
@@ -1729,7 +1732,6 @@ test_perl_timeout_fallback_reports_signal_death_nonzero() {
 
 test_abnormal_digest_death_banners_and_exits_zero() {
   local rec root home fakebin out status=0
-  [ -r /proc/self/stat ] || { echo "skip: /proc not readable (the digest-death shape needs process ancestry)"; return 0; }
   rec=$(new_world digest-death-banner)
   IFS='|' read -r root home fakebin <<EOF
 $rec
@@ -1740,37 +1742,47 @@ EOF
   # fm-lock.sh invokes it: the shape where the digest child dies mid-stage
   # from something other than its runtime bound, which the parent used to
   # swallow silently (no banner, exit 0, rest of the digest gone).
-  # ps sits below fm-lock.sh below the digest bash, so walk /proc upward.
-  # Flattened cmdline matching alone is useless: timeout's bash -c inner shell
-  # and the timeout wrapper carry the script path as an ARGV element, and the
-  # lock stage's own command substitution leaves a subshell whose argv is
-  # still `fm-session-start.sh` - only the topmost match is the digest bash
-  # itself. That digest child is the topmost ancestor whose ENVIRON carries
-  # FM_SESSION_START_STAGE_FILE: the parent wrapper mktemps the file and hands
-  # it over with env (which never keeps it for itself), the bash -c inner
-  # shell and timeout sit BELOW env, and the parent wrapper never holds it -
-  # so the env marker stops the walk above the digest child and below the
-  # wrapper whose death would skip the banner entirely. Kill that topmost
-  # marker carrier: the digest bash whose death the parent must banner.
+  # ps sits below fm-lock.sh below the digest bash, so walk ancestry upward.
+  # On Linux /proc/<pid>/environ directly marks the topmost carrier of
+  # FM_SESSION_START_STAGE_FILE; on macOS (where /proc is absent), fm_run_timed
+  # isolates the bounded command into its own process group, so the digest bash
+  # is the topmost non-`-c` fm-session-start.sh shell inside that group (excluding
+  # fm_run_bash_timeout's group-leader subshell whose own parent is the outer
+  # fm-session-start.sh wrapper).
   mv "$fakebin/ps" "$fakebin/ps.real"
   cat > "$fakebin/ps" <<SH
 #!/usr/bin/env bash
 set -u
-case "\$(tr '\\0' ' ' < /proc/\$PPID/cmdline 2>/dev/null)" in
+is_plain_digest_cmd() { case "\$1" in *bash*) ;; *) return 1 ;; esac; case "\$2" in *" -c "*|*FM_SESSION_START_STAGE_FILE=*) return 1 ;; *fm-session-start.sh*) return 0 ;; *) return 1 ;; esac; }
+if [ -r "/proc/\$PPID/cmdline" ]; then ppid_cmd=\$(tr '\\0' ' ' < "/proc/\$PPID/cmdline" 2>/dev/null || true)
+else ppid_cmd=\$(/bin/ps -ww -o args= -p "\$PPID" 2>/dev/null || true); fi
+case "\$ppid_cmd" in
   *fm-lock.sh*)
-    pid=\$PPID
-    target=
-    matched=0
+    my_pgid=\$(/bin/ps -o pgid= -p "\$\$" 2>/dev/null | tr -d ' ')
+    pid=\$PPID; target=; matched=0
     for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
       [ -n "\$pid" ] && [ "\$pid" != 1 ] || break
-      if tr '\\0' '\\n' < /proc/\$pid/environ 2>/dev/null | grep -q '^FM_SESSION_START_STAGE_FILE=' \
-        && case "\$(tr '\\0' ' ' < /proc/\$pid/cmdline 2>/dev/null)" in *fm-session-start.sh*) true ;; *) false ;; esac; then
-        target=\$pid
-        matched=1
-      elif [ "\$matched" -eq 1 ]; then
-        break
+      if [ -r "/proc/\$pid/stat" ]; then next_pid=\$(sed 's/^[^)]*) //' "/proc/\$pid/stat" 2>/dev/null | awk '{print \$2}')
+      else next_pid=\$(/bin/ps -o ppid= -p "\$pid" 2>/dev/null | tr -d ' '); fi
+      in_digest=0
+      if [ -r "/proc/\$pid/environ" ]; then
+        tr '\\0' '\\n' < "/proc/\$pid/environ" 2>/dev/null | grep -q '^FM_SESSION_START_STAGE_FILE=' \
+          && case "\$(tr '\\0' ' ' < "/proc/\$pid/cmdline" 2>/dev/null)" in *fm-session-start.sh*) in_digest=1 ;; esac
+      else
+        p_pgid=\$(/bin/ps -o pgid= -p "\$pid" 2>/dev/null | tr -d ' ')
+        p_comm=\$(/bin/ps -o comm= -p "\$pid" 2>/dev/null || true)
+        p_cmd=\$(/bin/ps -ww -o args= -p "\$pid" 2>/dev/null || true)
+        if [ -n "\$my_pgid" ] && [ "\$p_pgid" = "\$my_pgid" ] && is_plain_digest_cmd "\$p_comm" "\$p_cmd"; then
+          parent_comm=\$([ -n "\$next_pid" ] && /bin/ps -o comm= -p "\$next_pid" 2>/dev/null || true)
+          parent_cmd=\$([ -n "\$next_pid" ] && /bin/ps -ww -o args= -p "\$next_pid" 2>/dev/null || true)
+          if ! { [ "\$pid" = "\$my_pgid" ] && is_plain_digest_cmd "\$parent_comm" "\$parent_cmd"; }; then
+            in_digest=1
+          fi
+        fi
       fi
-      pid=\$(sed 's/^[^)]*) //' /proc/\$pid/stat 2>/dev/null | awk '{print \$2}')
+      if [ "\$in_digest" -eq 1 ]; then target=\$pid; matched=1
+      elif [ "\$matched" -eq 1 ]; then break; fi
+      pid=\$next_pid
     done
     [ -n "\$target" ] && kill -TERM "\$target" 2>/dev/null
     ;;
@@ -2404,7 +2416,8 @@ EOF
     _ "$ROOT/bin/fm-timeout-lib.sh")
   [ "$mechanism" = bash ] || fail "the forced pure-Bash timeout fixture selected '$mechanism'"
 
-  out=$(FM_TIMEOUT_MECHANISM_OVERRIDE=bash FM_SESSION_START_TIMEOUT=3 FM_STARTUP_NETWORK_TIMEOUT=2 \
+  out=$(FM_FAKE_HARNESS_PID="$SESSION_START_TEST_HARNESS_PID" FM_TIMEOUT_MECHANISM_OVERRIDE=bash \
+    FM_SESSION_START_TIMEOUT=8 FM_STARTUP_NETWORK_TIMEOUT=2 \
     run_session_start "$home" "$root" "$fakebin:$BASE_PATH") || status=$?
 
   expect_code 0 "$status" "a truncated session start must still exit 0 so the session can open"
@@ -2426,7 +2439,7 @@ EOF
   # deferred network stage's own - because a truncated digest must not kill work
   # it was never waiting for. So the guarantee asserted here is the one that
   # actually matters: once BOTH deadlines have passed, nothing hung is left.
-  wait_for_network_stage "$home" "$root" || true
+  wait_for_network_stage "$home" "$root" || fail "the deferred network stage never settled"
   fm_test_wait_until --progress-file "$home/state" -- no_stray "$fakebin/git" || true
   stray=$(pgrep -f "$fakebin/git" 2>/dev/null | wc -l | tr -d ' ')
   [ "$stray" -eq 0 ] && [ ! -e "$fakebin/git.outlived" ] || fail "the runtime bound left $stray hung subprocess(es) behind"
@@ -3267,6 +3280,7 @@ EOF
   pass "session start rejects Pi loaded markers from previous sessions"
 }
 
+session_start_test_cases=(
 test_context_digest_absent_empty_present
 test_lock_refusal_read_only_path
 test_lock_write_failure_read_only_path
@@ -3333,5 +3347,7 @@ test_codex_unreachable_reset_sources_do_not_claim_instruction_refresh
 test_agents_baseline_requires_sha256_and_successful_completion
 test_reemit_keeps_repair_ownership_with_the_lock_holder
 test_home_summary_refresh_does_not_block_the_digest
+)
+fm_test_run_cases "${session_start_test_cases[@]}" -- "$@"
 
 echo "# fm-session-start.test.sh: all assertions passed"

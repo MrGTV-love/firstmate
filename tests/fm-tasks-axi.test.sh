@@ -470,6 +470,10 @@ test_public_restart_retires_drop_provenance() (
           || fail "could not drop restart fixture"
         FM_DATA_OVERRIDE="$data_override" wrapper_from_code "$dir" update "$id" --body-file "$dir/body.txt" >/dev/null \
           || fail "could not attach restart body"
+        if [ "$verb" = start ]; then
+          printf 'kind=scout\nharness=headless\nproject=%s/code\nworktree=%s/code\n' \
+            "$dir" "$dir" > "$dir/home/state/$id.meta"
+        fi
         out=$(FM_DATA_OVERRIDE="$data_override" wrapper_from_code "$dir" "${prefix[@]}" "$id" 2>&1) \
           || fail "public $layout $noun $verb failed: $out"
         stored=$(FM_DATA_OVERRIDE="$data_override" wrapper_from_code "$dir" show "$id" --full) || fail "could not read restarted row"
@@ -504,11 +508,15 @@ test_restart_handles_sole_drop_and_failed_body_update() {
   wrapper_from_code "$dir" add sole-drop "sole dropped body" --kind scout >/dev/null || fail "could not add sole drop"
   printf 'dropped\n' > "$dir/body"
   wrapper_from_code "$dir" update sole-drop --body-file "$dir/body" >/dev/null || fail "could not set sole body"
+  printf 'kind=scout\nharness=headless\nproject=%s/code\nworktree=%s/code\n' \
+    "$dir" "$dir" > "$dir/home/state/sole-drop.meta"
   wrapper_from_code "$dir" start sole-drop >/dev/null || fail "sole drop restart failed"
   assert_contains "$(wrapper_from_code "$dir" show sole-drop --full)" \
     "Historical captain disposition: dropped" "sole dropped body was not retired"
   wrapper_from_code "$dir" add failed-drop "failed body update" --kind scout >/dev/null || fail "could not add failed drop"
   wrapper_from_code "$dir" update failed-drop --body-file "$dir/body" >/dev/null || fail "could not set failed body"
+  printf 'kind=scout\nharness=headless\nproject=%s/code\nworktree=%s/code\n' \
+    "$dir" "$dir" > "$dir/home/state/failed-drop.meta"
   before=$(cat "$dir/home/data/backlog.md")
   cat > "$fakebin/tasks-axi" <<SH
 #!/usr/bin/env bash
@@ -605,6 +613,12 @@ SH
   trap 'touch "$dir/unlock"; [ -z "$child" ] || kill "$child" 2>/dev/null || true; [ -z "$holder" ] || kill "$holder" 2>/dev/null || true' EXIT
   for lock_kind in control meta; do
     for verb in "done" "close" start reopen; do
+      if [ "$verb" = start ]; then
+        printf 'kind=scout\nharness=headless\nproject=%s/code\nworktree=%s/code\n' \
+          "$dir" "$dir" > "$dir/home/state/custody.meta"
+      else
+        rm -f "$dir/home/state/custody.meta"
+      fi
       rm -f "$dir/locked" "$dir/unlock" "$dir/lock-wait" "$dir/tasks-called"
       FM_HOME="$dir/home" bash -c '
         . "$1"
@@ -640,6 +654,9 @@ SH
       assert_absent "$dir/home/state/.meta-custody.lock" "$verb leaked metadata custody"
     done
   done
+  mkdir -p "$dir/code/relative-state"
+  printf 'kind=scout\nharness=headless\nproject=%s/code\nworktree=%s/code\n' \
+    "$dir" "$dir" > "$dir/code/relative-state/custody.meta"
   FM_STATE_OVERRIDE=relative-state wrapper_from_code "$dir" start custody >/dev/null \
     || fail "restart with caller-relative state directory failed"
   assert_absent "$dir/code/relative-state/.control-custody.lock" "backlog-root change leaked caller-relative control custody"
@@ -744,6 +761,10 @@ SH
   for verb in start reopen; do
     wrapper_from_code "$dir" add "body-$verb" "body $verb" --kind scout >/dev/null || fail "could not add body race row"
     wrapper_from_code "$dir" "done" "body-$verb" --drop-file "$dir/words" >/dev/null || fail "could not drop body race row"
+    if [ "$verb" = start ]; then
+      printf 'kind=scout\nharness=headless\nproject=%s/code\nworktree=%s/code\n' \
+        "$dir" "$dir" > "$dir/home/state/body-$verb.meta"
+    fi
     rm -f "$dir/restart-entered" "$dir/release-restart" "$dir/update-wait"
     PATH="$fakebin:$PATH" FAKE_RESTART_VERB="$verb" FM_TASKS_AXI_TIMEOUT=30 \
       wrapper_from_code "$dir" "$verb" "body-$verb" > "$dir/restart-result" 2>&1 &
@@ -815,6 +836,10 @@ SH
           id="$layout-$verb-$noun-$outcome"
           FM_DATA_OVERRIDE="$data_override" wrapper_from_code "$dir" add "$id" "$id" --kind scout >/dev/null || fail "could not add restart failure fixture"
           FM_DATA_OVERRIDE="$data_override" wrapper_from_code "$dir" "done" "$id" --drop-file "$dir/words" >/dev/null || fail "could not drop restart failure fixture"
+          if [ "$verb" = start ]; then
+            printf 'kind=scout\nharness=headless\nproject=%s/code\nworktree=%s/code\n' \
+              "$dir" "$dir" > "$dir/home/state/$id.meta"
+          fi
           rm -f "$dir/restart-failed"
           rc=0
           out=$(FM_DATA_OVERRIDE="$data_override" PATH="$fakebin:$PATH" FAKE_RESTART_VERB="$verb" FAKE_RESTART_OUTCOME="$outcome" \
@@ -875,6 +900,8 @@ SH
   done
   out=$(wrapper_from_code "$dir" task reopen resumed-scout 2>&1) \
     || fail "could not reopen scout: $out"
+  printf 'kind=ship\nharness=headless\nproject=%s/code\nworktree=%s/code\n' \
+    "$dir" "$dir" > "$dir/home/state/resumed-ship.meta"
   out=$(wrapper_from_code "$dir" task start resumed-ship 2>&1) \
     || fail "could not restart ship: $out"
   json=$(FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$ROOT" PATH="$fakebin:$PATH" \
@@ -887,6 +914,7 @@ SH
   printf '# Fresh findings\n' > "$dir/home/data/resumed-scout/report.md"
   out=$(wrapper_from_code "$dir" "task" "done" resumed-scout --report data/resumed-scout/report.md 2>&1) \
     || fail "resumed scout report was refused: $out"
+  rm -f "$dir/home/state/resumed-ship.meta"
   out=$(PATH="$fakebin:$PATH" wrapper_from_code "$dir" task close resumed-ship --pr https://github.com/o/r/pull/9 2>&1) \
     || fail "resumed merged ship was refused: $out"
   json=$(FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$ROOT" PATH="$fakebin:$PATH" \
