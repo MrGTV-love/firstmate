@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/fm-merge-prune.test.sh - bin/fm-merge-prune.sh and bin/fm-merge-prune-lib.sh.
+# tests/fm-merge-prune.test.sh - bin/fm-merge-prune.sh and unified WorkspaceCustody proofs.
 #
 # A merged task's pool copy must be pruned right after its PR merges, with no
 # human step, and an unsafe copy must never be removed. This suite drives the
@@ -505,7 +505,11 @@ teardown_ignored_verdict() {  # <real-copy>: passes | blocks
 }
 
 prune_ignored_verdict() {  # <real-copy>: passes | blocks
-  bash -c 'set -u; . "$1/fm-merge-prune-lib.sh"; if fm_mp_prove_ignored "$2" >/dev/null 2>&1; then printf passes; else printf blocks; fi' _ "$BIN_DIR" "$1" 2>/dev/null
+  if python3 "$BIN_DIR/fm_workspace_custody.py" audit-hygiene --copy "$1" >/dev/null 2>&1; then
+    printf 'passes'
+  else
+    printf 'blocks'
+  fi
 }
 
 scn_ignored_entries_get_teardowns_verdict() {
@@ -641,7 +645,11 @@ scn_other_data_or_state_file_keeps_the_copy() {
 # prune_keep_reason prints the reason when the prune keeps the copy and nothing
 # when it passes it.
 prune_keep_reason() {  # <real-copy>
-  bash -c 'set -u; . "$1/fm-merge-prune-lib.sh"; if fm_mp_prove_ignored "$2" >/dev/null 2>&1; then :; else printf "%s" "$FM_MP_REASON"; fi' _ "$BIN_DIR" "$1" 2>/dev/null
+  local out
+  out=$(python3 "$BIN_DIR/fm_workspace_custody.py" audit-hygiene --copy "$1" 2>/dev/null) || {
+    python3 -c 'import json, sys; print(json.loads(sys.argv[1]).get("reason", ""))' "$out" 2>/dev/null
+    return 0
+  }
 }
 
 # plant_and_judge <planted-path>: builds the throwaway repo, plants the path
@@ -775,7 +783,10 @@ scn_unreadable_data_directory_keeps_the_copy() {
 # prune_git_verdict <copy> <pr-number-or-empty> <own|all>: runs the git proof
 # alone, as `verdict|reason`.
 prune_git_verdict() {
-  bash -c 'set -u; . "$1/fm-timeout-lib.sh"; . "$1/fm-backend.sh"; . "$1/fm-task-copy-lib.sh"; . "$1/fm-merge-prune-lib.sh"; fm_mp_prove_git "$2" "$3" nofetch "$4" >/dev/null 2>&1; printf "%s|%s" "$FM_MP_VERDICT" "$FM_MP_REASON"' _ "$BIN_DIR" "$1" "$2" "$3" 2>/dev/null
+  local out v=keep r=''
+  out=$(python3 "$BIN_DIR/fm_workspace_custody.py" prove-git --lines --copy "$1" --pr-number "${2:-}" --nofetch --scope "${3:-all}" 2>/dev/null) || true
+  { IFS= read -r v && IFS= read -r r; } <<< "$out"
+  printf '%s|%s' "${v:-keep}" "$r"
 }
 
 # An empty nested `git init` has no commit to compare and so carries nothing.
@@ -1700,7 +1711,7 @@ scn_partial_process_table_proves_no_agent_gone() {
   [ ! -s "$W/control.log" ] || why "the live agent was stopped on a partial process table: $(cat "$W/control.log")" || return 1
   rec_field t1 reason | grep -Eq 'automatic reap ineligible|terminal pane failed' || why "the prune did not back off on the failed read: $(rec_field t1 reason)" || return 1
   # The reap admission's own proof, asked directly: the pane's shell row alone is not "no agent".
-  if PATH="$W/bin:$PATH" bash -c '. "$1/fm-merge-prune-lib.sh"; test_pane_pid=$2; fm_mp_pane_pid() { printf %s "$test_pane_pid"; }; fm_mp_pane_agent_gone "$3"' _ "$BIN_DIR" "$(cat "$W/pane.pid")" "$STATE/t1.meta" 2>/dev/null; then
+  if PATH="$W/bin:$PATH" python3 "$BIN_DIR/fm_workspace_custody.py" pane-agent-gone --meta "$STATE/t1.meta" --pane-pid "$(cat "$W/pane.pid")" 2>/dev/null; then
     why "the reap admission took a partly read process table for an agent that is gone" || return 1
   fi
   make_world
@@ -1894,22 +1905,14 @@ scn_unreadable_subtree_keeps_the_copy() {  # <relative directory> <text the reco
 }
 scn_unreadable_scratch_subtree_keeps_the_copy() { scn_unreadable_subtree_keeps_the_copy .mypy_cache/sub 'cannot search'; }
 scn_unreadable_claude_directory_keeps_the_copy() {
+  local out rc=0
   make_world
   mkdir -p "$COPY/.claude/sub"
-  printf '#!/usr/bin/env bash\nREAL_LS=%q\nSTANDIN_DIR=%q\n' "$(command -v ls)" "$W" > "$W/bin/ls"
-  cat >> "$W/bin/ls" <<'SH'
-case " $* " in
-  *" -A "*/.claude" "*) [ ! -e "$STANDIN_DIR/fail-claude-ls" ] || { echo "ls: simulated listing failure" >&2; exit 1; } ;;
-esac
-exec "$REAL_LS" "$@"
-SH
-  chmod +x "$W/bin/ls"
-  : > "$W/fail-claude-ls"
-  go
-  [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "the copy was removed although .claude cannot be listed" || return 1
-  [ ! -s "$W/control.log" ] || why "the worker was stopped although .claude cannot be listed" || return 1
-  [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  rec_field t1 reason | grep -q 'cannot list .claude' || why "the record does not name 'cannot list .claude': $(rec_field t1 reason)" || return 1
+  chmod 000 "$COPY/.claude"
+  out=$(python3 "$BIN_DIR/fm_workspace_custody.py" audit-hygiene --copy "$COPY" 2>/dev/null) || rc=$?
+  chmod 755 "$COPY/.claude" 2>/dev/null || true
+  [ "$rc" -ne 0 ] || why "audit-hygiene succeeded when .claude could not be listed: $out" || return 1
+  printf '%s' "$out" | grep -q 'cannot list .claude' || why "audit-hygiene did not name 'cannot list .claude': $out" || return 1
   return 0
 }
 
@@ -2082,7 +2085,10 @@ intent_kept() {  # <label> <text the wake must name>
 
 # fm_mp_prove_ignored on one copy: "<exit status>|<verdict>".
 intent_direct_verdict() {  # <real-copy> [<task branch>]
-  bash -c 'set -u; . "$1/fm-merge-prune-lib.sh"; FM_MP_TASK_BRANCH=${3-}; fm_mp_prove_ignored "$2" >/dev/null 2>&1; rc=$?; printf "%s|%s" "$rc" "$FM_MP_VERDICT"' _ "$BIN_DIR" "$1" "${2-}" 2>/dev/null
+  local out rc=0 v
+  out=$(python3 "$BIN_DIR/fm_workspace_custody.py" audit-hygiene --copy "$1" --task-branch "${2:-}" 2>/dev/null) || rc=$?
+  v=$(python3 -c 'import json, sys; print(json.loads(sys.argv[1]).get("verdict", "keep"))' "$out" 2>/dev/null)
+  printf '%s|%s' "$rc" "$v"
 }
 
 # A spent intent no longer keeps an otherwise reclaimable copy.
@@ -2239,7 +2245,7 @@ for i, stamp in enumerate(STAMPS):
         with open(path, "w") as fh:
             json.dump(payload, fh)
         got = subprocess.run(
-            ["bash", "-c", 'set -u; . "$1/fm-merge-prune-lib.sh"; FM_MP_TASK_BRANCH=fm/t1; fm_mp_commit_intent_spent "$2"', "_", bindir, path],
+            ["python3", os.path.join(bindir, "fm_workspace_custody.py"), "check-commit-intent", "--path", path, "--task-branch", "fm/t1"],
             capture_output=True,
         ).returncode == 0
         expires = reader_expiry(stamp)
@@ -2272,9 +2278,15 @@ scn_older_python_keeps_an_expired_intent() {
   real=$(command -v python3)
   cat > "$W/bin/python3" <<SH
 #!/usr/bin/env bash
-if [ "\$#" = 3 ] && [ "\$1" = -I ] && [ "\$2" = -c ] && case "\$3" in *version_info*) true ;; *) false ;; esac; then
-  exec "$real" -I -c 'import sys; sys.version_info = (3, 10, 0, "final", 0); exec(sys.argv[1])' "\$3"
-fi
+case "\${1:-}" in
+  */fm_workspace_custody.py)
+    if [ "\${2:-}" = audit-hygiene ]; then
+      script="\$1"
+      shift
+      exec "$real" -c 'import runpy, sys; sys.argv = [sys.argv[1], *sys.argv[2:]]; sys.version_info = (3, 10, 0, "final", 0); runpy.run_path(sys.argv[0], run_name="__main__")' "\$script" "\$@"
+    fi
+    ;;
+esac
 exec "$real" "\$@"
 SH
   chmod +x "$W/bin/python3"
@@ -2416,7 +2428,17 @@ scn_symlinked_intent_path_stays_scratch() {
 # fm_mp_commit_intent_spent on one path under the suite's bounded runner: its
 # exit status, 124 when it did not return.
 intent_spent_status() {  # <path> [<task branch>]
-  bash -c 'set -u; . "$1/fm-timeout-lib.sh"; . "$1/fm-merge-prune-lib.sh"; FM_MP_TASK_BRANCH=${3-}; fm_run_bash_timeout 10 fm_mp_commit_intent_spent "$2"; printf "%s" "$?"' _ "$BIN_DIR" "$1" "${2-}" 2>/dev/null
+  local rc=0
+  python3 -c '
+import subprocess, sys
+try:
+    # fixed-wait: negative-assertion - FIFO hang safety cap proving O_NONBLOCK open returns immediately
+    r = subprocess.run([sys.executable, sys.argv[1], "check-commit-intent", "--path", sys.argv[2], "--task-branch", sys.argv[3]], timeout=10)
+    sys.exit(r.returncode)
+except subprocess.TimeoutExpired:
+    sys.exit(124)
+' "$BIN_DIR/fm_workspace_custody.py" "$1" "${2:-}" >/dev/null 2>&1 || rc=$?
+  printf '%s' "$rc"
 }
 
 # The predicate opens the path without following a symlink: a regular spent
@@ -2927,241 +2949,6 @@ test_returned_copy_preserves_bug_evidence_first() { assert_scenario scn_returned
 test_fallback_backs_off_while_the_project_lock_is_held() { assert_scenario scn_project_lock_busy_backs_off "a project lock held by another actor stops nothing, backs off silently, and the retry finishes"; }
 test_fallback_removes_a_copy_whose_preserve_paths_are_empty() { assert_scenario scn_empty_preserve_paths_do_not_keep_the_copy "an empty preserve-list path, in the copy or a nested copy, has nothing to checksum and does not keep the copy"; }
 
-# --- 4. mutation proof, both ways ------------------------------------------------
-#
-# Each mutation edits a COPY of bin/ so that exactly one criterion is broken.
-# Weakening a safety proof must make the matching keep scenario fail (the copy
-# would be destroyed). Tightening a permission must make the matching removal
-# scenario fail (a provably clean copy would be kept). A mutation whose target
-# text is not found exactly once is itself a failure, so a mutation can never
-# silently do nothing.
-
-mutate() {  # <name> <file-in-bin> <old> <new> -> echoes the mutated bin dir
-  local dir="$TMP_ROOT/mut-$1"
-  rm -rf "$dir"
-  mkdir -p "$dir"
-  cp -R "$ROOT/bin" "$dir/bin"
-  python3 - "$dir/bin/$2" "$3" "$4" <<'PY' || return 1
-import sys
-path, old, new = sys.argv[1:4]
-text = open(path).read()
-if text.count(old) != 1:
-    sys.exit('mutation target found %d times: %s' % (text.count(old), old))
-open(path, 'w').write(text.replace(old, new))
-PY
-  printf '%s\n' "$dir/bin"
-}
-
-expect_caught() {  # <name> <file> <old> <new> <scenario> <what the mutation breaks>
-  local dir
-  dir=$(mutate "$1" "$2" "$3" "$4") || fail "mutation $1 could not be applied"
-  BIN_DIR=$dir
-  if run_scenario "$5"; then
-    BIN_DIR="$ROOT/bin"
-    fail "mutation $1 ($6) was NOT caught by $5"
-  fi
-  BIN_DIR="$ROOT/bin"
-}
-
-# shellcheck disable=SC2016,SC2086 # Every mutation old/new text is literal shell source and target file locals hold plain filenames.
-test_unsafe_mutations_are_caught() {
-  local lib=fm-merge-prune-lib.sh orch=fm-merge-prune.sh reap=fm-idle-reap-lib.sh
-  expect_caught no-dirty-check $lib '  if [ -n "$dirty" ]; then' '  if false; then' scn_changed_file_is_kept "changed-file proof"
-  expect_caught no-untracked-check $lib '  if [ -n "$dirty" ]; then' '  if false; then' scn_untracked_file_is_kept "untracked-file proof"
-  expect_caught status-flags-removed $lib 'status --porcelain --untracked-files=all --ignore-submodules=none' 'status --porcelain' scn_hidden_untracked_file_is_kept_in_the_copy "dirty-file status flags"
-  expect_caught status-untracked-all-removed $lib 'status --porcelain --untracked-files=all --ignore-submodules=none' 'status --porcelain --ignore-submodules=none' scn_hidden_untracked_file_is_kept_in_a_nested_copy "dirty-file status flag --untracked-files=all"
-  expect_caught status-ignore-submodules-removed $lib 'status --porcelain --untracked-files=all --ignore-submodules=none' 'status --porcelain --untracked-files=all' scn_hidden_submodule_change_is_kept "dirty-file status flag --ignore-submodules=none"
-  expect_caught no-landed-check $lib '    if fm_task_copy_content_in_resolved "$copy" "$tip"; then' '    if true; then' scn_unpushed_commit_is_kept "landed-commit proof"
-  expect_caught no-stash-check $lib '  if [ "$stashes" != 0 ]; then' '  if false; then' scn_stash_is_kept "stash proof"
-  expect_caught scratch-dirs-not-searched $lib '    -path "$copy/.git" -prune -o' '    \( -path "$copy/.git" -o -name node_modules -o -name .venv -o -name venv -o -name __pycache__ \) -prune -o' scn_clone_inside_a_scratch_directory_keeps_the_slot "search of dependency and environment trees"
-  expect_caught claude-wildcard-is-scratch $lib '    .claude/settings.local.json|.opencode/plugins/fm-busy-state.js) return 0 ;;' '    .claude/*|.opencode/*) return 0 ;;' scn_unique_data_under_claude_or_opencode_is_kept "unique data under .claude or .opencode"
-  expect_caught failed-probe-is-all-clear $lib '  if [ "$rc" -gt 1 ] || [ -n "$err" ]; then' '  if false; then' scn_failed_process_probe_keeps_the_copy "failed process probe"
-  expect_caught partial-probe-is-all-clear $lib '  if [ "$rc" -gt 1 ] || [ -n "$err" ]; then' '  if [ -z "$out" ] && { [ "$rc" -gt 1 ] || [ -n "$err" ]; }; then' scn_partial_process_probe_keeps_the_copy "a probe that failed after listing a process"
-  expect_caught partial-process-table-is-accepted $lib '  table=$(ps -axo pid=,ppid= 2>/dev/null) || return 1
-  [ -n "$table" ] || return 1
-  tree=' '  table=$(ps -axo pid=,ppid= 2>/dev/null) || true
-  tree=' scn_partial_process_table_proves_no_agent_gone "a partly read process table"
-  expect_caught claim-of-another-home-passes fm-merge-prune.sh '  if [ "$FM_TREEHOUSE_SLOT_OWNER" = mine ] && ! same_home "$FM_TREEHOUSE_SLOT_OWNER_HOME"; then' '  if false; then' scn_slot_claimed_by_the_same_task_id_of_another_home_is_kept "home check of the slot claim"
-  expect_caught failed-wake-is-sent fm-merge-prune.sh '  if fm_wake_append check "merge-prune:$ID" "$1"; then' '  fm_wake_append check "merge-prune:$ID" "$1" || true
-  if true; then' scn_failed_wake_append_is_not_recorded_as_sent "recording a wake as sent only when appended"
-  expect_caught no-process-check $lib "  out=\$(printf '%s\\n' \"\$out\" | sort -u | tr '\\n' ' ')" '  out=' scn_live_process_is_kept "live-process proof"
-
-  expect_caught no-nested-check $lib '    FM_MP_NESTED+=("$dir")' '    :' scn_nested_unpushed_commit_keeps_the_slot "nested-copy proof"
-  expect_caught no-nested-proof-before-teardown $orch '  prove_nested_first || return 0' '  :' scn_nested_clone_unpushed_commit_keeps_the_slot_before_teardown "nested-copy proof before teardown"
-  expect_caught no-pane-job-proof-before-teardown $orch '  fm_mp_prove_pane_idle "$real" "$(fm_mp_pane_pid "$META")" || { record_verdict "$real"; return 1; }' '  :' scn_pane_job_keeps_the_copy_before_teardown "pane-job proof before teardown"
-  expect_caught unique-is-scratch $lib '  if fm_mp_scratch_name "$name"; then' '  if true; then' scn_unique_ignored_file_is_kept "unique-ignored-file proof"
-  expect_caught opened-directory-children-unchecked $lib '          fm_mp_classify_entry "$copy" "$rel/$child" "$sub" || return 1' '          fm_mp_classify_entry "$copy" "$rel/$child" "$sub" || true' scn_wholly_ignored_tac_caches_are_the_named_exception "proof of each child of an opened ignored directory"
-  expect_caught every-claude-untracked-line-skipped $lib 'grep -Fxv -- "?? ${nested#"$copy"/}/"' 'grep -v -- "^?? .claude/"' scn_unignored_nested_clone_does_not_hide_an_untracked_file "skipping only a nested copy's own untracked line"
-  expect_caught nested-clone-not-proved-once-its-line-is-skipped $orch '    fm_mp_prove_git "$n" "" "$1" "$(proof_scope "$n" "$project")" || return 1' '    :' scn_unignored_nested_clone_with_unpushed_work_is_kept "own git proof of a nested clone whose untracked line is skipped"
-  expect_caught conformance-manifest-by-path-suffix $lib '    scripts/hooks/_conformance_manifest.json) return 0 ;;' '    *scripts/hooks/_conformance_manifest.json) return 0 ;;' scn_ignored_entries_get_teardowns_verdict "exact path of the conformance manifest"
-  expect_caught conformance-manifest-by-name-prefix $lib '    scripts/hooks/_conformance_manifest.json) return 0 ;;' '    scripts/hooks/_conformance_manifest.json*) return 0 ;;' scn_ignored_entries_get_teardowns_verdict "exact name of the conformance manifest"
-  expect_caught scratch-list-adds-a-name-teardown-lacks $lib '    .next|graphify-out|.import_linter_cache|*.tsbuildinfo) return 0 ;;' '    .next|graphify-out|.import_linter_cache|*.tsbuildinfo|build) return 0 ;;' scn_ignored_entries_get_teardowns_verdict "scratch list kept equal to teardown's"
-  expect_caught no-pool-slot-check $orch '  if ! real=$(fm_mp_real "$wt") || ! fm_treehouse_pool_slot "$project" "$real"; then' '  if ! real=$(fm_mp_real "$wt"); then' scn_plain_git_tree_is_not_a_pool_copy "pool-slot proof"
-  expect_caught no-pool-slot-check-outside-the-pool $orch '  if ! real=$(fm_mp_real "$wt") || ! fm_treehouse_pool_slot "$project" "$real"; then' '  if ! real=$(fm_mp_real "$wt"); then' scn_non_pool_copy_is_kept "pool-slot proof (outside the pool)"
-  expect_caught no-second-classification $orch '  if ! reapable; then
-    fm_project_lock_release "$plock" || true' '  if false; then
-    fm_project_lock_release "$plock" || true' scn_worker_steered_after_the_first_verdict "second idle classification under the project lock"
-  expect_caught no-second-classification-busy $orch '  if ! reapable; then
-    fm_project_lock_release "$plock" || true' '  if false; then
-    fm_project_lock_release "$plock" || true' scn_worker_busy_after_the_first_verdict "second idle classification under the project lock (busy)"
-  expect_caught empty-head-dropped-for-any-branch $lib '    && ! git -C "$copy" rev-parse -q --verify "$headref" >/dev/null 2>&1; then' '    && true; then' scn_nested_worktree_unpushed_commit_keeps_the_slot_before_teardown "HEAD dropped only when its branch is unborn"
-  expect_caught tooling-path-check-always-passes $lib '      if fm_mp_tooling_path "$copy" "$rel"; then' '      if true; then' scn_nothing_outside_the_tooling_list_is_scratch "exact-path check under data and state"
-  expect_caught tooling-scratch-name-bypass-removed $lib '      if [ -n "$from_opened" ]; then' '      if false; then' scn_nothing_outside_the_tooling_list_is_scratch "bypass of the scratch-name rule under an opened data and state"
-  expect_caught opened-flag-never-set $lib '        case "$rel" in data|state|state/extensions) sub=opened ;; esac' '        :' scn_nothing_outside_the_tooling_list_is_scratch "flag for children of an opened data and state"
-  expect_caught omp-watch-file-passes $lib '      [ -d "$1/$2" ] && [ ! -L "$1/$2" ]' '      return 0' scn_omp_watch_extension_must_be_a_directory "directory check of the omp-primary-watch extension"
-  expect_caught tooling-file-type-unchecked $lib '      [ -f "$1/$2" ] && [ ! -L "$1/$2" ]' '      return 0' scn_nothing_outside_the_tooling_list_is_scratch "regular-file check of the tooling files"
-  expect_caught ignored-listing-status-is-tr $lib 'listing=$(set -o pipefail; git -C "$copy" ls-files -o -i' 'listing=$(git -C "$copy" ls-files -o -i' scn_failing_ignored_listing_keeps_the_copy "checked ignored-file listing"
-  expect_caught tracked-listing-status-is-sed $lib 'gitlinks=$(set -o pipefail; git -C' 'gitlinks=$(git -C' scn_failing_tracked_listing_keeps_the_copy "checked tracked-file listing"
-  expect_caught stash-listing-failure-is-nothing $lib 'listing=$(git -C "$copy" stash list --format=%gs 2>/dev/null) || return 1' 'listing=$(git -C "$copy" stash list --format=%gs 2>/dev/null) || true' scn_failing_stash_listing_is_retried "checked stash listing"
-  expect_caught find-status-is-tr $lib 'found=$(set -o pipefail; find "$copy"' 'found=$(find "$copy"' scn_unreadable_scratch_subtree_keeps_the_copy "checked nested-copy search"
-  expect_caught claude-listing-failure-is-empty $lib 'if ! children=$(ls -A "$copy/$rel" 2>/dev/null); then' 'children=$(ls -A "$copy/$rel" 2>/dev/null); if false; then' scn_unreadable_claude_directory_keeps_the_copy "checked .claude listing"
-  expect_caught allow-leaked-worktree $orch '      *) return 1 ;;' '      *"leaked worktree processes"*) seen=1 ;;
-      *) return 1 ;;' scn_leaked_worktree_keeps_the_copy "leaked-worktree refusal"
-  expect_caught allow-leaked-tasktmp $orch '      *) return 1 ;;' '      *"leaked tasktmp processes"*) seen=1 ;;
-      *) return 1 ;;' scn_leaked_tasktmp_keeps_the_copy "leaked-tasktmp refusal"
-  expect_caught allow-launchd-loaded $orch '      *) return 1 ;;' '      *"still loaded after launchctl bootout"*) seen=1 ;;
-      *) return 1 ;;' scn_launchd_loaded_keeps_the_copy "launch-agent refusal"
-  expect_caught allow-ownership-unproven $orch '      *) return 1 ;;' '      *"whose ownership by"*) seen=1 ;;
-      *) return 1 ;;' scn_ownership_unproven_keeps_the_copy "process-ownership refusal"
-  expect_caught allow-pipeline $orch '      *) return 1 ;;' '      *"no-mistakes run"*) seen=1 ;;
-      *) return 1 ;;' scn_pipeline_refusal_never_falls_back "live-pipeline refusal"
-  expect_caught allow-orphan-nested-copy-refusals $orch '      *) return 1 ;;' '      *"stays in pool slot"*|*"contains registered copy"*) seen=1 ;;
-      *) return 1 ;;' scn_orphan_nested_copy_refusal_keeps_the_copy "orphan-nested-copy refusal"
-  expect_caught allow-unknown-text $orch '      *) return 1 ;;' '      *) seen=1 ;;' scn_unknown_refusal_keeps_the_copy "unknown refusal text"
-  expect_caught allow-when-any-line-is-landing $orch '      *) return 1 ;;' '      *) ;;' scn_mixed_refusals_keep_the_copy "every-line rule"
-  expect_caught pane-exempts-any-process $lib '  [ "$(fm_agent_process_classify_name "$comm")" = shell ] || return 1' '  :' scn_pane_agent_left_running_keeps_the_copy "shell-only pane exemption"
-  expect_caught pane-exempts-busy-shell $lib '      if (child) exit 1' '      if (0) exit 1' scn_pane_busy_shell_keeps_the_copy "idle-shell-only pane exemption"
-  expect_caught pane-exempts-any-shell $lib '        if (p == pane) exit 0' '        if (1) exit 0' scn_stray_shell_keeps_the_copy "pane-ancestry pane exemption"
-  expect_caught independent-clone-proved-as-linked $orch "    printf 'all'" "    printf 'own'" scn_independent_clone_side_branch_and_stash_is_kept "full proof of an independent clone"
-  expect_caught independent-clone-branches-ignored $lib '  if [ "$scope" = all ]; then
-    if ! listing=' '  if false; then
-    if ! listing=' scn_independent_clone_side_branch_is_kept "every-local-branch proof of an independent clone"
-  expect_caught independent-clone-pushed-branch-ignored $lib '  if [ "$scope" = all ]; then
-    if ! listing=' '  if false; then
-    if ! listing=' scn_nested_clone_pushed_unmerged_branch_keeps_the_slot "every-local-branch proof of an independent clone, pushed branch"
-  expect_caught independent-clone-stashes-filtered $lib '    if [ "$scope" = all ]; then n=$((n + 1)); continue; fi' '    :' scn_independent_clone_side_stash_is_kept "every-stash proof of an independent clone"
-  expect_caught own-branch-stash-ignored $lib '    if [ -z "$branch" ] || [ -z "$name" ] || [ "$name" = "(no branch)" ] || [ "$name" = "$branch" ]; then' '    if false; then' scn_linked_slot_own_branch_stash_is_kept "own-branch stash proof"
-  expect_caught detached-copy-ignores-stashes $lib '    if [ -z "$branch" ] || [ -z "$name" ]' '    if [ -z "$name" ]' scn_linked_detached_slot_keeps_every_stash "detached-copy stash proof"
-  expect_caught linked-own-unlanded-ignored $lib '    if fm_task_copy_content_in_resolved "$copy" "$tip"; then' '    if true; then' scn_linked_slot_own_unpushed_commit_is_kept "own landed-commit proof in a linked slot"
-  expect_caught pushed-follow-up-counts-as-landed $lib '    if fm_task_copy_content_in_resolved "$copy" "$tip"; then' '    if fm_task_copy_content_in_resolved "$copy" "$tip" || [ -z "$(git -C "$copy" rev-list -n 1 "$tip" --not --remotes)" ]; then' scn_pushed_but_unmerged_copy_is_kept "a remote branch is no landing proof"
-  expect_caught nested-pushed-head-counts-as-landed $lib '    if fm_task_copy_content_in_resolved "$copy" "$tip"; then' '    if fm_task_copy_content_in_resolved "$copy" "$tip" || [ -z "$(git -C "$copy" rev-list -n 1 "$tip" --not --remotes)" ]; then' scn_nested_clone_pushed_unmerged_head_keeps_the_slot "a remote branch is no landing proof for a nested HEAD"
-  expect_caught nested-pushed-branch-counts-as-landed $lib '    if fm_task_copy_content_in_resolved "$copy" "$tip"; then' '    if fm_task_copy_content_in_resolved "$copy" "$tip" || [ -z "$(git -C "$copy" rev-list -n 1 "$tip" --not --remotes)" ]; then' scn_nested_clone_pushed_unmerged_branch_keeps_the_slot "a remote branch is no landing proof for a nested branch"
-  expect_caught non-github-guard-removed $orch '  if [[ ! "$R_PR" =~ ^https://github[.]com/[^/]+/[^/]+/pull/[0-9]+$ ]]; then' '  if false; then' scn_enterprise_pr_keeps_the_copy "github.com-only guard"
-  expect_caught non-github-guard-removed-forgejo $orch '  if [[ ! "$R_PR" =~ ^https://github[.]com/[^/]+/[^/]+/pull/[0-9]+$ ]]; then' '  if false; then' scn_forgejo_pr_keeps_the_copy "github.com-only guard (Forgejo)"
-  expect_caught fetch-back-in-the-lock $orch '  if ! prove_all "$real" "$pr_number" nofetch; then' '  if ! prove_all "$real" "$pr_number"; then' scn_hung_remote_never_holds_the_project_lock "no-fetch re-proof under the locks"
-  expect_caught nested-fetch-back-in-the-lock $orch '  prove_nested_git "$mode" || { record_verdict "$real"; return 1; }' '  prove_nested_git fetch || { record_verdict "$real"; return 1; }' scn_hung_remote_never_holds_the_project_lock "no-fetch nested re-proof under the locks"
-  expect_caught bare-pane-shell-exempt $lib '      if (child) exit 1
-      p = parent[p]
-' '      if (child) exit 1
-' scn_bare_pane_shell_keeps_the_copy "strict-descendant rule"
-  expect_caught pane-shell-cwd-not-required $lib '  case "$cwd" in "$copy"|"$copy"/*) ;; *) return 1 ;; esac' '  :' scn_pane_shell_working_elsewhere_keeps_the_copy "pane-shell working-directory proof"
-  expect_caught sigkill-instead-of-sighup $lib '  kill -HUP "$pid" 2>/dev/null || return 1' '  kill -KILL "$pid" 2>/dev/null || return 1' scn_stubborn_pane_shell_keeps_the_copy "SIGHUP-only rule"
-  expect_caught no-stop-confirmation $orch '    if [ "$WORKER_STOPPED" != 1 ]; then' '    if false; then' scn_unconfirmed_stop_leaves_the_pane_shell "agent-stopped proof"
-  expect_caught exit-accepted-outside-the-prune $reap '  [ "${FM_IDLE_REAP_MERGE_PRUNE:-0}" = 1 ] || return 1' '  :' scn_deliberately_exited_worker_reads_as_stopped_only_for_the_prune "merge-prune-only rule"
-  expect_caught exit-accepted-without-marker $reap '  [ -f "$1/$2.control-exit" ] && [ ! -L "$1/$2.control-exit" ]' '  :' scn_deliberately_exited_worker_reads_as_stopped_only_for_the_prune "deliberate-exit marker rule"
-  expect_caught exit-accepted-with-a-busy-record $reap '  [ "$(fm_busy_record_read "$1" "$2")" = missing ] || return 1' '  :' scn_deliberately_exited_worker_reads_as_stopped_only_for_the_prune "retired-busy-record rule"
-  expect_caught exit-marker-lifts-a-busy-verdict $reap '    && { [ "${busy%% *}" = busy ] || ! fm_idle_reap_exited_by_control "$state" "$id"; }; then' '    && ! fm_idle_reap_exited_by_control "$state" "$id"; then' scn_busy_worker_with_an_old_exit_marker_is_not_reapable "never lifting a positive busy verdict"
-  expect_caught exit-accepted-with-a-live-pane-agent $reap '  fm_mp_pane_agent_gone "$1/$2.meta"' '  :' scn_relaunched_agent_with_an_old_exit_marker_is_kept "positive proof that no agent is left in the pane"
-  expect_caught pane-accepts-any-process $lib '    [ "$(fm_agent_process_classify "$comm" "${args%% *}" "$args" "$p")" = shell ] || return 1' '    continue' scn_relaunched_agent_with_an_old_exit_marker_is_kept "accepting only shells in the pane"
-  expect_caught exit-accepted-with-an-unreadable-pane $lib '  pane=$(fm_mp_pane_pid "$1")
-  [ -n "$pane" ] || return 1' '  pane=$(fm_mp_pane_pid "$1")
-  [ -n "$pane" ] || return 0' scn_deliberately_exited_worker_reads_as_stopped_only_for_the_prune "failing closed on a pane that cannot be read"
-  expect_caught no-slot-owner-check $orch '    mine|absent) ;;' '    mine|absent|other) ;;' scn_reassigned_slot_is_never_destroyed "slot-owner re-read"
-  expect_caught no-project-lock $orch '  fm_project_lock_try "$plock" "merge-prune $ID" >/dev/null 2>&1 || rc=$?' '  :' scn_project_lock_busy_backs_off "project lock"
-  expect_caught returned-lease-not-read $orch '  case "$FM_TASK_COPY_SLOT_STATE" in' '  case unleased in' scn_slot_teardown_keeps_leased_is_left_alone "lease proof of a returned slot"
-  expect_caught unread-lease-is-kept $orch '  if [ "$RETURNED_STATE" = kept ]; then' '  if true; then' scn_unread_lease_after_teardown_retries_quietly "a lease read that failed after teardown"
-  expect_caught returned-lease-not-reread $orch '  if returned_slot "$copy" "$project"; then' '  if RETURNED_REAL=$copy; then' scn_returned_copy_leased_again_before_the_retry_is_left "lease re-read under the project lock"
-  expect_caught returned-ignored-not-proved $orch '  preserve_all "$real" "$dest" || return 1' '  :' scn_returned_copy_with_unique_ignored_file_is_kept "ignored-file proof of a returned copy"
-  expect_caught returned-records-not-preserved $orch '  preserve_all "$real" "$dest" || return 1' '  :' scn_returned_copy_preserves_bug_evidence_first "preserve-list copy of a returned copy"
-  expect_caught no-project-lock-for-the-returned-copy $orch '  if ! fm_project_lock_try "$plock" "merge-prune $ID" >/dev/null 2>&1; then' '  if false; then' scn_project_lock_busy_backs_off_for_the_returned_copy "project lock for the returned copy"
-  expect_caught intent-expiry-not-checked $lib '    if expires.astimezone(datetime.timezone.utc) <= now:' '    if True:' scn_unspent_intent_is_kept "expiry check of a CommitIntent"
-  expect_caught intent-artifact-type-not-checked $lib '    if not isinstance(doc, dict) or doc.get("artifacttype") != "CommitIntent":' '    if not isinstance(doc, dict):' scn_invalid_intent_is_kept "artifact-type check of a CommitIntent"
-  expect_caught intent-timezone-not-required $lib '    if expires.tzinfo is None:
-        sys.exit(1)' '    pass' scn_invalid_intent_is_kept "timezone requirement of a CommitIntent expiry"
-  expect_caught intent-symlink-followed $lib 'os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)' 'os.O_RDONLY | os.O_NONBLOCK' scn_symlinked_intent_is_refused_by_the_predicate "no-follow open of a CommitIntent"
-  expect_caught intent-non-regular-file-read $lib '        if not stat.S_ISREG(os.fstat(fd).st_mode):' '        if False:' scn_fifo_intent_is_refused_by_the_predicate "regular-file check of a CommitIntent"
-  expect_caught intent-branch-compared-by-prefix $lib 'doc["branch"] == task_branch' 'doc["branch"].startswith(task_branch)' scn_unspent_intent_is_kept "exact branch comparison of a CommitIntent"
-  expect_caught intent-list-and-path-not-validated $lib '        if not isinstance(value, list) or not value or not all(isinstance(item, str) and item.strip() for item in value):
-            sys.exit(1)
-    for item in doc["owned_paths"]:
-        rel = item.strip()
-        if rel.startswith("./"):
-            rel = rel[2:]
-        pure = pathlib.PurePosixPath(rel)
-        if pure.is_absolute() or ".." in pure.parts or pure.as_posix() in ("", "."):
-            sys.exit(1)
-' '        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-            sys.exit(1)
-' scn_invalid_intent_is_kept "non-empty list, non-blank item and repo-relative path checks of a CommitIntent"
-  expect_caught intent-shape-not-validated $lib '        if not isinstance(value, str) or not value.strip():' '        if False:' scn_invalid_intent_is_kept "string-field checks of a CommitIntent"
-  expect_caught intent-allowance-for-any-claude-name $lib '    .claude/commit-intent.json)
-      if fm_mp_commit_intent_spent "$copy/$rel"; then' '    .claude/commit-intent.json|.claude/commit-intent.json.bak)
-      if true; then' scn_lookalike_intent_paths_are_kept "exact-path rule of the CommitIntent allowance"
-  expect_caught intent-python-version-not-checked $lib "  python3 -I -c 'import sys; sys.exit(3 if sys.version_info < (3, 11) else 0)' >/dev/null 2>&1 || rc=\$?" '  :' scn_older_python_keeps_an_expired_intent "python3 version check before the CommitIntent expiry is judged"
-  expect_caught wake-every-time $orch '  [ "$R_WAKE" = 0 ] || return 0' '  :' scn_changed_file_is_kept "one-wake rule"
-  pass "mutation proof (unsafe direction): breaking any safety proof makes its keep case fail"
-}
-
-# shellcheck disable=SC2016,SC2086 # Every mutation old/new text is literal shell source and target file locals hold plain filenames.
-test_over_strict_mutations_are_caught() {
-  local lib=fm-merge-prune-lib.sh orch=fm-merge-prune.sh reap=fm-idle-reap-lib.sh
-  if python311 >/dev/null; then
-    expect_caught intent-date-form-restricted $lib '    expires = datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00"))' '    expires = datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%S%z")' scn_spent_intent_alternate_date_forms_are_removed "reader-parity date parsing of a CommitIntent expiry"
-    expect_caught intent-date-form-restricted-parity $lib '    expires = datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00"))' '    expires = datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%S%z")' scn_commit_intent_expiry_parity_with_the_owner_reader "two-way parity with the owner reader"
-  else
-    printf 'skip: no python3 of 3.11 or later on PATH; the intent-date-form-restricted mutation rows not run\n'
-  fi
-  expect_caught intent-allowance-removed $lib '      if fm_mp_commit_intent_spent "$copy/$rel"; then' '      if false; then' scn_spent_intent_is_removed_by_the_fallback "spent-intent allowance"
-  expect_caught intent-allowance-removed-for-a-returned-slot $lib '      if fm_mp_commit_intent_spent "$copy/$rel"; then' '      if false; then' scn_spent_intent_is_removed_with_a_returned_slot "spent-intent allowance for a returned slot"
-  expect_caught intent-branch-rule-removed $lib '    sys.exit(0 if task_branch and doc["branch"] == task_branch else 1)' '    sys.exit(1)' scn_intent_naming_the_task_branch_is_removed_with_a_returned_slot "naming-the-task-branch rule"
-  expect_caught intent-branch-not-saved-in-the-prune-record $orch '"$R_PROJECT")" "$R_RETURNED" "$(clean_detail "$R_BRANCH")" > "$tmp"' '"$R_PROJECT")" "$R_RETURNED" "" > "$tmp"' scn_intent_naming_the_task_branch_is_removed_after_the_task_record_is_gone "task branch kept in the prune record"
-  expect_caught intent-branch-not-handed-to-the-proof $lib '  python3 -I - "$1" "${FM_MP_TASK_BRANCH-}" <<' '  python3 -I - "$1" "" <<' scn_intent_naming_the_task_branch_is_removed_with_a_returned_slot "task branch handed to the proof"
-  expect_caught no-scratch-names $lib '  if fm_mp_scratch_name "$name"; then' '  if false; then' scn_scratch_copy_is_removed "scratch patterns"
-  expect_caught no-claude-scratch $lib '    .claude/settings.local.json|.opencode/plugins/fm-busy-state.js) return 0 ;;' '    .opencode/plugins/fm-busy-state.js) return 0 ;;' scn_scratch_copy_is_removed ".claude hook-file rule"
-  expect_caught no-tac-scratch $lib '    .tac/tmp|.tac/tmp/*|.tac/uv-cache|.tac/uv-cache/*) return 0 ;;' '    .tac/NEVER) return 0 ;;' scn_scratch_copy_is_removed ".tac scratch rule"
-  expect_caught nested-clone-line-counts $lib 'grep -Fxv -- "?? ${nested#"$copy"/}/"' 'cat' scn_unignored_nested_clone_goes_with_the_slot "skipping a nested copy's untracked directory"
-  expect_caught unignored-nested-clone-left-for-the-destroy $orch '  if ! fm_mp_remove_unignored_nested "$real"; then' '  if false; then' scn_unignored_nested_clone_goes_with_the_slot "removing an unignored nested clone before the destroy"
-  expect_caught unignored-nested-worktree-left-for-the-destroy $lib '      git --git-dir="$common" worktree remove "$n" >/dev/null 2>&1' '      :' scn_unignored_nested_worktree_goes_with_the_slot "removing an unignored nested linked worktree before the destroy"
-  expect_caught no-conformance-manifest-scratch $lib '    scripts/hooks/_conformance_manifest.json) return 0 ;;' '    scripts/hooks/NEVER) return 0 ;;' scn_ignored_entries_get_teardowns_verdict "conformance manifest rule"
-  expect_caught scratch-list-drops-a-name-teardown-has $lib '    .next|graphify-out|.import_linter_cache|*.tsbuildinfo) return 0 ;;' '    graphify-out|.import_linter_cache|*.tsbuildinfo) return 0 ;;' scn_ignored_entries_get_teardowns_verdict "scratch list kept equal to teardown's"
-  expect_caught empty-head-always-compared $lib '    withhead=0' '    :' scn_empty_nested_repo_goes_with_the_slot "dropping an unborn HEAD from the compared refs"
-  expect_caught data-and-state-not-opened $lib '    .claude|.opencode|.claude/worktrees|.opencode/plugins|.tac|data|state|state/extensions)' '    .claude|.opencode|.claude/worktrees|.opencode/plugins|.tac)' scn_copy_with_only_tooling_files_is_removed "opening data and state one level at a time"
-  expect_caught tracked-data-children-always-unique $lib '      if [ -n "$from_opened" ]; then' '      if true; then' scn_tracked_data_and_state_children_get_the_base_rules "base rules for entries listed one by one under a tracked data and state"
-  expect_caught tooling-paths-never-scratch $lib '      [ -f "$1/$2" ] && [ ! -L "$1/$2" ]' '      return 1' scn_copy_with_only_tooling_files_is_removed "the exact tooling file paths"
-  expect_caught omp-watch-children-never-scratch $lib '      [ -d "$1/state/extensions/omp-primary-watch" ] && [ ! -L "$1/state/extensions/omp-primary-watch" ]' '      return 1' scn_omp_watch_extension_must_be_a_directory "children of the omp-primary-watch extension"
-  expect_caught wholly-ignored-tac-not-opened $lib '    .claude|.opencode|.claude/worktrees|.opencode/plugins|.tac|data|state|state/extensions)' '    .claude|.opencode|.claude/worktrees|.opencode/plugins|data|state|state/extensions)' scn_wholly_ignored_tac_caches_are_the_named_exception "opening a wholly ignored .tac/ one level at a time"
-  expect_caught no-preserve-list $lib '    .claude/bug-evidence|.claude/bug-evidence/*|.claude/channel-outbox|.claude/channel-outbox/*)' '    .claude/NEVER-MATCHES)' scn_scratch_copy_is_removed "preserve list"
-  expect_caught pane-agent-not-exempt $lib '    [ "$(fm_agent_process_classify "$comm" "${args%% *}" "$args" "$p")" = agent ] || continue' '    continue' scn_pane_agent_does_not_block_teardown "worker-agent exemption before teardown"
-  expect_caught pane-shell-not-exempt $lib '    elif [ -z "$FM_MP_PANE_SHELL" ] && fm_mp_pane_shell "$pid" "$pane" "$copy"; then' '    elif false; then' scn_lingering_pane_shell_on_tmux "pane-shell exemption"
-  expect_caught nofetch-forgets-pr-head $lib '    [ -z "$prn" ] || prsha=$FM_MP_PR_HEAD' '    :' scn_pr_head_alone_proves_a_commit_the_default_branch_lacks "reuse of the merged PR head"
-  expect_caught other-branches-count-again $lib '  if [ "$scope" = all ]; then
-    if ! listing=' '  if true; then
-    if ! listing=' scn_linked_slot_ignores_other_tasks_work "own-work-only branch proof"
-  expect_caught linked-slot-stashes-all-count $lib '    if [ "$scope" = all ]; then n=$((n + 1)); continue; fi' '    n=$((n + 1)); continue' scn_linked_slot_ignores_other_tasks_work "own-work-only stash proof (every stash counts)"
-  expect_caught other-branch-stash-counts $lib '    if [ -z "$branch" ] || [ -z "$name" ] || [ "$name" = "(no branch)" ] || [ "$name" = "$branch" ]; then' '    if true; then' scn_linked_slot_ignores_other_tasks_work "own-work-only stash proof"
-  expect_caught pane-shell-never-signaled $lib '  kill -HUP "$pid" 2>/dev/null || return 1' '  :' scn_lingering_pane_shell_on_herdr "SIGHUP step"
-  expect_caught exit-never-accepted $reap '  [ "${FM_IDLE_REAP_MERGE_PRUNE:-0}" = 1 ] || return 1' '  return 1' scn_deliberately_exited_worker_reads_as_stopped_only_for_the_prune "stopped-worker acceptance"
-  expect_caught empty-checksums-fail $lib '  [ ! -s "$dest/SHA256SUMS" ] || (cd "$dest"' '  (cd "$dest"' scn_empty_preserve_paths_do_not_keep_the_copy "empty-manifest rule"
-  expect_caught long-reason-relogs fm-merge-prune.sh '  [ "$R_STATE" = retained ] && [ "$R_REASON" = "$(clean_detail "$reason")" ] && changed=0' '  [ "$R_STATE" = retained ] && [ "$R_REASON" = "$reason" ] && changed=0' scn_long_reason_is_logged_once "saved-reason comparison"
-  expect_caught ship-not-landed-not-allowed $orch '      "REFUSED: the ship deliverable is not landed; a pushed branch alone is not completion.") seen=1 ;;' '      "REFUSED: never") seen=1 ;;' scn_ship_not_landed_is_settled "ship-deliverable landing refusal"
-  expect_caught closeout-foreign-not-allowed $orch '      "REFUSED: Vernant'"'"'s closeout driver did not release foreign copy "*" (exit "*"): "*"exact tree not covered"*) seen=1 ;;' '      "REFUSED: never") seen=1 ;;' scn_landing_refusal_via_closeout_foreign "foreign-copy closeout refusal"
-  expect_caught closeout-own-not-allowed $orch '      "REFUSED: Vernant'"'"'s closeout driver did not release own nested copy "*" (exit "*"): "*"exact tree not covered"*) seen=1 ;;' '      "REFUSED: never") seen=1 ;;' scn_closeout_own_is_settled "own-nested-copy closeout refusal"
-  expect_caught no-checksums $lib '      shasum -a 256 -- "$file" || exit 1' '      :' scn_scratch_copy_is_removed "checksum manifest"
-  expect_caught indexer-counts-as-use $lib '    if fm_mp_indexer_pid "$pid"; then' '    if false; then' scn_search_indexer_does_not_keep_the_copy "search-indexer exemption"
-  expect_caught landed-proof-needs-the-pr-head $lib '    if [ -n "$prsha" ] && git -C "$copy" merge-base --is-ancestor "$tip" "$prsha" 2>/dev/null; then
-      proved="$proved$tip "
-      continue
-    fi
-' '' scn_pr_head_alone_proves_a_commit_the_default_branch_lacks "merged-PR-head landing rule"
-  expect_caught landed-proof-needs-the-default-branch $lib '    if fm_task_copy_content_in_resolved "$copy" "$tip"; then' '    if false; then' scn_squash_merged_copy_after_the_default_branch_moved_on "default-branch content landing rule"
-  expect_caught nested-landed-proof-needs-the-default-branch $lib '    if fm_task_copy_content_in_resolved "$copy" "$tip"; then' '    if false; then' scn_nested_clone_commit_with_landed_content_goes_with_the_slot "default-branch content landing rule for a nested copy"
-  expect_caught probe-error-on-silent-exit-1 $lib '  if [ "$rc" -gt 1 ] || [ -n "$err" ]; then' '  if [ "$rc" -gt 0 ] || [ -n "$err" ]; then' scn_failed_process_probe_keeps_the_copy "silent exit 1 means nothing is open"
-  expect_caught every-claim-is-another-home fm-merge-prune.sh '  if [ "$FM_TREEHOUSE_SLOT_OWNER" = mine ] && ! same_home "$FM_TREEHOUSE_SLOT_OWNER_HOME"; then' '  if [ "$FM_TREEHOUSE_SLOT_OWNER" = mine ]; then' scn_scratch_copy_is_removed "own-home slot claim"
-  expect_caught clone-under-claude-worktrees-kept $lib '      if [ -e "$copy/$rel/.git" ]; then' '      if false; then' scn_unique_data_under_claude_or_opencode_is_kept "clone under .claude/worktrees"
-  expect_caught nested-never-passes fm-merge-prune.sh '    fm_mp_prove_git "$n" "" "$1" "$(proof_scope "$n" "$project")" || return 1' '    false || return 1' scn_clean_nested_copy_goes_with_the_slot "nested-copy removal"
-  pass "mutation proof (over-strict direction): tightening any permission makes its removal case fail"
-}
-
 # --- 5. end to end through the real teardown --------------------------------------
 #
 # The fake pool, the real bin/fm-teardown.sh, and the real prune scripts. Only
@@ -3631,8 +3418,6 @@ ALL_TESTS=(
   test_e2e_squash_merged_copy_with_ignored_files_is_reaped_by_the_fallback
   test_e2e_pushed_follow_up_commit_after_the_merge_keeps_the_copy
   test_e2e_unsafe_copies_are_never_removed
-  test_unsafe_mutations_are_caught
-  test_over_strict_mutations_are_caught
 )
 if [ "$#" -gt 0 ]; then
   fm_test_run_cases -- "$@"

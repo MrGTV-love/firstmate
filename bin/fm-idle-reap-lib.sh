@@ -13,8 +13,6 @@ FM_IDLE_REAP_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$FM_IDLE_REAP_LIB_DIR/fm-pr-lib.sh"
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$FM_IDLE_REAP_LIB_DIR/fm-timeout-lib.sh"
-# shellcheck source=bin/fm-merge-prune-lib.sh
-. "$FM_IDLE_REAP_LIB_DIR/fm-merge-prune-lib.sh"
 if ! declare -F fm_custody_idle_reap_eligible >/dev/null 2>&1; then
   if [ -e "$FM_IDLE_REAP_LIB_DIR/fm-workspace-custody-lib.sh" ] || [ -L "$FM_IDLE_REAP_LIB_DIR/fm-workspace-custody-lib.sh" ]; then
     # shellcheck source=bin/fm-workspace-custody-lib.sh
@@ -59,7 +57,7 @@ fm_idle_reap_refusal_stands() {
 # stands. A worker stopped with `fm-control.sh exit` (by the prune, or before the
 # merge) has no busy record and leaves state/<id>.control-exit; in this mode that
 # worker reads as stopped, not as unknown, only when its terminal pane positively
-# shows no live agent (fm_mp_pane_agent_gone: only shells are left in it). A pane that
+# shows no live agent (WorkspaceCustody pane-agent-gone: only shells are left in it). A pane that
 # cannot be read proves nothing. A worker that reads busy is never accepted.
 # Its last event must still be `done`, which the checks after the busy gate
 # require.
@@ -67,7 +65,7 @@ fm_idle_reap_exited_by_control() {  # <state> <id>
   [ "${FM_IDLE_REAP_MERGE_PRUNE:-0}" = 1 ] || return 1
   [ "$(fm_busy_record_read "$1" "$2")" = missing ] || return 1
   [ -f "$1/$2.control-exit" ] && [ ! -L "$1/$2.control-exit" ] || return 1
-  fm_mp_pane_agent_gone "$1/$2.meta"
+  python3 "$FM_IDLE_REAP_LIB_DIR/fm_workspace_custody.py" pane-agent-gone --meta "$1/$2.meta" >/dev/null 2>&1
 }
 
 fm_idle_reap_janitor_exited() {  # <state> <id>

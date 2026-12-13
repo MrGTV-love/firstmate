@@ -9103,7 +9103,7 @@
     {
       "id": "workspace-custody-mount-and-slot-guard",
       "version": "1",
-      "owner": "bin/fm_workspace_custody.py, bin/fm_workspace_custody_fs.py, bin/fm_workspace_custody_ops.py, bin/fm-task-copy-lib.sh",
+      "owner": "bin/fm_core/safe_io.py, bin/fm_workspace_custody.py, bin/fm_workspace_custody_fs.py, bin/fm_workspace_custody_ops.py, bin/fm-task-copy-lib.sh",
       "invariant": "Host workspaces, bare caches, immutable .venv slots, and worker crash leases must verify local APFS/ext4/btrfs/xfs mounts via O_NOFOLLOW pathname-to-descriptor binding, lockfile-hashed seeds, and generation-fenced PID/bundle custody before admission or cleanup.",
       "layer": "runtime-block",
       "source": "WorkspaceCustody dir_fd O_NOFOLLOW pathname walks, Linux /proc/mounts octal decoding, Darwin fstatfs64, FM_WORKSPACE_PROVIDER toggle, strict JSON lease files, and OS PID liveness",
@@ -9155,6 +9155,10 @@
         {
           "file": "bin/fm_workspace_custody_fs.py",
           "match": "refusing cleanup across foreign entry"
+        },
+        {
+          "file": "bin/fm_core/safe_io.py",
+          "match": "refusing atomic write over symlink"
         }
       ]
     },

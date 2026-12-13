@@ -302,12 +302,7 @@ SH
   PIDS_TO_KILL+=("$launcher_pid")
   printf 'backend=tmux\nwindow=firstmate:fm-t1\n' > "$meta"
 
-  bash -c '
-    . "$1/fm-merge-prune-lib.sh"
-    test_pane_pid=$2
-    fm_mp_pane_pid() { printf %s "$test_pane_pid"; }
-    fm_mp_pane_agent_gone "$3"
-  ' _ "$ROOT/bin" "$pane_pid" "$meta" 2>/dev/null || rc=$?
+  python3 "$ROOT/bin/fm_workspace_custody.py" pane-agent-gone --meta "$meta" --pane-pid "$pane_pid" 2>/dev/null || rc=$?
   [ "$rc" -ne 0 ] || fail "fm_mp_pane_agent_gone must not allow a treehouse get process in the pane"
   pass "fm_mp_pane_agent_gone rejects a treehouse get process"
 }

@@ -30,76 +30,8 @@ if ! declare -F secondmate_registry_parse_line >/dev/null 2>&1; then
   . "$FM_TASK_COPY_LIB_DIR/fm-secondmate-registry-lib.sh"
 fi
 if ! declare -F fm_custody_cow_root >/dev/null 2>&1; then
-  if [ -e "$FM_TASK_COPY_LIB_DIR/fm-workspace-custody-lib.sh" ] || [ -L "$FM_TASK_COPY_LIB_DIR/fm-workspace-custody-lib.sh" ]; then
-    # shellcheck source=bin/fm-workspace-custody-lib.sh
-    . "$FM_TASK_COPY_LIB_DIR/fm-workspace-custody-lib.sh"
-  else
-    fm_custody_helper_ready() { CUSTODY_HELPER_ERROR="missing fm-workspace-custody-lib.sh"; return 1; }
-    fm_custody_resolve_provider_file() {
-      local cfg=${CONFIG:-${CONFIG_DIR:-${FM_CONFIG_OVERRIDE:-${FM_HOME:-${FM_ROOT_OVERRIDE:-${FM_TASK_COPY_LIB_DIR%/*}}}/config}}}
-      CUSTODY_PROVIDER_VALUE=
-      if [ -e "$cfg/workspace-provider" ] || [ -L "$cfg/workspace-provider" ]; then
-        CUSTODY_HELPER_ERROR="missing fm-workspace-custody-lib.sh for configured '$cfg/workspace-provider'"
-        return 1
-      fi
-    }
-    fm_custody_cow_root() { echo "error: missing fm-workspace-custody-lib.sh" >&2; return 1; }
-    fm_custody_slot_repo_matches() { return 1; }
-    fm_custody_spawn_load_relaunch() {
-      [ "$(fm_meta_get "$1" workspace_provider 2>/dev/null || true)" != custody-cow ] || {
-        echo "error: missing fm-workspace-custody-lib.sh for custody-cow relaunch" >&2
-        exit 1
-      }
-      return 1
-    }
-    fm_custody_spawn_relaunch_verify() {
-      [ "${1:-}" != custody-cow ] || {
-        echo "error: missing fm-workspace-custody-lib.sh for custody-cow relaunch" >&2
-        return 1
-      }
-      return 0
-    }
-    fm_custody_spawn_task_tmp() {
-      [ "${1:-}" != custody-cow ] || {
-        echo "error: missing fm-workspace-custody-lib.sh for custody-cow spawn" >&2
-        return 1
-      }
-      printf '/tmp/fm-%s' "$2"
-    }
-    fm_custody_spawn_claude_trust() {
-      local prov=$1 fm_root=$3
-      shift 3
-      [ "$prov" != custody-cow ] || {
-        echo "error: missing fm-workspace-custody-lib.sh for custody-cow claude trust" >&2
-        return 1
-      }
-      "$fm_root/bin/fm-claude-trust.sh" "$@" >/dev/null
-    }
-    fm_custody_spawn_agy_trust() {
-      local prov=$1 fm_root=$3
-      shift 3
-      [ "$prov" != custody-cow ] || {
-        echo "error: missing fm-workspace-custody-lib.sh for custody-cow agy trust" >&2
-        return 1
-      }
-      "$fm_root/bin/fm-agy-trust.sh" "$@" >/dev/null
-    }
-    fm_custody_sweep_leases() {
-      local home=$1 state=$2 cfg=$3 f m
-      [ "${FM_WORKSPACE_PROVIDER:-}" != custody-cow ] || return 1
-      [ ! -e "$cfg/workspace-provider" ] && [ ! -L "$cfg/workspace-provider" ] || return 1
-      [ ! -e "$cfg/workspace-custody-root" ] && [ ! -L "$cfg/workspace-custody-root" ] || return 1
-      for f in "$home"/workspace-custody/leases/*/*--g*.json; do
-        [ -e "$f" ] || [ -L "$f" ] || continue
-        return 1
-      done
-      for m in "$state"/*.meta; do
-        [ -f "$m" ] || continue
-        [ "$(fm_meta_get "$m" workspace_provider 2>/dev/null || true)" != custody-cow ] || return 1
-      done
-      return 0
-    }
-  fi
+  # shellcheck source=bin/fm-workspace-custody-lib.sh
+  . "$FM_TASK_COPY_LIB_DIR/fm-workspace-custody-lib.sh"
 fi
 
 # Interpret one completed ps observation without executing a process probe.

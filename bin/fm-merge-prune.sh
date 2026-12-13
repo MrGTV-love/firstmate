@@ -46,7 +46,7 @@
 # may be false positives that `treehouse destroy` will settle: the ship
 # deliverable teardown calls "not landed" (a squash-merged copy, which treehouse
 # counts merged) and a closeout driver's "exact tree not covered" for a nested
-# copy. Only then the fallback of bin/fm-merge-prune-lib.sh runs; every other
+# copy. Only then the fallback of bin/fm_workspace_custody.py runs; every other
 # refusal, unknown text included, keeps the copy at once with one wake: a leaked
 # process, a launch agent rooted in the copy, a process whose ownership is not proven,
 # a live pipeline, a captain call, and an orphan nested copy refused for a HEAD
@@ -76,7 +76,7 @@
 # PR's head; a commit that is only pushed is not landed),
 # holds only scratch or preserved ignored files (the disposable entries of
 # teardown's own list, scripts/hooks/_conformance_manifest.json included, plus
-# the exact tooling paths under data/ and state/ that bin/fm-merge-prune-lib.sh
+# the exact tooling paths under data/ and state/ that bin/fm_workspace_custody_hygiene.py
 # lists; under .claude and .opencode only
 # Firstmate's own hook files, clones, scratch names and the one exact file
 # .claude/commit-intent.json when it is a valid Vernant CommitIntent that is
@@ -197,8 +197,176 @@ SWEEP_LOCK="$STATE/.merge-prune-sweep.lock"
 . "$SCRIPT_DIR/fm-project-lock-lib.sh"
 # shellcheck source=bin/fm-task-copy-lib.sh
 . "$SCRIPT_DIR/fm-task-copy-lib.sh"
-# shellcheck source=bin/fm-merge-prune-lib.sh
-. "$SCRIPT_DIR/fm-merge-prune-lib.sh"
+
+CUSTODY_PY="$SCRIPT_DIR/fm_workspace_custody.py"
+FM_MP_VERDICT=
+FM_MP_REASON=
+FM_MP_PANE_SHELL=
+FM_MP_PR_HEAD=
+FM_MP_DEFAULTS=
+FM_MP_PRESERVE=()
+FM_MP_NESTED=()
+
+fm_mp_real() {
+  (cd "$1" 2>/dev/null && pwd -P)
+}
+
+fm_mp_limit() {  # <key> <fallback-seconds>
+  local dur_home="${FM_DURATION_HOME:-${FM_HOME:-}}"
+  if [ -n "$dur_home" ] && [ ! -f "$dur_home/data/command-durations.jsonl" ]; then
+    printf '%s' "$2"
+    return 0
+  fi
+  python3 "$SCRIPT_DIR/fm-duration.py" limit "$1" --fallback "$2" --percentile 99 --margin 3 2>/dev/null \
+    || printf '%s' "$2"
+}
+
+fm_mp_pane_pid() {  # <meta-file>
+  python3 "$CUSTODY_PY" pane-pid --meta "$1" 2>/dev/null
+}
+
+fm_mp_find_nested() {  # <real-copy>
+  local out line idx=0 v=keep r="cannot search $1 for nested copies"
+  FM_MP_NESTED=()
+  if out=$(python3 "$CUSTODY_PY" find-nested --lines --copy "$1" 2>/dev/null) || [ -n "$out" ]; then
+    while IFS= read -r line; do
+      idx=$((idx + 1))
+      case "$idx" in
+        1) v=$line ;;
+        2) r=$line ;;
+        *) [ -z "$line" ] || FM_MP_NESTED+=("$line") ;;
+      esac
+    done <<< "$out"
+  fi
+  FM_MP_VERDICT=$v
+  FM_MP_REASON=$r
+  [ "$v" = ok ]
+}
+
+_fm_mp_cached_default_for() {  # <copy>
+  local line
+  while IFS= read -r line; do
+    case "$line" in
+      "$1"$'\t'*) printf '%s' "${line##*$'\t'}"; return 0 ;;
+    esac
+  done <<< "$FM_MP_DEFAULTS"
+  return 1
+}
+
+fm_mp_prove_git() {  # <real-copy> [<pr-number>] [<fetch|nofetch>] [<own|all>]
+  local copy=$1 prn=${2:-} mode=${3:-fetch} scope=${4:-all} cached_def='' out line idx=0 n
+  local v=transient r="git status failed in $copy" prh='' defb=''
+  local args=(prove-git --lines --copy "$copy" --scope "$scope")
+  [ -z "$prn" ] || args+=(--pr-number "$prn")
+  if [ "$mode" = nofetch ]; then
+    args+=(--nofetch)
+    [ -z "$prn" ] || [ -z "$FM_MP_PR_HEAD" ] || args+=(--cached-pr-head "$FM_MP_PR_HEAD")
+    cached_def=$(_fm_mp_cached_default_for "$copy" || true)
+    [ -z "$cached_def" ] || args+=(--cached-default-branch "$cached_def")
+  fi
+  for n in ${FM_MP_NESTED[@]+"${FM_MP_NESTED[@]}"}; do
+    args+=(--nested "$n")
+  done
+  if out=$(python3 "$CUSTODY_PY" "${args[@]}" 2>/dev/null) || [ -n "$out" ]; then
+    while IFS= read -r line; do
+      idx=$((idx + 1))
+      case "$idx" in
+        1) v=$line ;;
+        2) r=$line ;;
+        3) prh=$line ;;
+        4) defb=$line ;;
+      esac
+    done <<< "$out"
+  fi
+  if [ "$mode" != nofetch ]; then
+    [ -z "$prn" ] || FM_MP_PR_HEAD=$prh
+    [ -z "$defb" ] || FM_MP_DEFAULTS="$copy"$'\t'"$defb"$'\n'"$FM_MP_DEFAULTS"
+  fi
+  FM_MP_VERDICT=$v
+  FM_MP_REASON=$r
+  [ "$v" = ok ]
+}
+
+fm_mp_prove_ignored() {  # <real-copy>
+  local out line idx=0 v=keep r="cannot list ignored files in $1"
+  FM_MP_PRESERVE=()
+  if out=$(python3 "$CUSTODY_PY" audit-hygiene --lines --copy "$1" --task-branch "${R_BRANCH:-}" 2>/dev/null) || [ -n "$out" ]; then
+    while IFS= read -r line; do
+      idx=$((idx + 1))
+      case "$idx" in
+        1) v=$line ;;
+        2) r=$line ;;
+        *) [ -z "$line" ] || FM_MP_PRESERVE+=("$line") ;;
+      esac
+    done <<< "$out"
+  fi
+  FM_MP_VERDICT=$v
+  FM_MP_REASON=$r
+  [ "$v" = ok ]
+}
+
+fm_mp_preserve_one() {  # <real-copy> <relative-path> <dest-dir>
+  python3 "$CUSTODY_PY" preserve-entries --copy "$1" --dest "$3" "$2" >/dev/null 2>&1
+}
+
+fm_mp_remove_unignored_nested() {  # <real-copy>
+  local out line idx=0 v=keep r="git status failed in $1" n
+  local args=(remove-unignored-nested --lines --copy "$1")
+  for n in ${FM_MP_NESTED[@]+"${FM_MP_NESTED[@]}"}; do
+    args+=(--nested "$n")
+  done
+  if out=$(python3 "$CUSTODY_PY" "${args[@]}" 2>/dev/null) || [ -n "$out" ]; then
+    while IFS= read -r line; do
+      idx=$((idx + 1))
+      case "$idx" in
+        1) v=$line ;;
+        2) r=$line ;;
+      esac
+    done <<< "$out"
+  fi
+  FM_MP_VERDICT=$v
+  FM_MP_REASON=$r
+  [ "$v" = ok ]
+}
+
+fm_mp_prove_pane_idle() {  # <real-copy> <pane-pid>
+  local out line idx=0 v=transient r="process check of the task's terminal pane failed"
+  if out=$(python3 "$CUSTODY_PY" prove-pane-idle --lines --copy "$1" --pane-pid "${2:-}" 2>/dev/null) || [ -n "$out" ]; then
+    while IFS= read -r line; do
+      idx=$((idx + 1))
+      case "$idx" in
+        1) v=$line ;;
+        2) r=$line ;;
+      esac
+    done <<< "$out"
+  fi
+  FM_MP_VERDICT=$v
+  FM_MP_REASON=$r
+  [ "$v" = ok ]
+}
+
+fm_mp_prove_unused() {  # <real-copy> [<pane-pid>]
+  local out line idx=0 v=transient r="process check of $1 failed" sp=''
+  FM_MP_PANE_SHELL=
+  if out=$(python3 "$CUSTODY_PY" prove-unused --lines --copy "$1" --pane-pid "${2:-}" 2>/dev/null) || [ -n "$out" ]; then
+    while IFS= read -r line; do
+      idx=$((idx + 1))
+      case "$idx" in
+        1) v=$line ;;
+        2) r=$line ;;
+        3) sp=$line ;;
+      esac
+    done <<< "$out"
+  fi
+  FM_MP_VERDICT=$v
+  FM_MP_REASON=$r
+  FM_MP_PANE_SHELL=$sp
+  [ "$v" = ok ]
+}
+
+fm_mp_end_pane_shell() {  # <pid> <pane-pid> <real-copy> <seconds>
+  python3 "$CUSTODY_PY" end-pane-shell --shell-pid "$1" --pane-pid "$2" --copy "$3" --wait-secs "$4" >/dev/null 2>&1
+}
 
 TEARDOWN_BIN="${FM_MERGE_PRUNE_TEARDOWN_BIN:-$SCRIPT_DIR/fm-teardown.sh}"
 CONTROL_BIN="${FM_MERGE_PRUNE_CONTROL_BIN:-$SCRIPT_DIR/fm-control.sh}"
@@ -246,7 +414,6 @@ R_PR=; R_ATTEMPTS=0; R_NEXT=0; R_STATE=pending; R_REASON=; R_WAKE=0; R_COPY=; R_
 rec_load() {  # <task-id>; 0 when a well-formed record was read
   local file="$STATE/$1.merge-prune" line version=
   R_PR=; R_ATTEMPTS=0; R_NEXT=0; R_STATE=pending; R_REASON=; R_WAKE=0; R_COPY=; R_ARMED=0; R_PROJECT=; R_RETURNED=0; R_BRANCH=
-  FM_MP_TASK_BRANCH=
   [ -f "$file" ] && [ ! -L "$file" ] || return 1
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
@@ -265,7 +432,6 @@ rec_load() {  # <task-id>; 0 when a well-formed record was read
     esac
   done < "$file"
   [ "$version" = fm-merge-prune-v1 ] || return 1
-  FM_MP_TASK_BRANCH=$R_BRANCH
   case "$R_ATTEMPTS$R_NEXT$R_WAKE$R_ARMED$R_RETURNED" in ''|*[!0-9]*) return 1 ;; esac
   [ -n "$R_PR" ]
 }
@@ -614,11 +780,9 @@ prove_all() {  # <real-copy> <pr-number> [nofetch]
   fm_mp_prove_git "$real" "$pr" "$mode" "$(proof_scope "$real" "$project")" || { record_verdict "$real"; return 1; }
   fm_mp_prove_ignored "$real" || { record_verdict "$real"; return 1; }
   prove_nested_git "$mode" || { record_verdict "$real"; return 1; }
-  if [ "${#FM_MP_NESTED[@]}" -gt 0 ]; then
-    for n in "${FM_MP_NESTED[@]}"; do
-      fm_mp_prove_ignored "$n" || { record_verdict "$real"; return 1; }
-    done
-  fi
+  for n in ${FM_MP_NESTED[@]+"${FM_MP_NESTED[@]}"}; do
+    fm_mp_prove_ignored "$n" || { record_verdict "$real"; return 1; }
+  done
   return 0
 }
 
@@ -837,7 +1001,6 @@ attempt() {
     R_BRANCH=$branch
     rec_save "$ID" || true
   fi
-  FM_MP_TASK_BRANCH=$R_BRANCH
   prove_nested_first || return 0
   run_teardown
   if [ "$TD_RC" -eq 0 ]; then

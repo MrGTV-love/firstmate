@@ -661,8 +661,8 @@ SH
   out=$(
     export PATH="$home/tbin:$PATH"
     j_source_janitor_lib
-    printf 'ok=%s\n' "$(fm_mp_pane_pid "$home/state/t-inv.meta")"
-    printf 'failed=%s;\n' "$(STUB_RC=1 fm_mp_pane_pid "$home/state/t-inv.meta")"
+    printf 'ok=%s\n' "$(fm_janitor_pane_pid "$home/state/t-inv.meta")"
+    printf 'failed=%s;\n' "$(STUB_RC=1 fm_janitor_pane_pid "$home/state/t-inv.meta")"
   )
   assert_contains "$out" "ok=4242" "a successful inventory proves the pane pid"
   assert_contains "$out" "failed=;" "a failed inventory proves no pane pid"

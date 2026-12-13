@@ -422,7 +422,7 @@ teardown_foreign_proc_prove_and_record() {  # <pid>
 # writes, and a graft/ directory that git lists whole as one ignored entry (so it
 # tracks nothing in it) and that holds no .git. Graft rebuilds that index from the
 # tracked source and its hook and session files describe only this copy
-# (data/fm-merge-prune-graft-scratch/report.md). bin/fm-merge-prune-lib.sh judges
+# (data/fm-merge-prune-graft-scratch/report.md). bin/fm_workspace_custody_hygiene.py judges
 # the same entries with this test.
 teardown_graft_generated() {  # <copy> <ignored-entry>
   local nested
