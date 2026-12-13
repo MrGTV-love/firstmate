@@ -1,34 +1,15 @@
 #!/usr/bin/env bash
-# Shared home-level and session-level posture resolution for Firstmate checkouts.
-# This file is sourced by hook entrypoints and CLI helpers and has no side
-# effects on source.
-#
-# Postures:
-#   supervisor   Full Firstmate primary or secondmate supervision.
-#   repair-slot  Non-supervisor engineering session; 3-line SessionStart header;
-#                main-checkout tracked writes confined to an isolated worktree.
-#   direct-dev   Non-supervisor engineering session; 3-line SessionStart header;
-#                direct writes and commits permitted in checkout.
-#   inert        Silent stand-down (task worker, background helper, dev checkout,
-#                or uninitialized plain clone with no configured posture).
-
+# Shared home-level and session-level posture resolution for Firstmate checkouts
+# (supervisor | repair-slot | direct-dev | inert). Sourced with no side effects.
+# shellcheck disable=SC2034 # Populated for callers sourcing fm-posture-lib.sh.
 _FM_POSTURE_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-
 if ! declare -F fm_primary_scope_matches >/dev/null 2>&1; then
   # shellcheck source=bin/fm-primary-scope-lib.sh
   . "$_FM_POSTURE_LIB_DIR/fm-primary-scope-lib.sh"
 fi
-
-# shellcheck disable=SC2034 # Populated for callers sourcing fm-posture-lib.sh.
-FM_RESOLVED_POSTURE=""
-# shellcheck disable=SC2034
-FM_POSTURE_SOURCE=""
-# shellcheck disable=SC2034
-FM_POSTURE_KEY=""
-FM_POSTURE_EFFECTIVE_HOME=""
-FM_POSTURE_EFFECTIVE_STATE=""
-FM_HARNESS_IS_CLAUDE="${FM_HARNESS_IS_CLAUDE:-0}"
-FM_POSTURE_CONFIG_VALUE=""
+FM_RESOLVED_POSTURE="" FM_POSTURE_SOURCE="" FM_POSTURE_KEY=""
+FM_POSTURE_EFFECTIVE_HOME="" FM_POSTURE_EFFECTIVE_STATE=""
+FM_HARNESS_IS_CLAUDE="${FM_HARNESS_IS_CLAUDE:-0}" FM_POSTURE_CONFIG_VALUE=""
 
 fm_posture_is_valid_mode() {  # <value>
   case "${1:-}" in
@@ -676,114 +657,52 @@ fm_posture_payload_session_id_to() {  # <out-var> <payload>
 # Populates FM_RESOLVED_POSTURE, FM_POSTURE_SOURCE, FM_POSTURE_KEY,
 # FM_POSTURE_EFFECTIVE_HOME, and FM_POSTURE_EFFECTIVE_STATE.
 fm_resolve_posture() {  # <root> [<home>] [<state>] [<payload-session-id>]
-  local root=$1 home=${2:-$1} state=${3:-} payload_sid=${4:-}
-  local canon_root
-  FM_RESOLVED_POSTURE="inert"
-  # shellcheck disable=SC2034
-  FM_POSTURE_SOURCE="default"
-  # shellcheck disable=SC2034
-  FM_POSTURE_KEY=""
-
+  local root=$1 home=${2:-$1} state=${3:-} payload_sid=${4:-} canon_root cfg_rc=0
+  FM_RESOLVED_POSTURE="inert" FM_POSTURE_SOURCE="default" FM_POSTURE_KEY=""
   if [ -n "${FM_TASK_ID:-}" ]; then
-    FM_RESOLVED_POSTURE="inert"
-    # shellcheck disable=SC2034
-    FM_POSTURE_SOURCE="task-worker"
+    FM_RESOLVED_POSTURE="inert" FM_POSTURE_SOURCE="task-worker"
     fm_posture_effective_paths "$root" "$home" "$state"
     return 0
   fi
-
   fm_posture_canon_dir_to canon_root "$root"
   fm_posture_effective_paths "$canon_root" "$home" "$state"
-
-  # 1. Live mid-session override for this specific conversation or process ancestry.
-  if _fm_posture_match_session_override "$FM_POSTURE_EFFECTIVE_STATE/posture-sessions" "$payload_sid"; then
-    return 0
-  fi
-
-  # 2. Launch environment variables.
+  _fm_posture_match_session_override "$FM_POSTURE_EFFECTIVE_STATE/posture-sessions" "$payload_sid" && return 0
   if [ -n "${FM_POSTURE:-}" ]; then
-    if fm_posture_is_valid_mode "$FM_POSTURE"; then
-      FM_RESOLVED_POSTURE="$FM_POSTURE"
-      # shellcheck disable=SC2034
-      FM_POSTURE_SOURCE="env"
-      return 0
-    elif [ "$FM_POSTURE" = "inert" ]; then
-      FM_RESOLVED_POSTURE="inert"
-      # shellcheck disable=SC2034
-      FM_POSTURE_SOURCE="env"
-      return 0
+    if fm_posture_is_valid_mode "$FM_POSTURE" || [ "$FM_POSTURE" = "inert" ]; then
+      FM_RESOLVED_POSTURE="$FM_POSTURE" FM_POSTURE_SOURCE="env"
     else
-      FM_RESOLVED_POSTURE="inert"
-      # shellcheck disable=SC2034
-      FM_POSTURE_SOURCE="invalid-env"
-      return 0
+      FM_RESOLVED_POSTURE="inert" FM_POSTURE_SOURCE="invalid-env"
     fi
+    return 0
   fi
   if [ "${FM_SUPERVISOR:-}" = 1 ]; then
-    FM_RESOLVED_POSTURE="supervisor"
-    # shellcheck disable=SC2034
-    FM_POSTURE_SOURCE="env"
-    return 0
+    FM_RESOLVED_POSTURE="supervisor" FM_POSTURE_SOURCE="env"; return 0
   fi
   if [ "${FM_NON_SUPERVISOR:-}" = 1 ] || [ -n "${CLAUDE_BG_SESSION_CREDENTIAL:-}" ]; then
-    FM_RESOLVED_POSTURE="inert"
-    # shellcheck disable=SC2034
-    FM_POSTURE_SOURCE="env"
-    return 0
+    FM_RESOLVED_POSTURE="inert" FM_POSTURE_SOURCE="env"; return 0
   fi
-
-  # 3. Checkout-local config (<root>/config/home-posture).
-  local cfg_rc=0
   fm_posture_read_config_file "$canon_root/config/home-posture" || cfg_rc=$?
   if [ "$cfg_rc" -eq 0 ]; then
-    FM_RESOLVED_POSTURE="$FM_POSTURE_CONFIG_VALUE"
-    # shellcheck disable=SC2034
-    FM_POSTURE_SOURCE="root-config"
-    return 0
+    FM_RESOLVED_POSTURE="$FM_POSTURE_CONFIG_VALUE" FM_POSTURE_SOURCE="root-config"; return 0
   elif [ "$cfg_rc" -eq 2 ]; then
-    FM_RESOLVED_POSTURE="inert"
-    # shellcheck disable=SC2034
-    FM_POSTURE_SOURCE="invalid-config"
-    return 0
+    FM_RESOLVED_POSTURE="inert" FM_POSTURE_SOURCE="invalid-config"; return 0
   fi
-
-  # 4. Decoupled operational home config (<effective_home>/config/home-posture).
   if [ "$FM_POSTURE_EFFECTIVE_HOME" != "$canon_root" ]; then
     cfg_rc=0
     fm_posture_read_config_file "$FM_POSTURE_EFFECTIVE_HOME/config/home-posture" || cfg_rc=$?
     if [ "$cfg_rc" -eq 0 ]; then
-      FM_RESOLVED_POSTURE="$FM_POSTURE_CONFIG_VALUE"
-      # shellcheck disable=SC2034
-      FM_POSTURE_SOURCE="home-config"
-      return 0
+      FM_RESOLVED_POSTURE="$FM_POSTURE_CONFIG_VALUE" FM_POSTURE_SOURCE="home-config"; return 0
     elif [ "$cfg_rc" -eq 2 ]; then
-      FM_RESOLVED_POSTURE="inert"
-      # shellcheck disable=SC2034
-      FM_POSTURE_SOURCE="invalid-config"
-      return 0
+      FM_RESOLVED_POSTURE="inert" FM_POSTURE_SOURCE="invalid-config"; return 0
     fi
   fi
-
-  # 5. Legacy .fm-dev-checkout marker stays silent/inert unless decoupled home qualifies.
   if fm_root_is_dev_checkout "$FM_POSTURE_EFFECTIVE_HOME"; then
-    FM_RESOLVED_POSTURE="inert"
-    # shellcheck disable=SC2034
-    FM_POSTURE_SOURCE="dev-checkout"
-    return 0
+    FM_RESOLVED_POSTURE="inert" FM_POSTURE_SOURCE="dev-checkout"; return 0
   fi
-
-  # 6. Default operational home detection.
   if fm_primary_scope_matches "$canon_root" "$FM_POSTURE_EFFECTIVE_STATE" "$FM_POSTURE_EFFECTIVE_HOME"; then
-    FM_RESOLVED_POSTURE="supervisor"
-    # shellcheck disable=SC2034
-    FM_POSTURE_SOURCE="default"
-    return 0
+    FM_RESOLVED_POSTURE="supervisor" FM_POSTURE_SOURCE="default"; return 0
   fi
-
-  # shellcheck disable=SC2034
-  FM_RESOLVED_POSTURE="inert"
-  # shellcheck disable=SC2034
-  FM_POSTURE_SOURCE="default"
+  FM_RESOLVED_POSTURE="inert" FM_POSTURE_SOURCE="default"
   return 0
 }
 
