@@ -161,21 +161,39 @@ for anc in top.parents:
     state_dir = anc / "state"
     agents_md = anc / "AGENTS.md"
     bin_spawn = anc / "bin" / "fm-spawn.sh"
-    if state_dir.is_symlink() or not state_dir.is_dir():
-        continue
-    if not (agents_md.is_file() or bin_spawn.is_file()):
-        continue
-    for meta in sorted(state_dir.glob("*.meta")):
-        if meta.is_symlink() or not meta.is_file():
+    try:
+        if not stat.S_ISDIR(os.lstat(state_dir).st_mode):
             continue
+    except OSError:
+        continue
+    if not ((not agents_md.is_symlink() and agents_md.is_file()) or (not bin_spawn.is_symlink() and bin_spawn.is_file())):
+        continue
+    try:
+        entries = sorted(os.listdir(state_dir))
+    except OSError:
+        continue
+    for name in entries:
+        if not name.endswith(".meta"):
+            continue
+        meta_path = state_dir / name
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
         try:
-            kv = {}
-            for line in meta.read_text(encoding="utf-8", errors="replace").splitlines():
-                if "=" in line:
-                    k, v = line.split("=", 1)
-                    kv[k.strip()] = v.strip()
+            mfd = os.open(str(meta_path), flags)
         except OSError:
             continue
+        try:
+            if not stat.S_ISREG(os.fstat(mfd).st_mode):
+                os.close(mfd)
+                continue
+            with os.fdopen(mfd, "r", encoding="utf-8", errors="replace") as mfh:
+                lines = mfh.read().splitlines()
+        except OSError:
+            continue
+        kv = {}
+        for line in lines:
+            if "=" in line:
+                k, v = line.split("=", 1)
+                kv[k.strip()] = v.strip()
         wt_val = kv.get("worktree", "")
         prior_val = kv.get("prior_worktree", "")
         if wt_val and prior_val:

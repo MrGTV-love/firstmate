@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pre-execution PATH Git wrapper guard blocking nested worktrees, hook bypasses, and unmounted prunes."""
 from __future__ import annotations
-import os, shutil, subprocess, sys
+import os, shutil, stat, subprocess, sys
 from pathlib import Path
 SHIM_MARKER = b"# FIRSTMATE-MANAGED-GIT-SHIM"
 GIT_SANE_SPACE = frozenset({" ", "\t", "\n", "\r"})
@@ -135,18 +135,13 @@ def _parse_config_kv(spec: str) -> tuple[str, str, bool]:
         return k, v, True
     return spec, "", False
 
-def _parse_global_options(
-    argv: list[str],
-    start_cwd: Path,
-) -> tuple[str | None, list[str], list[str], list[tuple[str, str, bool]], Path, list[str]]:
+def _parse_global_options(argv: list[str], start_cwd: Path) -> tuple[str | None, list[str], list[str], list[tuple[str, str, bool]], Path, list[str]]:
     """Return (mode_or_subcmd, sub_args, global_opts, inline_configs, effective_cwd, fwd_opts)."""
     global_opts: list[str] = []
     fwd_opts: list[str] = []
     inline_configs: list[tuple[str, str, bool]] = []
-    effective_cwd = start_cwd
-    explicit_work_tree: Path | None = None
-    i = 0
-    n = len(argv)
+    effective_cwd, explicit_work_tree = start_cwd, None
+    i, n = 0, len(argv)
     while i < n:
         tok = argv[i]
         if tok == "--":
@@ -170,13 +165,9 @@ def _parse_global_options(
             if tok == "-C":
                 if i + 1 >= n:
                     _refuse("-C requires a directory argument")
-                val = argv[i + 1]
-                pair = ["-C", val]
-                i += 2
+                val, pair, i = argv[i + 1], ["-C", argv[i + 1]], i + 2
             else:
-                val = tok[2:]
-                pair = [tok]
-                i += 1
+                val, pair, i = tok[2:], [tok], i + 1
             global_opts.extend(pair)
             fwd_opts.extend(pair)
             if val:
@@ -186,13 +177,9 @@ def _parse_global_options(
             if tok == "-c":
                 if i + 1 >= n:
                     _refuse("-c requires a key=value argument")
-                val = argv[i + 1]
-                pair = ["-c", val]
-                i += 2
+                val, pair, i = argv[i + 1], ["-c", argv[i + 1]], i + 2
             else:
-                val = tok[2:]
-                pair = [tok]
-                i += 1
+                val, pair, i = tok[2:], [tok], i + 1
             global_opts.extend(pair)
             fwd_opts.extend(pair)
             inline_configs.append(_parse_config_kv(val))
@@ -202,15 +189,9 @@ def _parse_global_options(
             if tok == flag:
                 if i + 1 >= n:
                     _refuse(f"{flag} requires a value")
-                val = argv[i + 1]
-                pair = [flag, val]
-                i += 2
-                matched_long = True
+                val, pair, i, matched_long = argv[i + 1], [flag, argv[i + 1]], i + 2, True
             elif tok.startswith(flag + "="):
-                val = tok[len(flag) + 1 :]
-                pair = [tok]
-                i += 1
-                matched_long = True
+                val, pair, i, matched_long = tok[len(flag) + 1 :], [tok], i + 1, True
             else:
                 continue
             global_opts.extend(pair)
@@ -239,20 +220,11 @@ def _git_exec_path(real_git: str, stripped_path: str) -> str | None:
     env["PATH"] = stripped_path
     env.pop("GIT_EXEC_PATH", None)
     try:
-        proc = subprocess.run(
-            [real_git, "--exec-path"],
-            capture_output=True,
-            text=True,
-            env=env,
-            check=False,
-            # measured: value=5 date=2026-12-12 host=Mac-Studio.local margin=54x (local /usr/bin/git --exec-path measured 0.0926s)
-            timeout=5,
-        )
+        # measured: value=5 date=2026-12-12 host=Mac-Studio.local margin=54x (local /usr/bin/git --exec-path measured 0.0926s)
+        proc = subprocess.run([real_git, "--exec-path"], capture_output=True, text=True, env=env, check=False, timeout=5)
     except (OSError, subprocess.SubprocessError):
         return None
-    if proc.returncode == 0 and proc.stdout.strip():
-        return proc.stdout.strip()
-    return None
+    return proc.stdout.strip() if proc.returncode == 0 and proc.stdout.strip() else None
 
 def _check_git_exec_path_env(real_git: str, stripped_path: str) -> None:
     raw_ep = os.environ.get("GIT_EXEC_PATH")
@@ -280,12 +252,7 @@ def _has_external_git_helper(subcmd: str, real_git: str, stripped_path: str) -> 
             return True
     return shutil.which(helper_name, path=stripped_path) is not None
 
-def resolve_alias_and_dispatch(
-    argv: list[str],
-    real_git: str,
-    stripped_path: str,
-    start_cwd: Path,
-) -> tuple[str, list[str], list[str], list[tuple[str, str, bool]], Path, list[str]]:
+def resolve_alias_and_dispatch(argv: list[str], real_git: str, stripped_path: str, start_cwd: Path) -> tuple[str, list[str], list[str], list[tuple[str, str, bool]], Path, list[str]]:
     """Parse global options, honor external git-<name> precedence, and expand non-! aliases."""
     subcmd, sub_args, global_opts, inline_configs, effective_cwd, fwd_opts = _parse_global_options(argv, start_cwd)
     if subcmd is None or subcmd == "__PASSTHROUGH__":
@@ -302,16 +269,8 @@ def resolve_alias_and_dispatch(
         env = os.environ.copy()
         env["PATH"] = stripped_path
         try:
-            proc = subprocess.run(
-                [real_git, *fwd_opts, "config", "--get", f"alias.{subcmd}"],
-                capture_output=True,
-                text=True,
-                cwd=str(start_cwd) if start_cwd.is_dir() else None,
-                env=env,
-                check=False,
-                # measured: value=5 date=2026-12-12 host=Mac-Studio.local margin=192x (local git config --get measured 0.0260s)
-                timeout=5,
-            )
+            # measured: value=5 date=2026-12-12 host=Mac-Studio.local margin=192x (local git config --get measured 0.0260s)
+            proc = subprocess.run([real_git, *fwd_opts, "config", "--get", f"alias.{subcmd}"], capture_output=True, text=True, cwd=str(start_cwd) if start_cwd.is_dir() else None, env=env, check=False, timeout=5)
         except (OSError, subprocess.SubprocessError) as exc:
             _refuse(f"failed querying git alias.{subcmd}: {exc}")
         if proc.returncode != 0:
@@ -328,10 +287,7 @@ def resolve_alias_and_dispatch(
 def _resolve_target_componentwise(target: str, base_cwd: Path) -> Path:
     if not target:
         return Path(os.path.realpath(str(base_cwd)))
-    if target.startswith("/"):
-        cur = Path("/")
-    else:
-        cur = Path(os.path.realpath(str(base_cwd)))
+    cur = Path("/") if target.startswith("/") else Path(os.path.realpath(str(base_cwd)))
     raw_parts = target.split("/")
     for idx, comp in enumerate(raw_parts):
         if not comp or comp == ".":
@@ -345,12 +301,8 @@ def _resolve_target_componentwise(target: str, base_cwd: Path) -> Path:
         else:
             cur = nxt
             for tail in raw_parts[idx + 1 :]:
-                if not tail or tail == ".":
-                    continue
-                if tail == "..":
-                    cur = cur.parent
-                else:
-                    cur = cur / tail
+                if tail and tail != ".":
+                    cur = cur.parent if tail == ".." else (cur / tail)
             break
     return cur
 _SHARED_TEMP_ROOTS = frozenset({"/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp"})
@@ -512,32 +464,94 @@ def _collect_env_configs() -> list[tuple[str, str, bool]]:
             configs.append((key, val, has_val))
     return configs
 
-def _is_valid_firstmate_hooks_carrier(val: str, effective_cwd: Path) -> bool:
-    if not val:
-        return False
-    raw = Path(val)
-    cand = raw if raw.is_absolute() else (effective_cwd / raw)
-    if cand.is_symlink():
-        return False
+def _q_hook(s: str) -> str:
+    return "'" + s.replace("'", "'\\''") + "'"
+
+def _read_reg_nofollow(p: Path, require_ro_exec: bool = False) -> str | None:
     try:
+        fd = os.open(str(p), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            os.close(fd)
+            return None
+        if require_ro_exec and ((st.st_mode & 0o111) == 0 or (st.st_mode & 0o222) != 0):
+            os.close(fd)
+            return None
+        with os.fdopen(fd, "r", encoding="utf-8", errors="strict") as fh:
+            return fh.read()
+    except (OSError, UnicodeDecodeError):
+        return None
+
+def _expected_chain_body(hooks_dir: str) -> str:
+    q = _q_hook(hooks_dir)
+    return "\n".join([
+        "unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0", f"ours={q}", "name=${0##*/}",
+        "orig=$(unset GIT_CONFIG_PARAMETERS; git rev-parse --path-format=absolute --git-path hooks 2>/dev/null) || {",
+        '  if hooks_path=$(unset GIT_CONFIG_PARAMETERS; git config --get --type=path core.hooksPath 2>/dev/null) && [ -z "$hooks_path" ]; then',
+        "    exit 0", "  fi", "  (unset GIT_CONFIG_PARAMETERS; git rev-parse --path-format=absolute --git-path hooks >/dev/null)",
+        '  echo "fm-git-strip-ai-trailers: cannot resolve this repository\'s hooks directory; refusing to skip its $name hook" >&2',
+        "  exit 1", "}", 'if [ "$orig" = "$ours" ]; then', "  exit 0", "fi", 'if [ -x "$orig/$name" ]; then', '  exec "$orig/$name" "$@"', "fi", ""
+    ])
+
+def _is_valid_firstmate_hooks_carrier(val: str, effective_cwd: Path, real_git: str, stripped_path: str, fwd_opts: list[str]) -> bool:
+    if not val or Path(val).is_symlink():
+        return False
+    cand = Path(val) if Path(val).is_absolute() else (effective_cwd / val)
+    try:
+        if not stat.S_ISDIR(os.lstat(cand).st_mode):
+            return False
         resolved = cand.resolve(strict=True)
+        rst = os.lstat(resolved)
     except OSError:
         return False
-    if not resolved.is_dir() or not resolved.name.endswith(".git-hooks"):
+    if not stat.S_ISDIR(rst.st_mode) or (rst.st_mode & 0o222) != 0 or not resolved.name.endswith(".git-hooks"):
         return False
-    state_dir = resolved.parent
-    if state_dir.name != "state":
+    state_dir, task_id = resolved.parent, resolved.name[: -len(".git-hooks")]
+    if state_dir.name != "state" or not task_id or state_dir.is_symlink():
         return False
-    task_id = resolved.name[: -len(".git-hooks")]
-    if not task_id:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_CONFIG_")}
+    env["PATH"] = stripped_path
+    try:
+        # measured: value=5 date=2026-12-12 host=Mac-Studio.local margin=306x (local git rev-parse measured 0.0163s)
+        rp = subprocess.run([real_git, *fwd_opts, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"],
+                            capture_output=True, text=True, cwd=str(effective_cwd) if effective_cwd.is_dir() else None, env=env, check=False, timeout=5)
+    except (OSError, subprocess.SubprocessError):
         return False
-    meta_file = state_dir / f"{task_id}.meta"
-    scan_helper = resolved / "fm-scan-commit"
-    if meta_file.is_symlink() or not meta_file.is_file():
+    lines = [ln.strip() for ln in rp.stdout.splitlines() if ln.strip()] if rp.returncode == 0 else []
+    if len(lines) != 3:
         return False
-    if not scan_helper.is_file() or not os.access(scan_helper, os.X_OK):
+    wt_top, git_dir, common_dir = Path(os.path.realpath(lines[0])), Path(os.path.realpath(lines[1])), Path(os.path.realpath(lines[2]))
+    home_real, fm_root = Path(os.path.realpath(state_dir.parent)), Path(__file__).resolve().parent.parent
+    if git_dir != common_dir and (home_real == wt_top or wt_top in home_real.parents):
         return False
-    return True
+    if not all(not (home_real / d).is_symlink() and (home_real / d).is_dir() for d in ("data", "projects", "state", "config")):
+        return False
+    if not (home_real == fm_root or home_real in common_dir.parents or (home_real / "state" / ".last-watcher-beat").exists() or (home_real / "state" / ".fm-session.lock").exists()):
+        return False
+    meta_txt = _read_reg_nofollow(state_dir / f"{task_id}.meta")
+    if meta_txt is None:
+        return False
+    meta_wt = next((ln.split("=", 1)[1].strip() for ln in meta_txt.splitlines() if ln.startswith("worktree=")), "")
+    if not meta_wt or os.path.realpath(meta_wt) != str(wt_top):
+        return False
+    sec_candidates = [str((home_real / "bin" / "fm-git-secrets.py").resolve()), str((fm_root / "bin" / "fm-git-secrets.py").resolve())]
+    chain = _expected_chain_body(str(resolved))
+    pc_txt = _read_reg_nofollow(resolved / "pre-commit", require_ro_exec=True)
+    pmc_txt = _read_reg_nofollow(resolved / "pre-merge-commit", require_ro_exec=True)
+    sc_txt = _read_reg_nofollow(resolved / "fm-scan-commit", require_ro_exec=True)
+    if pc_txt is None or pmc_txt is None or sc_txt is None or _read_reg_nofollow(resolved / "commit-msg", require_ro_exec=True) is None:
+        return False
+    if pmc_txt != f"#!/usr/bin/env bash\nset -u\n{chain}":
+        return False
+    q_wt = _q_hook(str(wt_top))
+    return any(
+        pc_txt == f"#!/usr/bin/env bash\nset -u\n(\n{chain}) || exit $?\npython3 {_q_hook(sp)} --task-worktree {q_wt} pre-commit || exit $?\n"
+        and sc_txt == f"#!/usr/bin/env bash\nexec python3 {_q_hook(sp)} --task-worktree {q_wt} pre-commit\n"
+        for sp in sec_candidates
+    )
 
 def _is_protected_hook_key(key: str) -> bool:
     kl = key.strip().lower()
@@ -614,24 +628,7 @@ def _check_short_no_verify(subcmd: str, sub_args: list[str]) -> None:
         return
     val_flags = {"m", "F", "C", "c", "t"} if subcmd == "commit" else {"C", "p"}
     attached_only = {"S", "u"} if subcmd == "commit" else {"S"}
-    long_val_flags = (
-        {
-            "--author",
-            "--date",
-            "--cleanup",
-            "--file",
-            "--message",
-            "--template",
-            "--reuse-message",
-            "--reedit-message",
-            "--fixup",
-            "--squash",
-            "--pathspec-from-file",
-            "--trailer",
-        }
-        if subcmd == "commit"
-        else {"--whitespace", "--directory", "--exclude", "--include", "--quoted-cr", "--empty"}
-    )
+    long_val_flags = ({"--author", "--date", "--cleanup", "--file", "--message", "--template", "--reuse-message", "--reedit-message", "--fixup", "--squash", "--pathspec-from-file", "--trailer"} if subcmd == "commit" else {"--whitespace", "--directory", "--exclude", "--include", "--quoted-cr", "--empty"})
     i = 0
     while i < len(sub_args):
         tok = sub_args[i]
@@ -655,12 +652,7 @@ def _check_short_no_verify(subcmd: str, sub_args: list[str]) -> None:
                 j += 1
         i += 1
 
-def check_hook_bypass(
-    subcmd: str,
-    sub_args: list[str],
-    inline_configs: list[tuple[str, str, bool]],
-    effective_cwd: Path,
-) -> None:
+def check_hook_bypass(subcmd: str, sub_args: list[str], inline_configs: list[tuple[str, str, bool]], effective_cwd: Path, real_git: str = "/usr/bin/git", stripped_path: str = "/usr/bin:/bin", fwd_opts: list[str] | None = None) -> None:
     """Block --no-verify, short -n on commit/am, and core.hooksPath / hook.*.enabled bypasses."""
     if subcmd not in HOOK_GUARDED_SUBCOMMANDS:
         return
@@ -683,7 +675,7 @@ def check_hook_bypass(
     for key, val, has_eq in [*inline_configs, *_collect_env_configs()]:
         kl = key.strip().lower()
         if kl == "core.hookspath":
-            if has_eq and _is_valid_firstmate_hooks_carrier(val, effective_cwd):
+            if has_eq and _is_valid_firstmate_hooks_carrier(val, effective_cwd, real_git, stripped_path, fwd_opts or []):
                 continue
             _refuse(f"core.hooksPath override ({key}={val!r}) is forbidden on git {subcmd}")
         if kl.startswith("hook.") and kl.endswith(".enabled"):
@@ -698,16 +690,8 @@ def _discover_required_sentinels(real_git: str, fwd_opts: list[str], start_cwd: 
     env = os.environ.copy()
     env["PATH"] = stripped_path
     try:
-        proc = subprocess.run(
-            [real_git, *fwd_opts, "rev-parse", "--path-format=absolute", "--git-common-dir"],
-            capture_output=True,
-            text=True,
-            cwd=str(start_cwd) if start_cwd.is_dir() else None,
-            env=env,
-            check=False,
-            # measured: value=5 date=2026-12-12 host=Mac-Studio.local margin=306x (local git rev-parse --git-common-dir measured 0.0163s)
-            timeout=5,
-        )
+        # measured: value=5 date=2026-12-12 host=Mac-Studio.local margin=306x (local git rev-parse --git-common-dir measured 0.0163s)
+        proc = subprocess.run([real_git, *fwd_opts, "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True, cwd=str(start_cwd) if start_cwd.is_dir() else None, env=env, check=False, timeout=5)
     except (OSError, subprocess.SubprocessError):
         proc = None
     if proc is not None and proc.returncode == 0 and proc.stdout.strip():
@@ -738,14 +722,7 @@ def _discover_required_sentinels(real_git: str, fwd_opts: list[str], start_cwd: 
             deduped.append(s)
     return deduped
 
-def check_worktree_prune_sentinel(
-    real_git: str,
-    fwd_opts: list[str],
-    start_cwd: Path,
-    stripped_path: str,
-    subcmd: str,
-    sub_args: list[str],
-) -> list[str]:
+def check_worktree_prune_sentinel(real_git: str, fwd_opts: list[str], start_cwd: Path, stripped_path: str, subcmd: str, sub_args: list[str]) -> list[str]:
     """Block worktree prune and disable gc worktree expiry when any required Treehouse sentinel is absent."""
     is_prune = subcmd == "worktree" and bool(sub_args) and sub_args[0] == "prune"
     is_gc = subcmd in ("gc", "maintenance")
@@ -782,7 +759,7 @@ def main(cli_argv: list[str] | None = None) -> int:
         os.execv(real_git, [real_git, *git_argv])
     if subcmd == "worktree":
         check_worktree_target(sub_args, effective_cwd)
-    check_hook_bypass(subcmd, sub_args, inline_configs, effective_cwd)
+    check_hook_bypass(subcmd, sub_args, inline_configs, effective_cwd, real_git, stripped_path, fwd_opts)
     injected_opts = check_worktree_prune_sentinel(real_git, fwd_opts, start_cwd, stripped_path, subcmd, sub_args)
     exec_argv = [real_git, *global_opts, *injected_opts, subcmd, *sub_args]
     os.execv(real_git, exec_argv)

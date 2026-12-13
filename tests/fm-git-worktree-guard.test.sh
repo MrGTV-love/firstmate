@@ -231,15 +231,43 @@ for cfg_write in \
   assert_equals "1" "$?" "C02: git $cfg_write refused"
 done
 
-# Forged .git-hooks carrier without sibling .meta vs genuine Firstmate <state>/<id>.git-hooks carrier!
+# Forged .git-hooks carriers (missing meta/scan, complete forgery omitting pre-commit, non-chaining pre-commit, wrong-worktree carrier) vs genuine Firstmate carrier!
 mkdir -p "$TMP_ROOT/fake-state/state/t.git-hooks"
 printf '#!/bin/sh\nexit 0\n' > "$TMP_ROOT/fake-state/state/t.git-hooks/commit-msg"
 chmod 0755 "$TMP_ROOT/fake-state/state/t.git-hooks/commit-msg"
 PATH="$SHIM_PATH" git -C "$EXT_MOVED" -c "core.hooksPath=$TMP_ROOT/fake-state/state/t.git-hooks" commit -m x >/dev/null 2>&1
 assert_equals "1" "$?" "C02: forged state/t.git-hooks without t.meta and fm-scan-commit refused"
 
-REAL_ST="$TMP_ROOT/real-home/state"
-mkdir -p "$REAL_ST"
+FORGED_HOME="$TMP_ROOT/forged-home"
+mkdir -p "$FORGED_HOME/data" "$FORGED_HOME/projects" "$FORGED_HOME/state/fg.git-hooks" "$FORGED_HOME/config"
+touch "$FORGED_HOME/state/.last-watcher-beat"
+printf 'worktree=%s\n' "$EXT_MOVED" > "$FORGED_HOME/state/fg.meta"
+for fhook in fm-scan-commit commit-msg; do
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$FORGED_HOME/state/fg.git-hooks/$fhook"
+  chmod 500 "$FORGED_HOME/state/fg.git-hooks/$fhook"
+done
+chmod 500 "$FORGED_HOME/state/fg.git-hooks"
+ALLOW_HOOK_PASS=0 PATH="$SHIM_PATH" git -C "$EXT_MOVED" -c "core.hooksPath=$FORGED_HOME/state/fg.git-hooks" commit -m "forged missing pre-commit" >/dev/null 2>&1
+assert_equals "1" "$?" "C02/F1: complete forgery with meta + fm-scan-commit but omitting pre-commit refused"
+
+chmod 700 "$FORGED_HOME/state/fg.git-hooks"
+for fhook in pre-commit pre-merge-commit; do
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$FORGED_HOME/state/fg.git-hooks/$fhook"
+  chmod 500 "$FORGED_HOME/state/fg.git-hooks/$fhook"
+done
+chmod 500 "$FORGED_HOME/state/fg.git-hooks"
+ALLOW_HOOK_PASS=0 PATH="$SHIM_PATH" git -C "$EXT_MOVED" -c "core.hooksPath=$FORGED_HOME/state/fg.git-hooks" commit -m "forged non-chaining pre-commit" >/dev/null 2>&1
+assert_equals "1" "$?" "C02/F1: forgery with non-chaining pre-commit refused"
+
+REAL_HOME="$TMP_ROOT/real-home"
+REAL_ST="$REAL_HOME/state"
+mkdir -p "$REAL_HOME/data" "$REAL_HOME/projects" "$REAL_ST" "$REAL_HOME/config"
+touch "$REAL_ST/.last-watcher-beat"
+printf 'worktree=%s\n' "$REPO" > "$REAL_ST/wrongwt.meta"
+bash "$ROOT/bin/fm-git-strip-ai-trailers.sh" install "$REAL_ST/wrongwt.git-hooks" "$REPO" 0
+ALLOW_HOOK_PASS=1 PATH="$SHIM_PATH" git -C "$EXT_MOVED" -c "core.hooksPath=$REAL_ST/wrongwt.git-hooks" commit -m "wrong worktree carrier" >/dev/null 2>&1
+assert_equals "1" "$?" "C02/F1: carrier bound to different worktree refused"
+
 printf 'worktree=%s\n' "$EXT_MOVED" > "$REAL_ST/t1.meta"
 bash "$ROOT/bin/fm-git-strip-ai-trailers.sh" install "$REAL_ST/t1.git-hooks" "$EXT_MOVED" 0
 ALLOW_HOOK_PASS=0 PATH="$SHIM_PATH" git -C "$EXT_MOVED" -c "core.hooksPath=$REAL_ST/t1.git-hooks" commit -m "blocked by chained pre-commit" >/dev/null 2>&1
@@ -539,6 +567,24 @@ pp_out=$(cd "$EXT_VOL_SLOT" && PATH="$SHIM1:$PP_FAKEBIN:$BASE_PATH" bash "$ROOT/
 pp_rc=$?
 assert_equals "0" "$pp_rc" "C06: fm-prepush-check.sh exits 0 from external .treehouse slot ($pp_out)"
 assert_contains "$pp_out" "merge_tree=" "C06: fm-prepush-check.sh completed merge-tree verification in external .treehouse slot"
+
+# 4b) Direct fm-guard-readiness.py execution against external .treehouse slot lacking volume-local state/ (positive match + task-id mismatch + conflicting .meta)!
+EXT_SLOT_REAL=$(cd "$EXT_VOL_SLOT" && pwd -P)
+PP_BASE_SHA=$(git -C "$EXT_VOL_SLOT" rev-parse origin/main)
+PP_HEAD_SHA=$(git -C "$EXT_VOL_SLOT" rev-parse HEAD)
+mkdir -p "$PP_HOME/data/pp-task"
+printf 'worktree=%s\n' "$EXT_SLOT_REAL" > "$PP_HOME/state/pp-task.meta"
+gr_ok=$(python3 "$ROOT/bin/fm-guard-readiness.py" check --record-dir "$PP_HOME/data/pp-task" --repo-dir "$EXT_VOL_SLOT" --base "$PP_BASE_SHA" --head "$PP_HEAD_SHA" --auto --task-id pp-task --json 2>&1)
+assert_equals "0" "$?" "E1: fm-guard-readiness.py resolves rep_states metadata for external .treehouse slot ($gr_ok)"
+assert_contains "$gr_ok" '"ok":true' "E1: external .treehouse slot readiness check returns ok=true"
+gr_mismatch=$(python3 "$ROOT/bin/fm-guard-readiness.py" check --record-dir "$PP_HOME/data/pp-task" --repo-dir "$EXT_VOL_SLOT" --base "$PP_BASE_SHA" --head "$PP_HEAD_SHA" --auto --task-id wrong-task --json 2>&1)
+assert_not_equals "0" "$?" "E1: fm-guard-readiness.py rejects --task-id mismatch against rep_states metadata"
+assert_contains "$gr_mismatch" "mismatches authoritative worktree task" "E1: task-id mismatch diagnostic cites derived authoritative task"
+printf 'worktree=%s\n' "$EXT_SLOT_REAL" > "$PP_HOME/state/pp-conflict.meta"
+gr_conflict=$(python3 "$ROOT/bin/fm-guard-readiness.py" check --record-dir "$PP_HOME/data/pp-task" --repo-dir "$EXT_VOL_SLOT" --base "$PP_BASE_SHA" --head "$PP_HEAD_SHA" --auto --json 2>&1)
+assert_not_equals "0" "$?" "E1: fm-guard-readiness.py rejects conflicting rep_states metadata entries for external .treehouse slot"
+assert_contains "$gr_conflict" "multiple state/*.meta entries claim worktree" "E1: conflicting rep_states diagnostic printed"
+rm -f "$PP_HOME/state/pp-conflict.meta"
 
 # 5) Symlink followed by '..' resolves symlink BEFORE '..' on BOTH worktree add and worktree move (plus external positive control)!
 mkdir -p "$REPO/subdir" "$TMP_ROOT/outside-links" "$TMP_ROOT/ext-real/subdir"

@@ -244,6 +244,12 @@ if "--help" in args:
     print("--json --if-lease-holder --if-lease-id --if-clean")
     sys.exit(0)
 if args[0] == "status":
+    mode = os.environ.get("FAKE_STATUS_MODE", "")
+    if mode == "empty_stdout":
+        sys.exit(0)
+    if mode == "bad_dict":
+        print("{}")
+        sys.exit(0)
     print(st_file.read_text())
     sys.exit(0)
 if args[0] == "get":
@@ -253,15 +259,24 @@ if args[0] == "get":
     slot = Path("$FAKE_TH_POOL") / ("slot-" + br.split("-")[-1])
     subprocess.run(["git", "worktree", "add", "-q", "-b", br, str(slot), base], check=True)
     rows = json.loads(st_file.read_text())
-    rows.append({"path": str(slot), "lease_holder": holder, "lease_id": "th-" + br.split("-")[-1]})
+    rows.append({"path": str(slot), "branch": br, "lease_holder": holder, "lease_id": "th-" + br.split("-")[-1]})
     st_file.write_text(json.dumps(rows))
     print(json.dumps({"path": str(slot), "lease_id": "th-" + br.split("-")[-1]}))
     sys.exit(0)
 if args[0] == "return":
     slot = os.path.realpath(args[1])
+    exp_holder = args[args.index("--if-lease-holder") + 1] if "--if-lease-holder" in args else ""
+    exp_id = args[args.index("--if-lease-id") + 1] if "--if-lease-id" in args else ""
+    rows = json.loads(st_file.read_text())
+    cur = next((r for r in rows if os.path.realpath(r["path"]) == slot), None)
+    if cur is None:
+        sys.stderr.write("slot not found\n")
+        sys.exit(1)
+    if (exp_holder and cur.get("lease_holder") != exp_holder) or (exp_id and cur.get("lease_id") != exp_id):
+        sys.stderr.write("lease precondition failed\n")
+        sys.exit(1)
     subprocess.run(["git", "worktree", "remove", slot], check=True)
-    rows = [r for r in json.loads(st_file.read_text()) if os.path.realpath(r["path"]) != slot]
-    st_file.write_text(json.dumps(rows))
+    st_file.write_text(json.dumps([r for r in rows if os.path.realpath(r["path"]) != slot]))
     sys.exit(0)
 EOF
 chmod 0755 "$FAKE_TH_OK"
@@ -376,5 +391,124 @@ FM_SLOT_FORCE_FALLBACK=1 FM_SLOT_FALLBACK_POOL="$FB_POOL" \
 assert_equals "1" "$?" "C08: fallback lease with pre-existing branch fails acquisition"
 git -C "$REPO" show-ref --verify --quiet "refs/heads/feature/preexisting-merged"
 assert_equals "0" "$?" "C08: pre-existing merged branch preserved intact after failed acquisition"
+
+# 6) F3: Reassigned still-locked fallback slot AND branch reassignment between release stages preserve custody & WAL!
+j_fb_sw=$(FM_SLOT_FORCE_FALLBACK=1 FM_SLOT_FALLBACK_POOL="$FB_POOL" bash "$LEASE_CLI" lease --repo "$REPO" --owner-pid "$DEAD_PID" --ttl -10 --json)
+assert_equals "0" "$?" "F3: fallback lease for switched-branch test succeeds"
+lid_fb_sw=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["lease_id"])' "$j_fb_sw")
+slot_fb_sw=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["slot_path"])' "$j_fb_sw")
+br_fb_sw=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["branch"])' "$j_fb_sw")
+git -C "$slot_fb_sw" checkout -q -b "repair/switched-while-locked" HEAD
+FM_SLOT_FORCE_FALLBACK=1 FM_SLOT_FALLBACK_POOL="$FB_POOL" bash "$LEASE_CLI" release --repo "$REPO" --lease-id "$lid_fb_sw" >/dev/null 2>&1
+assert_equals "1" "$?" "F3: release refuses switched still-locked fallback slot"
+assert_present "$slot_fb_sw" "F3: switched still-locked fallback slot worktree preserved"
+assert_present "$REPO/.git/fm-slot-leases/$lid_fb_sw.json" "F3: WAL preserved when locked fallback slot switched branches"
+git -C "$slot_fb_sw" checkout -q "$br_fb_sw"
+git -C "$REPO" branch -d "repair/switched-while-locked" >/dev/null 2>&1
+FM_SLOT_FORCE_FALLBACK=1 FM_SLOT_FALLBACK_POOL="$FB_POOL" bash "$LEASE_CLI" release --repo "$REPO" --lease-id "$lid_fb_sw" >/dev/null 2>&1
+assert_equals "0" "$?" "F3: release succeeds once original branch ownership restored"
+
+# F3b: Branch reassignment between worktree_remove and branch_delete preserves reassigned branch & WAL!
+j_fb_mid=$(FM_SLOT_FORCE_FALLBACK=1 FM_SLOT_FALLBACK_POOL="$FB_POOL" bash "$LEASE_CLI" lease --repo "$REPO" --owner-pid "$DEAD_PID" --ttl -10 --json)
+lid_fb_mid=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["lease_id"])' "$j_fb_mid")
+br_fb_mid=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["branch"])' "$j_fb_mid")
+FM_TEST_SEAM=1 FM_SLOT_LEASE_TEST_CRASH_AT="releasing_post_remove" \
+  FM_SLOT_FORCE_FALLBACK=1 FM_SLOT_FALLBACK_POOL="$FB_POOL" bash "$LEASE_CLI" release --repo "$REPO" --lease-id "$lid_fb_mid" >/dev/null 2>&1
+assert_equals "99" "$?" "F3b: crash at releasing_post_remove exited 99"
+printf 'reassigned-merged\n' >> "$REPO/README.md"
+git -C "$REPO" add README.md
+git -C "$REPO" commit -q -m "advance main for merged reassignment"
+git -C "$REPO" push -q origin main
+NEW_MAIN_SHA=$(git -C "$REPO" rev-parse HEAD)
+git -C "$REPO" branch -f "$br_fb_mid" "$NEW_MAIN_SHA"
+reap_mid=$(FM_SLOT_FORCE_FALLBACK=1 FM_SLOT_FALLBACK_POOL="$FB_POOL" bash "$LEASE_CLI" reap --repo "$REPO" --json)
+assert_contains "$reap_mid" "branch_reassigned_sha_mismatch" "F3b: branch reassigned to new merged tip between stages is refused"
+assert_present "$REPO/.git/fm-slot-leases/$lid_fb_mid.json" "F3b: WAL preserved when branch reassigned between release stages"
+git -C "$REPO" show-ref --verify --quiet "refs/heads/$br_fb_mid"
+assert_equals "0" "$?" "F3b: reassigned branch preserved on disk"
+rm -f "$REPO/.git/fm-slot-leases/$lid_fb_mid.json"
+
+# 7) F4: Unavailable/malformed status (empty stdout & dict missing worktrees/slots) preserves creating WAL, and conditional return mismatch is refused!
+git -C "$REPO" branch "repair/creating-interrupted" HEAD
+cat > "$REPO/.git/fm-slot-leases/creating-test.json" <<EOF
+{"schema":"fm-slot-lease.v1","lease_id":"creating-test","status":"creating","pool_kind":"treehouse","pool_root":"$FAKE_TH_POOL","sentinel":"$FAKE_TH_POOL/.treehouse","slot_path":"","treehouse_lease_id":"","holder":"fm-slot-creating-test","branch":"repair/creating-interrupted","branch_owned":true,"base_ref":"origin/main","base_sha":"$NEW_MAIN_SHA","owner_pid":$DEAD_PID,"tmux_pane":"","created_at":"2026-12-12T00:00:00Z","created_epoch":1,"ttl":1}
+EOF
+reap_empty_out=$(FAKE_STATUS_MODE=empty_stdout FM_TREEHOUSE_BIN="$FAKE_TH_OK" FM_POOL_ROOT="$FAKE_TH_POOL" FM_SLOT_FALLBACK_POOL="$FB_POOL" bash "$LEASE_CLI" reap --repo "$REPO" --json)
+assert_contains "$reap_empty_out" "treehouse_status_empty_stdout" "F4: empty treehouse status stdout rejected"
+assert_present "$REPO/.git/fm-slot-leases/creating-test.json" "F4: creating WAL preserved on empty status stdout"
+git -C "$REPO" show-ref --verify --quiet "refs/heads/repair/creating-interrupted"
+assert_equals "0" "$?" "F4: creating branch preserved on empty status stdout"
+
+reap_baddict=$(FAKE_STATUS_MODE=bad_dict FM_TREEHOUSE_BIN="$FAKE_TH_OK" FM_POOL_ROOT="$FAKE_TH_POOL" FM_SLOT_FALLBACK_POOL="$FB_POOL" bash "$LEASE_CLI" reap --repo "$REPO" --json)
+assert_contains "$reap_baddict" "treehouse_status_bad_shape" "F4: dict lacking worktrees/slots rejected"
+assert_present "$REPO/.git/fm-slot-leases/creating-test.json" "F4: creating WAL preserved on malformed status dict"
+
+printf '[]\n' > "$TH_STATE_JSON"
+reap_norm_empty=$(FM_TREEHOUSE_BIN="$FAKE_TH_OK" FM_POOL_ROOT="$FAKE_TH_POOL" FM_SLOT_FALLBACK_POOL="$FB_POOL" bash "$LEASE_CLI" reap --repo "$REPO" --json)
+assert_contains "$reap_norm_empty" "\"creating-test\"" "F4: genuine empty JSON array [] retires unallocated creating WAL"
+assert_absent "$REPO/.git/fm-slot-leases/creating-test.json" "F4: creating WAL unlinked on genuine [] status"
+git -C "$REPO" show-ref --verify --quiet "refs/heads/repair/creating-interrupted"
+assert_not_equals "0" "$?" "F4: unallocated creating branch retired on genuine [] status"
+
+# F4b: Concurrent lease_id change at consumer boundary causes conditional treehouse return refusal!
+j_th_cond=$(FM_TREEHOUSE_BIN="$FAKE_TH_OK" FM_POOL_ROOT="$FAKE_TH_POOL" bash "$LEASE_CLI" lease --repo "$REPO" --owner-pid "$DEAD_PID" --ttl -10 --json)
+lid_th_cond=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["lease_id"])' "$j_th_cond")
+slot_th_cond=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["slot_path"])' "$j_th_cond")
+python3 - "$TH_STATE_JSON" <<'PY'
+import json, sys
+p = sys.argv[1]
+rows = json.load(open(p))
+rows[0]["lease_id"] = "th-mutated-concurrently"
+open(p, "w").write(json.dumps(rows))
+PY
+FM_TREEHOUSE_BIN="$FAKE_TH_OK" FM_POOL_ROOT="$FAKE_TH_POOL" bash "$LEASE_CLI" release --repo "$REPO" --lease-id "$lid_th_cond" >/dev/null 2>&1
+assert_equals "1" "$?" "F4b: conditional treehouse return refuses mutated lease_id"
+assert_present "$slot_th_cond" "F4b: slot preserved when conditional --if-lease-id check fails"
+assert_present "$REPO/.git/fm-slot-leases/$lid_th_cond.json" "F4b: WAL preserved when conditional return fails"
+git -C "$REPO" worktree remove -f "$slot_th_cond"
+rm -f "$REPO/.git/fm-slot-leases/$lid_th_cond.json"
+
+# 8) E2: Real installed treehouse binary end-to-end interoperability (lease, status, conditional holder refusal, release, and interrupted creating recovery)!
+REAL_TH_BIN=$(command -v treehouse || true)
+assert_not_equals "" "$REAL_TH_BIN" "E2: real treehouse binary installed on host"
+REAL_TH_POOL="$TMP_ROOT/real-treehouse-pool"
+mkdir -p "$REAL_TH_POOL/.treehouse"
+j_rth=$(FM_TREEHOUSE_BIN="$REAL_TH_BIN" FM_POOL_ROOT="$REAL_TH_POOL" bash "$LEASE_CLI" lease --repo "$REPO" --base origin/main --slug "real-e2e" --owner-pid "$DEAD_PID" --ttl -10 --json)
+assert_equals "0" "$?" "E2: real treehouse get --lease succeeds ($j_rth)"
+lid_rth=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["lease_id"])' "$j_rth")
+slot_rth=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["slot_path"])' "$j_rth")
+br_rth=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["branch"])' "$j_rth")
+st_rth=$(FM_TREEHOUSE_BIN="$REAL_TH_BIN" FM_POOL_ROOT="$REAL_TH_POOL" bash "$LEASE_CLI" status --repo "$REPO" --json)
+assert_contains "$st_rth" "\"$lid_rth\"" "E2: fm-slot-lease status lists real treehouse lease"
+
+# Concurrent real treehouse holder change -> release refuses and preserves custody!
+"$REAL_TH_BIN" return "$slot_rth" --root "$REAL_TH_POOL" --if-clean >/dev/null 2>&1
+"$REAL_TH_BIN" lease --path "$slot_rth" --root "$REAL_TH_POOL" --lease-holder "concurrent-real-operator" >/dev/null 2>&1
+assert_equals "0" "$?" "E2: real treehouse lease --path reassigns slot to concurrent-real-operator"
+FM_TREEHOUSE_BIN="$REAL_TH_BIN" FM_POOL_ROOT="$REAL_TH_POOL" bash "$LEASE_CLI" release --repo "$REPO" --lease-id "$lid_rth" >/dev/null 2>&1
+assert_equals "1" "$?" "E2: release against real treehouse refuses slot reassigned to concurrent-real-operator"
+assert_present "$REPO/.git/fm-slot-leases/$lid_rth.json" "E2: WAL preserved when real treehouse slot reassigned"
+"$REAL_TH_BIN" return "$slot_rth" --root "$REAL_TH_POOL" --force >/dev/null 2>&1
+rm -f "$REPO/.git/fm-slot-leases/$lid_rth.json"
+git -C "$REPO" branch -d "$br_rth" >/dev/null 2>&1 || true
+
+# Real treehouse clean lease + conditional release + interrupted creating_post_add reaper recovery!
+j_rth2=$(FM_TREEHOUSE_BIN="$REAL_TH_BIN" FM_POOL_ROOT="$REAL_TH_POOL" bash "$LEASE_CLI" lease --repo "$REPO" --base origin/main --slug "real-rel" --json)
+assert_equals "0" "$?" "E2: second real treehouse lease succeeds"
+lid_rth2=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["lease_id"])' "$j_rth2")
+br_rth2=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["branch"])' "$j_rth2")
+FM_TREEHOUSE_BIN="$REAL_TH_BIN" FM_POOL_ROOT="$REAL_TH_POOL" bash "$LEASE_CLI" release --repo "$REPO" --lease-id "$lid_rth2"
+assert_equals "0" "$?" "E2: conditional release against real treehouse succeeds"
+assert_absent "$REPO/.git/fm-slot-leases/$lid_rth2.json" "E2: WAL unlinked after real treehouse release"
+git -C "$REPO" show-ref --verify --quiet "refs/heads/$br_rth2"
+assert_not_equals "0" "$?" "E2: owned branch retired after real treehouse release"
+
+FM_TEST_SEAM=1 FM_SLOT_LEASE_TEST_CRASH_AT="creating_post_add" \
+  FM_TREEHOUSE_BIN="$REAL_TH_BIN" FM_POOL_ROOT="$REAL_TH_POOL" bash "$LEASE_CLI" lease --repo "$REPO" --base origin/main --owner-pid "$DEAD_PID" --ttl -10 >/dev/null 2>&1
+assert_equals "99" "$?" "E2: simulated crash at real treehouse creating_post_add exited 99"
+reap_rth=$(FM_TREEHOUSE_BIN="$REAL_TH_BIN" FM_POOL_ROOT="$REAL_TH_POOL" FM_SLOT_FALLBACK_POOL="$FB_POOL" bash "$LEASE_CLI" reap --repo "$REPO" --json)
+assert_equals "0" "$?" "E2: reaper recovers interrupted real treehouse creating WAL ($reap_rth)"
+rem_wals=$(find "$REPO/.git/fm-slot-leases" -maxdepth 1 -name '*.json' | wc -l | tr -d ' ')
+assert_equals "0" "$rem_wals" "E2: zero lingering WALs after real treehouse interrupted-creation reap"
 
 pass "fm-slot-lease"

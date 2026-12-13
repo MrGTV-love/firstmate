@@ -306,10 +306,20 @@ printf 'worktree=%s\nprior_worktree=/old/slot\n' "$NEST_REAL" > "$FM_FAKE_HOME/s
 git -C "$NEST_WT" commit -q -m "non-home state dir" >/dev/null 2>&1
 assert_not_equals "0" "$?" "state/ outside a Firstmate home is refused"
 
-# Genuine enclosing Firstmate home with regular state/<id>.meta and prior_worktree= succeeds.
+# Genuine enclosing Firstmate home with regular state/<id>.meta and prior_worktree= succeeds, while replacing that meta with a symlink fails closed under atomic O_NOFOLLOW open!
 printf '# Firstmate\n' > "$FM_FAKE_HOME/AGENTS.md"
 git -C "$NEST_WT" commit -q -m "valid supervisor reassociated nested copy"
 assert_equals "0" "$?" "valid supervisor-reassociated nested copy commit succeeds"
+rm -f "$FM_FAKE_HOME/state/t1.meta"
+ln -s "$TMP_ROOT/ext.meta" "$FM_FAKE_HOME/state/t1.meta"
+printf 'n3\n' >> "$NEST_WT/n.txt"
+git -C "$NEST_WT" add n.txt
+git -C "$NEST_WT" commit -q -m "replaced with symlink after valid reassociation" >/dev/null 2>&1
+assert_not_equals "0" "$?" "F2: replacing regular state/<id>.meta with symlink fails closed under atomic O_NOFOLLOW"
+rm -f "$FM_FAKE_HOME/state/t1.meta"
+printf 'worktree=%s\nprior_worktree=/old/slot\n' "$NEST_REAL" > "$FM_FAKE_HOME/state/t1.meta"
+git -C "$NEST_WT" commit -q -m "restored regular reassociated meta"
+assert_equals "0" "$?" "F2: restored regular state/<id>.meta re-authorizes reassociated nested copy"
 
 # 17. Submodule / non-<common>/worktrees/<id> gitdir is refused even when git-dir == git-common-dir AND FM_ALLOW_MAIN_COMMIT=1 is set.
 SUB_SRC=$(make_repo sub-src)

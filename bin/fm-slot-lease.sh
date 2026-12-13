@@ -357,14 +357,19 @@ def _query_treehouse_status(primary_repo: Path, pool_root: Path) -> tuple[bool, 
         return False, [], f"treehouse_status_exec_error:{exc}"
     if proc.returncode != 0:
         return False, [], f"treehouse_status_rc_{proc.returncode}"
+    raw_out = (proc.stdout or "").strip()
+    if not raw_out:
+        return False, [], "treehouse_status_empty_stdout"
     try:
-        parsed = json.loads(proc.stdout or "[]")
+        parsed = json.loads(raw_out)
     except json.JSONDecodeError:
         return False, [], "treehouse_status_invalid_json"
     if isinstance(parsed, dict):
-        items = parsed.get("worktrees") or parsed.get("slots") or []
-        return (True, list(items), "ok") if isinstance(items, list) else (False, [], "treehouse_status_bad_shape")
-    if isinstance(parsed, list):
+        key = "worktrees" if "worktrees" in parsed else ("slots" if "slots" in parsed else "")
+        if not key or not isinstance(parsed[key], list) or not all(isinstance(x, dict) for x in parsed[key]):
+            return False, [], "treehouse_status_bad_shape"
+        return True, list(parsed[key]), "ok"
+    if isinstance(parsed, list) and all(isinstance(x, dict) for x in parsed):
         return True, parsed, "ok"
     return False, [], "treehouse_status_bad_type"
 
@@ -401,20 +406,24 @@ def _retire_worktree_and_branch(
         if not ok_st:
             return False, st_err
     if stage == "worktree_remove":
+        exp_sha = str(rec.get("expected_branch_sha") or rec.get("base_sha") or "")
         if pool_kind == "treehouse":
             slot_real = os.path.realpath(slot_str) if slot_str else ""
-            matched: tuple[str, str, str] | None = None
+            matched: tuple[str, str, str, str] | None = None
             reassigned = False
             for item in th_items:
-                if not isinstance(item, dict):
-                    continue
                 ip, ih, ilid = _entry_fields(item)
+                ibr = str(item.get("branch") or "")
                 if ih == holder:
-                    matched = (ip, ih, ilid)
+                    matched = (ip, ih, ilid, ibr)
                     break
                 if slot_real and ip == slot_real and ih and ih != holder:
                     reassigned = True
+            if reassigned:
+                return False, "slot_reassigned_holder_mismatch"
             if matched is not None and matched[0]:
+                if branch and matched[3] and matched[3] != branch:
+                    return False, "slot_reassigned_branch_mismatch"
                 m_path = Path(matched[0])
                 unocc, u_why = _check_slot_unoccupied(m_path)
                 if not unocc:
@@ -422,6 +431,9 @@ def _retire_worktree_and_branch(
                 cm_ok, cm_why = _check_clean_and_merged(primary_repo, m_path, base_ref)
                 if not cm_ok:
                     return False, cm_why
+                hd_m = _run_git(m_path, ["rev-parse", "HEAD"])
+                if hd_m.returncode == 0 and hd_m.stdout.strip():
+                    exp_sha = hd_m.stdout.strip()
                 cmd = [_treehouse_bin(), "return", str(m_path), "--root", str(pool_root), "--if-clean", "--if-lease-holder", holder]
                 rec_th_id = str(rec.get("treehouse_lease_id") or matched[2] or "")
                 if rec_th_id:
@@ -430,48 +442,53 @@ def _retire_worktree_and_branch(
                 ret = subprocess.run(cmd, cwd=str(primary_repo), capture_output=True, text=True, check=False, timeout=60)
                 if ret.returncode != 0:
                     return False, f"treehouse_return_failed_rc_{ret.returncode}"
-            elif not reassigned and slot_real and Path(slot_real).exists():
-                unocc, u_why = _check_slot_unoccupied(Path(slot_real))
-                if not unocc:
-                    return False, u_why
-                cm_ok, cm_why = _check_clean_and_merged(primary_repo, Path(slot_real), base_ref)
-                if not cm_ok:
-                    return False, cm_why
+            elif slot_real and Path(slot_real).exists():
+                cur_th_br = _run_git(Path(slot_real), ["branch", "--show-current"])
+                if branch and cur_th_br.returncode == 0 and cur_th_br.stdout.strip() == branch:
+                    return False, "treehouse_slot_still_present_unmatched"
         else:
             if slot_str:
                 slot_p = Path(slot_str)
                 if slot_p.exists() or slot_p.is_symlink():
-                    reassigned_fb = False
                     gd_p = _run_git(slot_p, ["rev-parse", "--path-format=absolute", "--git-dir"])
                     cur_br = _run_git(slot_p, ["branch", "--show-current"])
-                    if gd_p.returncode == 0 and gd_p.stdout.strip():
-                        gd_dir = Path(gd_p.stdout.strip())
-                        locked_f = gd_dir / "locked"
-                        if locked_f.is_file():
-                            l_reason = locked_f.read_text(encoding="utf-8", errors="replace").strip()
-                            if l_reason and l_reason != holder:
-                                reassigned_fb = True
-                        elif cur_br.returncode == 0 and cur_br.stdout.strip() and branch and cur_br.stdout.strip() != branch:
-                            reassigned_fb = True
-                    if not reassigned_fb:
-                        unocc, u_why = _check_slot_unoccupied(slot_p)
-                        if not unocc:
-                            return False, u_why
-                        cm_ok, cm_why = _check_clean_and_merged(primary_repo, slot_p, base_ref)
-                        if not cm_ok:
-                            return False, cm_why
-                        ul = _run_git(primary_repo, ["worktree", "unlock", str(slot_p)])
-                        if ul.returncode != 0 and "is not locked" not in (ul.stderr or "").lower():
-                            return False, f"worktree_unlock_failed:{ul.stderr.strip()}"
-                        rm = _run_git(primary_repo, ["worktree", "remove", str(slot_p)])
-                        if rm.returncode != 0 and slot_p.exists():
-                            return False, f"worktree_remove_failed:{rm.stderr.strip()}"
-        rec = {**rec, "status": "releasing", "release_stage": "branch_delete", "updated_at": _iso_now()}
+                    if gd_p.returncode != 0 or not gd_p.stdout.strip():
+                        return False, "slot_gitdir_unresolvable"
+                    locked_f = Path(gd_p.stdout.strip()) / "locked"
+                    if locked_f.is_file():
+                        l_reason = locked_f.read_text(encoding="utf-8", errors="replace").strip()
+                        if l_reason and l_reason != holder:
+                            return False, "slot_reassigned_lock_mismatch"
+                    if branch and (cur_br.returncode != 0 or cur_br.stdout.strip() != branch):
+                        return False, "slot_reassigned_branch_mismatch"
+                    unocc, u_why = _check_slot_unoccupied(slot_p)
+                    if not unocc:
+                        return False, u_why
+                    cm_ok, cm_why = _check_clean_and_merged(primary_repo, slot_p, base_ref)
+                    if not cm_ok:
+                        return False, cm_why
+                    hd_f = _run_git(slot_p, ["rev-parse", "HEAD"])
+                    if hd_f.returncode == 0 and hd_f.stdout.strip():
+                        exp_sha = hd_f.stdout.strip()
+                    ul = _run_git(primary_repo, ["worktree", "unlock", str(slot_p)])
+                    if ul.returncode != 0 and "is not locked" not in (ul.stderr or "").lower():
+                        return False, f"worktree_unlock_failed:{ul.stderr.strip()}"
+                    rm = _run_git(primary_repo, ["worktree", "remove", str(slot_p)])
+                    if rm.returncode != 0 and slot_p.exists():
+                        return False, f"worktree_remove_failed:{rm.stderr.strip()}"
+        rec = {**rec, "status": "releasing", "release_stage": "branch_delete", "expected_branch_sha": exp_sha, "updated_at": _iso_now()}
         _write_wal_atomic(wal_dir, lease_id, rec)
         _maybe_test_seam_hook("releasing_post_remove")
     if branch and rec.get("branch_owned", True) is not False:
-        ref_chk = _run_git(primary_repo, ["show-ref", "--verify", "--quiet", f"refs/heads/{branch}"])
-        if ref_chk.returncode == 0:
+        ref_chk = _run_git(primary_repo, ["rev-parse", "--verify", f"refs/heads/{branch}"])
+        if ref_chk.returncode == 0 and ref_chk.stdout.strip():
+            cur_ref_sha = ref_chk.stdout.strip()
+            exp_b_sha = str(rec.get("expected_branch_sha") or rec.get("base_sha") or "")
+            wt_ls = _run_git(primary_repo, ["worktree", "list", "--porcelain"])
+            if wt_ls.returncode != 0 or f"branch refs/heads/{branch}" in wt_ls.stdout.splitlines():
+                return False, "branch_reassigned_checked_out"
+            if not exp_b_sha or cur_ref_sha != exp_b_sha:
+                return False, "branch_reassigned_sha_mismatch"
             br_del = _run_git(primary_repo, ["branch", "-d", branch])
             if br_del.returncode != 0:
                 return False, f"branch_delete_held:{br_del.stderr.strip()}"
@@ -537,8 +554,9 @@ def _do_lease(args: argparse.Namespace, primary_repo: Path, common_dir: Path, wa
             "ttl": args.ttl,
         }
         _write_wal_atomic(wal_dir, lease_id, rec)
+        th_base = base_ref.removeprefix("refs/remotes/origin/").removeprefix("origin/")
         th_proc = subprocess.run(
-            [th_bin, "get", "--root", str(primary_pool), "--lease", "--json", "--lease-holder", holder, "--base", base_ref, "-b", branch],
+            [th_bin, "get", "--root", str(primary_pool), "--lease", "--json", "--lease-holder", holder, "--base", th_base, "-b", branch],
             cwd=str(primary_repo),
             capture_output=True,
             text=True,
