@@ -83,8 +83,11 @@ test_hook_gate_starts_no_python3() {
 }
 
 test_reader_routes_agree_on_every_input() {
-  local case_name dir perl_json py_json big ran_unreadable=no
+  local case_name dir perl_json py_json big uid
   big=$(printf '%65535s' '' | tr ' ' '#')
+  uid=$(id -u)
+  # Root reads mode 000 files, so the unreadable case cannot be exercised; that must not pass silently.
+  [ "$uid" != 0 ] || fail "the mode-000 config case cannot run as root; run tests/fm-posture-reader.test.sh as a non-root user"
   # <case>|<printf format for config/home-posture, or a special kind>|<expected JSON fragment>
   while IFS='|' read -r case_name spec expect; do
     dir="$TMP_ROOT/in-$case_name"
@@ -93,9 +96,7 @@ test_reader_routes_agree_on_every_input() {
       SYMLINK) make_checkout "$dir"; printf 'direct-dev\n' > "$dir/target"; ln -s "$dir/target" "$dir/config/home-posture" ;;
       DIR) make_checkout "$dir"; mkdir "$dir/config/home-posture" ;;
       FIFO) make_checkout "$dir"; mkfifo "$dir/config/home-posture" ;;
-      UNREADABLE)
-        [ "$(id -u)" != 0 ] || continue  # root reads mode 000 files; the pass line reports the skip
-        make_checkout "$dir" 'direct-dev\n'; chmod 000 "$dir/config/home-posture"; ran_unreadable="yes (uid $(id -u))" ;;
+      UNREADABLE) make_checkout "$dir" 'direct-dev\n'; chmod 000 "$dir/config/home-posture" ;;
       CUT-UTF8) make_checkout "$dir"; { printf '%s' "$big"; printf '\303\251\ndirect-dev\n'; } > "$dir/config/home-posture" ;;
       PAST-64K) make_checkout "$dir"; { printf '%s#\n' "$big"; printf 'direct-dev\n'; } > "$dir/config/home-posture" ;;
       *) make_checkout "$dir" "$spec" ;;
@@ -117,7 +118,7 @@ nul-in-token|repair-slot\000x\n|"source":"invalid-config"
 cut-utf8-at-64k|CUT-UTF8|"posture":"supervisor"
 token-past-64k|PAST-64K|"posture":"supervisor"
 CASES
-  pass "perl and python3 readers reach the same posture for regular, absent, symlinked, directory, FIFO, unreadable, malformed UTF-8, NUL, and 64 KiB boundary configs; mode-000 case ran: $ran_unreadable"
+  pass "perl and python3 readers reach the same posture for regular, absent, symlinked, directory, FIFO, unreadable, malformed UTF-8, NUL, and 64 KiB boundary configs (mode-000 case run as uid $uid)"
 }
 
 # session_case <case> <route> <repo>: set up one session record shape, resolve on <route>, set RESOLVED.
