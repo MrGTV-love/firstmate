@@ -42,6 +42,7 @@ chmod +x "$REPO/tests/fm-probe.test.sh"
 
 printf 'fm-probe.test.sh\n' >"$REPO/tests/manifests/families/standalone.tests"
 printf 'portable-serial\ttests/fm-probe.test.sh\t100\n' >"$REPO/tests/manifests/weight-hints.tsv"
+cp "$ROOT/tests/manifests/path-rules.tsv" "$REPO/tests/manifests/path-rules.tsv"
 
 gitc() { git -C "$REPO" -c user.name=fixture -c user.email=fixture@example.invalid "$@"; }
 gitc init -q -b main
