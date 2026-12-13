@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# Behavior specification for the descriptor-bound posture input reader in
+# bin/fm-posture-lib.sh: every reader route (perl first, python3 fallback, none)
+# reaches the same posture decision for every input shape, and the hook gate
+# starts no python3 when perl is available.
+set -u
+# shellcheck source=tests/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+unset FM_ROOT_OVERRIDE FM_STATE_OVERRIDE FM_DATA_OVERRIDE FM_CONFIG_OVERRIDE FM_PROJECTS_OVERRIDE
+TMP_ROOT=$(fm_test_tmproot fm-posture-reader)
+POSTURE_CLI="$ROOT/bin/fm-posture.sh"
+fm_git_identity fmtest fmtest@example.invalid
+
+clean_posture_env() {
+  env -u FM_HOME -u FM_ROOT_OVERRIDE -u FM_STATE_OVERRIDE -u FM_CONFIG_OVERRIDE \
+    -u FM_POSTURE -u FM_SUPERVISOR -u FM_NON_SUPERVISOR -u CLAUDE_BG_SESSION_CREDENTIAL \
+    -u FM_TASK_ID -u CLAUDE_CODE_SESSION_ID -u CLAUDE_PID \
+    -u PI_SESSION_ID -u PI_TERMINAL_OWNER_PID "$@"
+}
+
+make_checkout() {  # <dir> [config-bytes-printf-format]
+  local dir=$1
+  mkdir -p "$dir/bin" "$dir/config" "$dir/data" "$dir/state"
+  git init -q -b main "$dir"
+  git -C "$dir" commit -q --allow-empty -m init
+  : > "$dir/AGENTS.md"
+  # shellcheck disable=SC2059 # the spec is a printf format on purpose: it carries octal escapes for raw bytes
+  [ $# -lt 2 ] || printf "$2" > "$dir/config/home-posture"
+}
+
+# reader_path <perl|python3|none>: a PATH directory holding the base tools and only that reader.
+reader_path() {
+  local dir="$TMP_ROOT/path-$1" tool
+  if [ ! -d "$dir" ]; then
+    mkdir -p "$dir"
+    for tool in bash cat dirname grep kill mkdir mv ps rm sed tr uname; do
+      [ -x "/bin/$tool" ] && ln -sf "/bin/$tool" "$dir/$tool"
+      [ -x "/usr/bin/$tool" ] && ln -sf "/usr/bin/$tool" "$dir/$tool"
+    done
+    case "$1" in
+      perl) ln -s "$(command -v perl)" "$dir/perl" ;;
+      python3) ln -s "$(python3 -c 'import sys; print(sys.executable)')" "$dir/python3" ;;
+    esac
+  fi
+  printf '%s\n' "$dir"
+}
+
+# resolve <route> <root> [get args...]: sets RESOLVED to the posture JSON, waiting for
+# the outcome rather than a duration so a read that blocks (a FIFO) fails instead of hanging.
+RESOLVED=''
+resolve() {
+  local route=$1 root=$2 out="$TMP_ROOT/resolve.$$.$RANDOM" pid path fifo
+  shift 2
+  path=$(reader_path "$route")
+  clean_posture_env PATH="$path" "$POSTURE_CLI" get --json --root "$root" "$@" > "$out" 2>/dev/null &
+  pid=$!
+  # fixed-wait: product-timeout - FM_POSTURE_READER_STALL shortens the no-progress stall only for the blocked-FIFO fault control
+  if ! fm_test_wait_until --while-alive "$pid" --progress-file "$out" ${FM_POSTURE_READER_STALL:+--inactivity "$FM_POSTURE_READER_STALL"} -- test -s "$out"; then
+    for fifo in "$root/config/home-posture" "$root"/state/posture-sessions/*; do
+      if [ -p "$fifo" ]; then exec 7<>"$fifo"; exec 7>&-; fi  # release a reader blocked on the FIFO
+    done
+    kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+    fail "$route reader produced no posture for $root (blocked or died)"
+  fi
+  wait "$pid" 2>/dev/null
+  RESOLVED=$(cat "$out")
+  rm -f "$out"
+}
+
+test_hook_gate_starts_no_python3() {
+  local repo="$TMP_ROOT/no-python3" trap_bin="$TMP_ROOT/python3-trap" marker="$TMP_ROOT/python3-was-called" rc=0
+  make_checkout "$repo" 'repair-slot\n'
+  mkdir -p "$trap_bin"
+  printf '#!/bin/sh\n: > "%s"\nexit 99\n' "$marker" > "$trap_bin/python3"
+  chmod +x "$trap_bin/python3"
+  # Supervisor hooks run this gate on every tool call; a python3 shim start can cost 300 ms.
+  clean_posture_env PATH="$trap_bin:$PATH" bash -c '. "$1/bin/fm-primary-scope-lib.sh"; fm_supervisor_hook_active "$2" "$2" "$2/state"' _ "$ROOT" "$repo" || rc=$?
+  assert_absent "$marker" "hook gate started python3 to read config/home-posture"
+  expect_code 1 "$rc" "hook gate stands down in a repair-slot checkout"
+  assert_equals "repair-slot" "$(clean_posture_env PATH="$trap_bin:$PATH" "$POSTURE_CLI" get --root "$repo")" "resolver reads repair-slot without python3"
+  assert_absent "$marker" "resolver started python3 to read config/home-posture"
+  pass "hook gate and resolver read config/home-posture without starting python3"
+}
+
+test_reader_routes_agree_on_every_input() {
+  local case_name dir perl_json py_json big
+  big=$(printf '%65535s' '' | tr ' ' '#')
+  # <case>|<printf format for config/home-posture, or a special kind>|<expected JSON fragment>
+  while IFS='|' read -r case_name spec expect; do
+    dir="$TMP_ROOT/in-$case_name"
+    case "$spec" in
+      ABSENT) make_checkout "$dir" ;;
+      SYMLINK) make_checkout "$dir"; printf 'direct-dev\n' > "$dir/target"; ln -s "$dir/target" "$dir/config/home-posture" ;;
+      DIR) make_checkout "$dir"; mkdir "$dir/config/home-posture" ;;
+      FIFO) make_checkout "$dir"; mkfifo "$dir/config/home-posture" ;;
+      UNREADABLE)
+        [ "$(id -u)" != 0 ] || continue  # root reads mode 000 files
+        make_checkout "$dir" 'direct-dev\n'; chmod 000 "$dir/config/home-posture" ;;
+      CUT-UTF8) make_checkout "$dir"; { printf '%s' "$big"; printf '\303\251\ndirect-dev\n'; } > "$dir/config/home-posture" ;;
+      PAST-64K) make_checkout "$dir"; { printf '%s#\n' "$big"; printf 'direct-dev\n'; } > "$dir/config/home-posture" ;;
+      *) make_checkout "$dir" "$spec" ;;
+    esac
+    resolve perl "$dir"; perl_json=$RESOLVED
+    resolve python3 "$dir"; py_json=$RESOLVED
+    assert_equals "$py_json" "$perl_json" "perl and python3 readers agree on $case_name"
+    assert_contains "$perl_json" "$expect" "$case_name resolves $expect"
+  done <<'CASES'
+regular|repair-slot\n|"posture":"repair-slot"
+absent|ABSENT|"posture":"supervisor"
+symlink|SYMLINK|"source":"invalid-config"
+directory|DIR|"source":"invalid-config"
+fifo|FIFO|"source":"invalid-config"
+unreadable|UNREADABLE|"source":"invalid-config"
+bad-utf8-token|repair-sl\377ot\n|"source":"invalid-config"
+bad-utf8-comment|repair-slot # \377\376\n|"posture":"repair-slot"
+nul-in-token|repair-slot\000x\n|"source":"invalid-config"
+cut-utf8-at-64k|CUT-UTF8|"posture":"supervisor"
+token-past-64k|PAST-64K|"posture":"supervisor"
+CASES
+  pass "perl and python3 readers reach the same posture for regular, absent, symlinked, directory, FIFO, unreadable, malformed UTF-8, NUL, and 64 KiB boundary configs"
+}
+
+test_reader_routes_refuse_forged_session_records() {
+  local route repo out sessions
+  for route in perl python3; do
+    repo="$TMP_ROOT/records-$route"; sessions="$repo/state/posture-sessions"
+    make_checkout "$repo" 'repair-slot\n'
+    mkdir -p "$sessions"
+    printf 'posture=direct-dev\nconv_id=sym1\n' > "$TMP_ROOT/forged-conv-$route.env"
+    ln -s "$TMP_ROOT/forged-conv-$route.env" "$sessions/conv-sym1.env"
+    resolve "$route" "$repo" --session-id sym1; out=$RESOLVED
+    assert_contains "$out" '"posture":"repair-slot"' "$route reader refuses a symlinked conv override"
+    assert_absent "$sessions/conv-sym1.env" "$route reader unlinks a symlinked conv override"
+    printf 'posture=direct-dev\nanchor_pid=%s\npid_identity=forged\n' "$$" > "$TMP_ROOT/forged-pid-$route.env"
+    ln -s "$TMP_ROOT/forged-pid-$route.env" "$sessions/pid-$$.env"
+    resolve "$route" "$repo"; out=$RESOLVED
+    assert_contains "$out" '"posture":"repair-slot"' "$route reader refuses a symlinked pid override"
+    assert_absent "$sessions/pid-$$.env" "$route reader unlinks a symlinked pid override"
+    printf 'posture=direct-dev\nconv_id=ok1\n' > "$sessions/conv-ok1.env"
+    resolve "$route" "$repo" --session-id ok1; out=$RESOLVED
+    assert_contains "$out" '"posture":"direct-dev"' "$route reader applies a valid conv override"
+    rm -f "$sessions/conv-ok1.env"
+    printf 'posture=direct-d\377ev\nconv_id=bad1\n' > "$sessions/conv-bad1.env"
+    resolve "$route" "$repo" --session-id bad1; out=$RESOLVED
+    assert_contains "$out" '"posture":"repair-slot"' "$route reader refuses a conv override with a malformed posture byte"
+    rm -f "$sessions/conv-bad1.env"
+    mkfifo "$sessions/conv-fifo.env"
+    resolve "$route" "$repo" --session-id fifo; out=$RESOLVED
+    assert_contains "$out" '"posture":"repair-slot"' "$route reader refuses a FIFO conv override without blocking"
+    rm -f "$sessions/conv-fifo.env"
+  done
+  repo="$TMP_ROOT/records-none-absent"
+  make_checkout "$repo"
+  resolve none "$repo"; out=$RESOLVED
+  assert_contains "$out" '"posture":"supervisor"' "an absent config needs no reader and keeps the default posture"
+  repo="$TMP_ROOT/records-none"
+  make_checkout "$repo" 'repair-slot\n'
+  resolve none "$repo"; out=$RESOLVED
+  assert_contains "$out" '"posture":"inert"' "no descriptor-bound reader fails closed to inert"
+  assert_contains "$out" '"source":"invalid-config"' "no descriptor-bound reader reports invalid-config"
+  pass "both readers apply a valid session record, refuse symlinked, FIFO, and malformed ones, and no reader fails closed"
+}
+
+fm_test_run_cases test_hook_gate_starts_no_python3 test_reader_routes_agree_on_every_input \
+  test_reader_routes_refuse_forged_session_records -- "$@"

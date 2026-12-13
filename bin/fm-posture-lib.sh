@@ -46,13 +46,25 @@ fm_posture_safe_id_to() {  # <out-var> <raw-id>
 # Returns 0 and assigns content to <out-var> when <file> is a regular non-symlink
 # file opened with O_NOFOLLOW + fstat S_ISREG, 1 when absent (ENOENT), and 2 when
 # <file> is a symlink, non-regular file, or unreadable.
+# Supervisor hooks run this on every tool call, so Perl reads first: it starts in
+# a few milliseconds, while a version-manager python3 shim can take 300 ms.
 _fm_posture_read_regular_nofollow_to() {  # <out-var> <file>
   local _fmp_out=$1 _fmp_file=$2 _fmp_buf='' _fmp_rc=0
   printf -v "$_fmp_out" '%s' ""
   if [ ! -e "$_fmp_file" ] && [ ! -L "$_fmp_file" ]; then
     return 1
   fi
-  if command -v python3 >/dev/null 2>&1; then
+  if command -v perl >/dev/null 2>&1; then
+    _fmp_buf=$(perl -MFcntl=:DEFAULT,:mode -MErrno=ENOENT -e '
+sysopen(my $f, $ARGV[0], O_RDONLY | O_NOFOLLOW | O_NONBLOCK) or exit($! == ENOENT ? 1 : 2);
+my @st = stat($f);
+exit 2 unless @st && S_ISREG($st[2]);
+binmode $f;
+my $buf = "";
+exit 2 unless defined sysread($f, $buf, 65536);
+print $buf;
+' "$_fmp_file" 2>/dev/null) || _fmp_rc=$?
+  elif command -v python3 >/dev/null 2>&1; then
     _fmp_buf=$(python3 -c '
 import os, stat, sys
 p = sys.argv[1]
@@ -71,15 +83,15 @@ try:
 finally:
     os.close(fd)
 ' "$_fmp_file" 2>/dev/null) || _fmp_rc=$?
-    if [ "$_fmp_rc" -ne 0 ]; then
-      [ "$_fmp_rc" -eq 1 ] && return 1
-      return 2
-    fi
-    printf -v "$_fmp_out" '%s' "$_fmp_buf"
-    return 0
+  else
+    # Fail closed when no descriptor-bound O_NOFOLLOW | O_NONBLOCK reader exists.
+    return 2
   fi
-  # Fail closed when descriptor-bound O_NOFOLLOW | O_NONBLOCK + fstat is unavailable.
-  return 2
+  case "$_fmp_rc" in
+    0) printf -v "$_fmp_out" '%s' "$_fmp_buf" ;;
+    1) return 1 ;;
+    *) return 2 ;;
+  esac
 }
 
 # Returns 0 when a valid mode was read into FM_POSTURE_CONFIG_VALUE, 1 when the
