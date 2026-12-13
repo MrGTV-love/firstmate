@@ -145,7 +145,7 @@ def _set_aside_torn_tail(fd: int, registry_path: Path) -> None:
     if not (fragment := data[(keep := data.rfind(b"\n") + 1):]): return
     _atomic_link_0444(torn := registry_path.parent / f"{registry_path.name}.torn-{hashlib.sha256(fragment).hexdigest()}", fragment, staging_path=None, allow_identical=True,
                       exists_code="REGISTRY_UNAVAILABLE", exists_msg=f"{torn} already holds other bytes; move it away before retrying",
-                      staging_code="REGISTRY_UNAVAILABLE", io_code="REGISTRY_UNAVAILABLE")
+                      staging_code="REGISTRY_UNAVAILABLE", io_code="REGISTRY_UNAVAILABLE", any_bytes=True)
     try:  # the copy must be durable before the cut, including one reused from a recovery that died before syncing it
         with open(torn, "rb") as saved: os.fchmod(saved.fileno(), 0o444); os.fsync(saved.fileno())
         dfd = os.open(str(torn.parent), os.O_RDONLY); os.fsync(dfd); os.close(dfd)
@@ -206,10 +206,10 @@ def append_row(fd: int, row: dict) -> None:
 
 
 def _atomic_link_0444(dest: Path, raw_bytes: bytes, *, staging_path: Path | None, exists_code: str,
-                      exists_msg: str, staging_code: str, io_code: str, allow_identical: bool) -> Path:
+                      exists_msg: str, staging_code: str, io_code: str, allow_identical: bool, any_bytes: bool = False) -> Path:
     dest.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     def _existing() -> Path:
-        if allow_identical and read_regular_file_bytes(dest, "existing file", allow_nul=b"\x00" in raw_bytes) == raw_bytes: return dest  # a torn fragment can hold NUL fill
+        if allow_identical and read_regular_file_bytes(dest, "existing file", allow_nul=any_bytes) == raw_bytes: return dest  # a torn fragment is any bytes: compare them all, NULs too
         raise RegistryError(exists_code, exists_msg, 1 if exists_code == "FIXTURE_COLLISION" else 2)
     if os.path.lexists(str(dest)): return _existing()
     tmp = Path(staging_path) if staging_path is not None else dest.parent / f".{dest.name}.{os.getpid()}.{secrets.token_hex(6)}.tmp"
