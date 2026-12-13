@@ -13,6 +13,12 @@ GATE="$ROOT/bin/fm-guard-readiness.py"
 JQ_BIN=$(command -v jq) || fail "jq is required"
 TMP_ROOT=$(fm_test_tmproot fm-pre-code-closure)
 
+# A one-line plan with the process and limits of the checker's own passing example. usage: plan <task id> <note>
+plan() {
+  # shellcheck disable=SC2016 # $t and $n are jq's own variables.
+  python3 "$ROOT/bin/fm-process-plan.py" example | "$JQ_BIN" -c --arg t "$1" --arg n "$2" '. + {schema: "fm-case-plan.v1", task_id: $t, note: $n}'
+}
+
 test_round2_is_a_closure_round() {
   local cdir="$TMP_ROOT/closure" home rec repo base cfg bin seal kind part
   home="$cdir/home"; rec="$home/data/t-closure"; repo="$cdir/repo"; cfg="$cdir/claude-cfg"; bin="$cdir/claude-bin"
@@ -63,7 +69,7 @@ SH
       --config-dir "$home/config" --author-models claude-opus-5-5 --round "$1" --json 2>&1) || RC=$?
   }
   cl_fresh() {  # the plan files back to their first text, then a Round 1 FAIL
-    printf '%s\n' '{"schema":"fm-case-plan.v1","task_id":"t-closure","note":"first"}' > "$rec/case-plan.json"
+    plan t-closure first > "$rec/case-plan.json"
     printf '# D\nline one\nline two\n' > "$rec/design.md"
     printf -- '- C1: first\n' > "$rec/contract.md"
     rm -f "$seal" "$rec/pre-code-check.md"
@@ -85,14 +91,15 @@ SH
       'The plan lines changed since Round 1 are unavailable, so review the whole plan'; do
       assert_contains "$(cat "$cdir/prompt")" "$part" "the Round 2 prompt must ask for a full review ($1)"
     done
-    ! grep -q "FAIL only\|closure round" "$cdir/prompt" || fail "Round 2 must not be narrowed when the changed lines are unavailable ($1)"
+    ! grep -q "FAIL only\|closure round\|changed lines only" "$cdir/prompt" || fail "Round 2 must not be narrowed when the changed lines are unavailable ($1)"
     cmp -s "$cdir/seen/prior-findings.md" "$cdir/round1.md" || fail "Round 2 must get the Round 1 review byte for byte ($1)"
     [ ! -e "$cdir/seen/plan-changes.diff" ] || fail "no diff may be staged without a Round 1 copy ($1)"
   }
   cl_rule() {  # <label>: every part of the closure rule
     for part in 'Mark each Round 1 blocking finding MET or NOT MET' \
       'Use Verdict: FAIL only when one is NOT MET or a changed line adds a blocking gap' \
-      'Put anything else under Notes with Verdict: PASS WITH NOTES'; do
+      'Put anything else under Notes with Verdict: PASS WITH NOTES' \
+      'The numbered questions above are about the changed lines only in this round'; do
       assert_contains "$(cat "$cdir/prompt")" "$part" "the Round 2 prompt must hold the closure rule ($1)"
     done
     cmp -s "$cdir/seen/prior-findings.md" "$cdir/round1.md" || fail "Round 2 must get the Round 1 review byte for byte ($1)"
@@ -106,7 +113,7 @@ SH
   cl_fresh
   [ "$(cd "$cdir/seen" && echo ./*)" = "./case-plan.json ./case-plan.sha256 ./contract.md ./design.md" ] \
     || fail "Round 1 must get only the plan files, got: $(ls "$cdir/seen")"
-  ! grep -q "MET\|prior-findings" "$cdir/prompt" || fail "Round 1 must not get the closure rule"
+  ! grep -q "MET\|prior-findings\|changed lines only" "$cdir/prompt" || fail "Round 1 must not get the closure rule"
   cp "$seal" "$cdir/seal.ok"
 
   # Round 2 gets the findings, only the changed lines, and the rule; a later Round 2 refuses.
@@ -172,12 +179,12 @@ SH
   cl_fresh
   printf '# D\nline one\nno final newline' > "$rec/design.md"
   printf -- '- C1: second\n' > "$rec/contract.md"
-  printf '%s\n' '{"schema":"fm-case-plan.v1","task_id":"t-closure","note":"second"}' > "$rec/case-plan.json"
+  plan t-closure second > "$rec/case-plan.json"
   cl_round 2 PASS
   cl_diff '+no final newline'
   cl_diff '\ No newline at end of file'
   cl_diff '+- C1: second'
-  cl_diff '+{"schema":"fm-case-plan.v1","task_id":"t-closure","note":"second"}'
+  cl_diff "+$(cat "$rec/case-plan.json")"
   cl_fresh; cl_round 2 PASS
   cl_diff 'no lines changed'
   # A byte that is not UTF-8 must not stop either round, and the diff must carry it unchanged.
@@ -189,16 +196,16 @@ SH
     LC_ALL=C grep -qxF -- "$part" "$cdir/seen/plan-changes.diff" || fail "plan-changes.diff must hold the changed line byte for byte: $part"
   done
   python3 - "$GATE" "$cdir" <<'PY' || fail "eval-plan.json must show as added and as removed"
-import importlib.util, pathlib, sys, tempfile
-spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
-gate = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(gate)
+import pathlib, sys, tempfile
+sys.path.insert(0, str(pathlib.Path(sys.argv[1]).parent))
+sys.dont_write_bytecode = True
+import fm_review_staging
 text = '{"e": 1}\n'
 for before, after, want in (({}, text, "+" + text), ({"eval-plan.json": text}, None, "-" + text)):
     d = pathlib.Path(tempfile.mkdtemp(dir=sys.argv[2]))
     if after is not None:
         (d / "eval-plan.json").write_text(after)
-    gate._stage_closure_round(d, b"findings\n", before)
+    fm_review_staging.stage_closure_round(d, b"findings\n", before)
     assert want in (d / "plan-changes.diff").read_text(), want
 PY
   pass "pre-code Round 2 gets the Round 1 findings, the changed lines, and the closure rule, and refuses a record its seal does not match"
@@ -212,7 +219,7 @@ test_transcript_must_hold_the_prompt() {
   git -C "$repo" -c user.name=fixture -c user.email=fixture@example.invalid commit -q --allow-empty -m base
   printf '%s\n' '{"rules":[{"when":"Isolated independent quality review of a specific pull request","use":[{"harness":"dsh","model":"deepseek/deepseek-v4-flash"},{"harness":"agy","model":"gemini-4-neon-xhigh"}],"fallback":[]}]}' \
     > "$home/config/crew-dispatch.json"
-  printf '%s\n' '{"schema":"fm-case-plan.v1","task_id":"t-read"}' > "$rec/case-plan.json"
+  plan t-read only > "$rec/case-plan.json"
   printf '%s  case-plan.json\n' "$(shasum -a 256 "$rec/case-plan.json" | cut -d ' ' -f 1)" > "$rec/case-plan.sha256"
   printf '# D\n' > "$rec/design.md"
   # Each fake writes the record types its real command line writes, with the prompt it was sent or the text in $cdir/recorded.

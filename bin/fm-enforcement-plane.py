@@ -55,6 +55,7 @@ FM_PROTECTED_FILES = frozenset({
     "bin/fm-fast-guards.sh",
     "bin/fm-pr-guards.sh",
     "bin/fm-guard-readiness.py",
+    "bin/fm-process-plan.py",
     "bin/fm-guard-lint.sh",
     "bin/fm-guard-sites.py",
     "bin/fm-guard-refcheck.sh",

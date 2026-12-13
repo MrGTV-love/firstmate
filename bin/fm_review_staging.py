@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-import hashlib, json, os, re, shutil, signal, subprocess, sys, tarfile, tempfile, uuid
+import difflib, hashlib, json, os, re, shutil, signal, subprocess, sys, tarfile, tempfile, uuid
 from pathlib import Path
 
 BIN = Path(__file__).resolve().parent
@@ -21,6 +21,7 @@ KEEP_ENV = (
 PROXY_ENV = ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy")
 HEX_SHA = re.compile(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")
 TASK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+PLAN_FILES = ("case-plan.json", "design.md", "contract.md", "eval-plan.json")
 
 
 class Refused(Exception):
@@ -67,6 +68,42 @@ def scratch_root():
     raise Refused("no temporary directory outside the home directory holds a clean scratch")
 def _texts(content):
     return [content] if isinstance(content, str) else [b.get("text", "") for b in (content or []) if isinstance(b, dict)]
+
+
+def plan_texts(staging):
+    """The text of each staged pre-code plan file; a byte that is not UTF-8 is carried through."""
+    return {name: (staging / name).read_bytes().decode("utf-8", "surrogateescape") for name in PLAN_FILES if (staging / name).is_file()}
+
+
+def round1_seal(seal_path, check_bytes, load):
+    """Return the Round 1 seal that recorded check_bytes, {} when there is no seal, or None when it does not match; load reads a regular JSON file."""
+    if not os.path.lexists(str(seal_path)):
+        return {}
+    try:
+        seal = load(seal_path)
+    except (OSError, ValueError):
+        return None
+    recorded = isinstance(seal, dict) and seal.get("round") == 1 and seal.get("pre_code_check_sha256")
+    return seal if recorded == hashlib.sha256(check_bytes).hexdigest() else None
+
+
+def stage_closure_round(staging, check_bytes, round1_inputs):
+    """Stage the Round 1 review and return the Round 2 prompt lines, which narrow the review only when the changed plan lines are staged too."""
+    (staging / "prior-findings.md").write_bytes(check_bytes)
+    prior = "prior-findings.md holds the Round 1 review. Mark each Round 1 blocking finding MET or NOT MET."
+    if not isinstance(round1_inputs, dict):
+        return [f"{prior} The plan lines changed since Round 1 are unavailable, so review the whole plan."]
+    diff, now = [], plan_texts(staging)
+    for name in PLAN_FILES:
+        before, after = (texts.get(name, "").splitlines(True) for texts in (round1_inputs, now))
+        for line in difflib.unified_diff(before, after, f"round1/{name}", f"round2/{name}"):
+            diff.append(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n")
+    (staging / "plan-changes.diff").write_bytes(("".join(diff) or "no lines changed\n").encode("utf-8", "surrogateescape"))
+    return [
+        f"This is the closure round. {prior} plan-changes.diff holds every plan line changed since Round 1.",
+        "Use Verdict: FAIL only when one is NOT MET or a changed line adds a blocking gap. Put anything else under Notes with Verdict: PASS WITH NOTES.",
+        "The numbered questions above are about the changed lines only in this round.",
+    ]
 
 
 class Claude:
