@@ -240,26 +240,46 @@ test_manifest_paths_and_changed_selection() {
   assert_contains "$out" "tests/fm-tier1-reap.test.sh" "a .paths rule must not suppress the curated mapping"
   assert_contains "$out" "tests/fm-brief.test.sh" "a .paths rule must add to, not replace, the curated mapping"
 
-  # A malformed .paths row fails closed under --check-coverage and under
-  # --changed, including when the changed path matches a curated rule that is
-  # evaluated before that family's rows would otherwise be read.
-  for row in \
-    "bin/fm-misspelled-family.sh	pure-contract-unt" \
-    "bin/fm-missing-script.sh	__script__:fm-absent.test.sh" \
-    "bin/fm-helper-target.sh	__script__:git-config-helpers.sh"; do
+  # Unmatched malformed or CRLF .paths rows fail --check-coverage closed without
+  # blocking --changed on unrelated paths; matched malformed or CRLF rows fail
+  # both --changed and --changed-mapped-only closed.
+  for s_fault in fm-misspelled-family fm-missing-script fm-helper-target fm-crlf-target; do
+    printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/$s_fault.sh"
+  done
+  git -C "$repo" add bin/fm-misspelled-family.sh bin/fm-missing-script.sh bin/fm-helper-target.sh bin/fm-crlf-target.sh
+  git -C "$repo" commit -q -m "add fault targets"
+  for spec in \
+    "fm-misspelled-family:bin/fm-misspelled-family.sh	pure-contract-unt" \
+    "fm-missing-script:bin/fm-missing-script.sh	__script__:fm-absent.test.sh" \
+    "fm-helper-target:bin/fm-helper-target.sh	__script__:git-config-helpers.sh" \
+    "fm-crlf-target:bin/fm-crlf-target.sh	__script__:fm-brief.test.sh"$'\r'; do
+    target_stem=${spec%%:*}
+    row=${spec#*:}
     printf '%s\n' "$row" >>"$repo/tests/manifests/families/pure-contract-unit.paths"
     if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
-      fail "malformed .paths row must fail --check-coverage: $row"
+      fail "malformed .paths row must fail --check-coverage: $target_stem"
     fi
-    assert_contains "$out" "invalid path rule in $repo/tests/manifests/families/pure-contract-unit.paths" \
-      "--check-coverage refusal must name the malformed .paths manifest"
+    # Unmatched changed path continues to select cleanly in both changed modes.
     printf '# tweak\n' >>"$repo/bin/fm-tier1-reap.sh"
-    if out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --base HEAD --list 2>&1); then
-      fail "malformed .paths row must fail --changed on a curated-matched path: $row"
-    fi
-    assert_contains "$out" "invalid path rule in" "the --changed refusal must name the invalid rule"
-    cp "$valid_paths" "$repo/tests/manifests/families/pure-contract-unit.paths"
+    out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --base HEAD --list 2>&1) \
+      || fail "unmatched malformed .paths row ($target_stem) must not block --changed: $out"
+    assert_contains "$out" "tests/fm-tier1-reap.test.sh" "unmatched .paths fault must preserve unrelated curated selection"
+    out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --changed-mapped-only --base HEAD --list 2>&1) \
+      || fail "unmatched malformed .paths row ($target_stem) must not block --changed-mapped-only: $out"
+    assert_contains "$out" "tests/fm-tier1-reap.test.sh" "mapped-only unmatched .paths fault must preserve curated selection"
     git -C "$repo" checkout -q -- bin/fm-tier1-reap.sh
+    # Matched changed path fails closed in both changed modes.
+    printf '# tweak\n' >>"$repo/bin/$target_stem.sh"
+    if out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --base HEAD --list 2>&1); then
+      fail "matched malformed .paths row ($target_stem) must fail --changed: $out"
+    fi
+    assert_contains "$out" "invalid path rule" "matched --changed refusal must name invalid path rule ($target_stem)"
+    if out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --changed-mapped-only --base HEAD --list 2>&1); then
+      fail "matched malformed .paths row ($target_stem) must fail --changed-mapped-only: $out"
+    fi
+    assert_contains "$out" "invalid path rule" "matched mapped-only refusal must name invalid path rule ($target_stem)"
+    git -C "$repo" checkout -q -- "bin/$target_stem.sh"
+    cp "$valid_paths" "$repo/tests/manifests/families/pure-contract-unit.paths"
   done
 
   printf '# touch\n' >>"$repo/tests/manifests/weight-hints.tsv"

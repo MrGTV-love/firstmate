@@ -2102,13 +2102,7 @@ families_for_unmapped_bin() {
   local path=$1 needle consumer out found=0 inv_helper="$ROOT/bin/fm_repo_inventory.py" kind val
   needle=$(basename "$path")
   case "$path" in
-    bin/*/*)
-      case "$needle" in
-        __init__.py) needle=$path ;;
-        fm-*|fm_*) ;;
-        *) needle=$path ;;
-      esac
-      ;;
+    bin/*/*) needle=$path ;;
   esac
   if out=$(scripts_for_test_reference "$needle"); then
     printf '%s\n' "$out"
@@ -2363,23 +2357,30 @@ curated_path_rules() {  # <path>
 }
 
 families_for_manifest_paths() {
-  local path=$1 fam_dir="$ROOT/$MANIFEST_DIR_REL/families" f line pattern target matched=0
+  local path=$1 fam_dir="$ROOT/$MANIFEST_DIR_REL/families" f line raw_no_cr pattern target matched=0
   [ -d "$fam_dir" ] || return 1
   for f in "$fam_dir"/*.paths; do
-    [ -f "$f" ] || continue
+    [ -e "$f" ] || continue
+    if [ ! -r "$f" ]; then
+      log "path-rule family manifest unreadable: $f"
+      printf '__invalid_rule__:%s\n' "$path"
+      matched=1
+      continue
+    fi
     while IFS= read -r line || [ -n "$line" ]; do
-      case "$line" in
+      raw_no_cr=${line%$'\r'}
+      case "$raw_no_cr" in
         ''|'#'*) continue ;;
       esac
-      pattern=${line%%$'\t'*}
+      pattern=${raw_no_cr%%[$'\t ']*}
       target=${line#*$'\t'}
       # shellcheck disable=SC2254
       case "$path" in
         $pattern)
-          path_rule_is_valid "$line" || {
-            log "invalid path rule in $f: $line"
+          if [[ "$line" == *$'\r'* ]] || ! path_rule_is_valid "$line"; then
+            log "invalid path rule in $f: $raw_no_cr"
             target="__invalid_rule__:$path"
-          }
+          fi
           printf '%s\n' "$target"
           matched=1
           ;;
@@ -2442,7 +2443,7 @@ families_for_changed_path() {
       printf '%s\n' "__script__:fm-ci-workflow.test.sh"
       return 0
       ;;
-    bin/fm-refresh-test-hints.sh|.github/workflows/refresh-test-hints.yml)
+    .github/workflows/refresh-test-hints.yml)
       printf '%s\n' "__script__:fm-test-manifests.test.sh"
       return 0
       ;;
@@ -2616,9 +2617,8 @@ add_running_tests() {
 }
 
 validate_path_rules_for_changed() {
-  local rules_file known fam_dir f row
+  local rules_file known
   rules_file=$(path_rules_file)
-  fam_dir="$ROOT/$MANIFEST_DIR_REL/families"
   [ -d "$ROOT/$MANIFEST_DIR_REL" ] || die "test manifest directory missing: $ROOT/$MANIFEST_DIR_REL"
   [ -f "$rules_file" ] && [ -r "$rules_file" ] || die "curated path-rules manifest missing or unreadable: $rules_file"
   known=$(list_known_families)
@@ -2653,22 +2653,6 @@ validate_path_rules_for_changed() {
   ' "$rules_file"; then
     die "curated path-rules manifest malformed or empty: $rules_file"
   fi
-  # Validate every per-family .paths manifest now, so a malformed row fails
-  # closed even when the changed path matches a curated rule that returns
-  # before that family's rows would otherwise be inspected.
-  for f in "$fam_dir"/*.paths; do
-    [ -e "$f" ] || continue
-    [ -r "$f" ] || die "path-rule family manifest unreadable: $f"
-    while IFS= read -r row || [ -n "$row" ]; do
-      case "$row" in
-        ''|'#'*) continue ;;
-      esac
-      case "$row" in
-        *$'\r'*) die "CRLF path rule in $f: $row" ;;
-      esac
-      path_rule_is_valid "$row" || die "invalid path rule in $f: $row"
-    done <"$f"
-  done
 }
 
 select_changed() {

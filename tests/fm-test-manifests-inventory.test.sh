@@ -59,33 +59,15 @@ test_manifest_faults_fail_closed_in_both_modes() {
 
   local rules="$repo/tests/manifests/path-rules.tsv" hints="$repo/tests/manifests/lint-weight-hints.tsv"
 
-  reset_manifests
-  rm -f "$rules"
-  expect_both_refuse "a missing path-rules.tsv" "path-rules.tsv"
-  reset_manifests
-  : >"$rules"
-  expect_both_refuse "an empty path-rules.tsv" "path-rules.tsv"
-  reset_manifests
-  chmod 000 "$rules"
-  expect_both_refuse "an unreadable path-rules.tsv" "path-rules.tsv"
-  reset_manifests
-  printf 'bin/fm-x.sh\tpure-contract-unit\r\n' >"$rules"
-  expect_both_refuse "a CRLF path-rules.tsv" "path-rules"
-  reset_manifests
-  printf 'bin/fm-x.sh\n' >"$rules"
-  expect_both_refuse "a bad-column path rule" "path-rules"
-  reset_manifests
-  printf 'bin/fm x.sh\tpure-contract-unit\n' >"$rules"
-  expect_both_refuse "a whitespace path glob" "path-rules"
-  reset_manifests
-  printf '%s\n%s\n' "bin/fm-x.sh	pure-contract-unit" "bin/fm-x.sh	pure-contract-unit" >"$rules"
-  expect_both_refuse "a duplicate path rule" "path-rules"
-  reset_manifests
-  printf 'bin/fm-x.sh\t@bogus\n' >"$rules"
-  expect_both_refuse "an invalid @ token" "path-rules"
-  reset_manifests
-  printf 'bin/fm-x.sh\tpure-contract-unt\n' >"$rules"
-  expect_both_refuse "an unknown family target" "path-rules"
+  reset_manifests; rm -f "$rules"; expect_both_refuse "a missing path-rules.tsv" "path-rules.tsv"
+  reset_manifests; : >"$rules"; expect_both_refuse "an empty path-rules.tsv" "path-rules.tsv"
+  reset_manifests; chmod 000 "$rules"; expect_both_refuse "an unreadable path-rules.tsv" "path-rules.tsv"
+  reset_manifests; printf 'bin/fm-x.sh\tpure-contract-unit\r\n' >"$rules"; expect_both_refuse "a CRLF path-rules.tsv" "path-rules"
+  reset_manifests; printf 'bin/fm-x.sh\n' >"$rules"; expect_both_refuse "a bad-column path rule" "path-rules"
+  reset_manifests; printf 'bin/fm x.sh\tpure-contract-unit\n' >"$rules"; expect_both_refuse "a whitespace path glob" "path-rules"
+  reset_manifests; printf '%s\n%s\n' "bin/fm-x.sh	pure-contract-unit" "bin/fm-x.sh	pure-contract-unit" >"$rules"; expect_both_refuse "a duplicate path rule" "path-rules"
+  reset_manifests; printf 'bin/fm-x.sh\t@bogus\n' >"$rules"; expect_both_refuse "an invalid @ token" "path-rules"
+  reset_manifests; printf 'bin/fm-x.sh\tpure-contract-unt\n' >"$rules"; expect_both_refuse "an unknown family target" "path-rules"
   reset_manifests
   printf 'bin/fm-x.sh\t__script__:fm-absent.test.sh\n' >"$rules"
   if out=$(run_coverage); then
@@ -94,50 +76,22 @@ test_manifest_faults_fail_closed_in_both_modes() {
   assert_contains "$out" "invalid curated path rule" "a missing __script__ target must name the invalid rule"
   reset_manifests
 
-  rm -f "$hints"
-  if out=$(run_coverage); then fail "a missing lint-weight-hints.tsv must fail --check-coverage: $out"; fi
-  assert_contains "$out" "lint-weight-hints.tsv" "missing lint hints refusal must name the manifest"
-  reset_manifests
-  : >"$hints"
-  if out=$(run_coverage); then fail "an empty lint-weight-hints.tsv must fail --check-coverage: $out"; fi
-  assert_contains "$out" "lint-weight-hints.tsv" "empty lint hints refusal must name the manifest"
-  reset_manifests
-  chmod 000 "$hints"
-  if out=$(run_coverage); then fail "an unreadable lint-weight-hints.tsv must fail --check-coverage: $out"; fi
-  assert_contains "$out" "lint-weight-hints.tsv" "unreadable lint hints refusal must name the manifest"
-  reset_manifests
-  printf 'bin/fm-lint.sh\t600\r\n' >"$hints"
-  if out=$(run_coverage); then fail "a CRLF lint-weight-hints.tsv must fail --check-coverage: $out"; fi
-  assert_contains "$out" "lint-weight-hints.tsv" "CRLF lint hints refusal must name the manifest"
-  reset_manifests
-  printf 'bin/fm-lint.sh\n' >"$hints"
-  if out=$(run_coverage); then fail "a bad-column lint hint must fail --check-coverage: $out"; fi
-  assert_contains "$out" "lint-weight-hints.tsv" "bad-column lint hints refusal must name the manifest"
-  reset_manifests
-  printf 'bin/fm lint.sh\t600\n' >"$hints"
-  if out=$(run_coverage); then fail "a whitespace lint hint path must fail --check-coverage: $out"; fi
-  assert_contains "$out" "lint-weight-hints.tsv" "whitespace lint hints refusal must name the manifest"
-  reset_manifests
-  printf 'bin/fm-lint.sh\t0600\n' >"$hints"
-  if out=$(run_coverage); then fail "a leading-zero lint hint must fail --check-coverage: $out"; fi
-  assert_contains "$out" "lint-weight-hints.tsv" "leading-zero lint hints refusal must name the manifest"
-  reset_manifests
-  printf 'bin/fm-lint.sh\t0\n' >"$hints"
-  if out=$(run_coverage); then fail "a zero lint hint must fail --check-coverage: $out"; fi
-  assert_contains "$out" "lint-weight-hints.tsv" "zero lint hints refusal must name the manifest"
-  reset_manifests
-  printf 'bin/fm-lint.sh\t-5\n' >"$hints"
-  if out=$(run_coverage); then fail "a negative lint hint must fail --check-coverage: $out"; fi
-  assert_contains "$out" "lint-weight-hints.tsv" "negative lint hints refusal must name the manifest"
-  reset_manifests
-  printf 'bin/fm-lint.sh\tabc\n' >"$hints"
-  if out=$(run_coverage); then fail "a non-integer lint hint must fail --check-coverage: $out"; fi
-  assert_contains "$out" "lint-weight-hints.tsv" "non-integer lint hints refusal must name the manifest"
-  reset_manifests
-  printf '%s\n%s\n' "bin/fm-lint.sh	600" "bin/fm-lint.sh	700" >"$hints"
-  if out=$(run_coverage); then fail "a duplicate lint hint path must fail --check-coverage: $out"; fi
-  assert_contains "$out" "lint-weight-hints.tsv" "duplicate lint hints refusal must name the manifest"
-  reset_manifests
+  expect_cov_hint_fault() {
+    if out=$(run_coverage); then fail "$1 must fail --check-coverage: $out"; fi
+    assert_contains "$out" "lint-weight-hints.tsv" "$1 refusal must name the manifest"
+    reset_manifests
+  }
+  rm -f "$hints"; expect_cov_hint_fault "a missing lint-weight-hints.tsv"
+  : >"$hints"; expect_cov_hint_fault "an empty lint-weight-hints.tsv"
+  chmod 000 "$hints"; expect_cov_hint_fault "an unreadable lint-weight-hints.tsv"
+  printf 'bin/fm-lint.sh\t600\r\n' >"$hints"; expect_cov_hint_fault "a CRLF lint-weight-hints.tsv"
+  printf 'bin/fm-lint.sh\n' >"$hints"; expect_cov_hint_fault "a bad-column lint hint"
+  printf 'bin/fm lint.sh\t600\n' >"$hints"; expect_cov_hint_fault "a whitespace lint hint path"
+  printf 'bin/fm-lint.sh\t0600\n' >"$hints"; expect_cov_hint_fault "a leading-zero lint hint"
+  printf 'bin/fm-lint.sh\t0\n' >"$hints"; expect_cov_hint_fault "a zero lint hint"
+  printf 'bin/fm-lint.sh\t-5\n' >"$hints"; expect_cov_hint_fault "a negative lint hint"
+  printf 'bin/fm-lint.sh\tabc\n' >"$hints"; expect_cov_hint_fault "a non-integer lint hint"
+  printf '%s\n%s\n' "bin/fm-lint.sh	600" "bin/fm-lint.sh	700" >"$hints"; expect_cov_hint_fault "a duplicate lint hint path"
 
   # Editing the manifests selects their owning suites, and nothing unrelated.
   printf '# touch\n' >>"$rules"
@@ -598,7 +552,43 @@ SH
   assert_contains "$out" "tests/fm-via-js-consumer.test.sh" "mapped-only must select ./fm-ts-via-js.js importer"
   git -C "$repo" checkout -q -- bin/fm-ts-via-js.ts
 
-  pass "a .mjs to .ts to .sh chain selects the shell caller's suite alongside the competing .mjs consumer"
+  # Relative nested shell source (source "$(dirname "$0")/shared.sh") inside
+  # bin/backends/ with a competing direct consumer AND a separate bin/other/shared.sh
+  # directory that must never be conflated.
+  mkdir -p "$repo/bin/backends" "$repo/bin/other"
+  printf '#!/usr/bin/env bash\nSHARED_B=1\n' >"$repo/bin/backends/shared.sh"
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\nsource "$(dirname "$0")/shared.sh"\necho "$SHARED_B"\n' >"$repo/bin/backends/tool.sh"
+  printf '#!/usr/bin/env bash\nSHARED_O=2\n' >"$repo/bin/other/shared.sh"
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\nsource "$(dirname "$0")/shared.sh"\necho "$SHARED_O"\n' >"$repo/bin/other/runner.sh"
+  printf '#!/usr/bin/env bash\necho bin/backends/shared.sh\nexit 0\n' >"$repo/tests/fm-backends-shared-direct.test.sh"
+  printf '#!/usr/bin/env bash\necho bin/backends/tool.sh\nexit 0\n' >"$repo/tests/fm-backends-tool.test.sh"
+  printf '#!/usr/bin/env bash\necho bin/other/shared.sh\nexit 0\n' >"$repo/tests/fm-other-shared.test.sh"
+  printf '#!/usr/bin/env bash\necho bin/other/runner.sh\nexit 0\n' >"$repo/tests/fm-other-runner.test.sh"
+  chmod +x "$repo/bin/backends/shared.sh" "$repo/bin/backends/tool.sh" \
+    "$repo/bin/other/shared.sh" "$repo/bin/other/runner.sh" \
+    "$repo/tests/fm-backends-shared-direct.test.sh" "$repo/tests/fm-backends-tool.test.sh" \
+    "$repo/tests/fm-other-shared.test.sh" "$repo/tests/fm-other-runner.test.sh"
+  git -C "$repo" add -A
+  git -C "$repo" commit -q -m nested-relative-shell-sources
+
+  printf 'SHARED_B=10\n' >>"$repo/bin/backends/shared.sh"
+  out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --base HEAD --list) \
+    || fail "nested relative shell source must select cleanly: $out"
+  assert_contains "$out" "tests/fm-backends-shared-direct.test.sh" "nested shell source must keep its direct competing consumer"
+  assert_contains "$out" "tests/fm-backends-tool.test.sh" "nested shell source must select its dirname-relative consumer"
+  assert_not_contains "$out" "tests/fm-other-shared.test.sh" "nested shell source must not conflate bin/other/shared.sh"
+  assert_not_contains "$out" "tests/fm-other-runner.test.sh" "nested shell source must not conflate bin/other/runner.sh"
+  assert_not_contains "$out" "tests/fm-unrelated.test.sh" "nested shell source must not widen to the complete suite"
+  out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --changed-mapped-only --base HEAD --list) \
+    || fail "nested relative shell source must succeed under --changed-mapped-only: $out"
+  assert_contains "$out" "tests/fm-backends-shared-direct.test.sh" "mapped-only must keep direct consumer"
+  assert_contains "$out" "tests/fm-backends-tool.test.sh" "mapped-only must select dirname-relative consumer"
+  assert_not_contains "$out" "tests/fm-other-runner.test.sh" "mapped-only must not conflate bin/other/"
+  git -C "$repo" checkout -q -- bin/backends/shared.sh
+
+  pass "a .mjs to .ts to .sh chain and directory-scoped relative nested shell sources select exact consumers without conflation"
 }
 
 test_curated_bin_scan_health_without_paths() {
@@ -614,9 +604,12 @@ test_curated_bin_scan_health_without_paths() {
   cp -R "$ROOT/tests/manifests" "$repo/tests/"
   chmod +x "$repo/bin/fm-test-run.sh" "$repo/bin/fm_repo_inventory.py"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-tier1-reap.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-refresh-test-hints.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-tier1-reap.test.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-test-manifests.test.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-unrelated.test.sh"
-  chmod +x "$repo/bin/fm-tier1-reap.sh" "$repo/tests/fm-tier1-reap.test.sh" "$repo/tests/fm-unrelated.test.sh"
+  chmod +x "$repo/bin/fm-tier1-reap.sh" "$repo/bin/fm-refresh-test-hints.sh" \
+    "$repo/tests/fm-tier1-reap.test.sh" "$repo/tests/fm-test-manifests.test.sh" "$repo/tests/fm-unrelated.test.sh"
   # No families/*.paths file exists: only the curated rule maps this path.
   git -C "$repo" init -q
   git -C "$repo" config user.name test
@@ -663,7 +656,27 @@ test_curated_bin_scan_health_without_paths() {
 
   healthy_only_curated
 
+  # bin/fm-refresh-test-hints.sh routes through curated_path_rules + bin_scan_incomplete too.
+  printf '\nexit 0\n' >>"$repo/bin/fm-refresh-test-hints.sh"
+  out=$(select_changed) || fail "healthy fm-refresh-test-hints.sh must select cleanly"
+  [ "$out" = "tests/fm-test-manifests.test.sh" ] \
+    || fail "healthy fm-refresh-test-hints.sh must select only tests/fm-test-manifests.test.sh: $out"
+  out=$(select_changed_mapped) || fail "healthy fm-refresh-test-hints.sh must succeed in mapped-only"
+  [ "$out" = "tests/fm-test-manifests.test.sh" ] \
+    || fail "mapped-only healthy fm-refresh-test-hints.sh must select only tests/fm-test-manifests.test.sh: $out"
+  git -C "$repo" checkout -q -- bin/fm-refresh-test-hints.sh
+
   cp "$ROOT/bin/fm_repo_inventory.py" "$tmp/inventory.py"
+  rm -f "$repo/bin/fm_repo_inventory.py"
+  printf '\nexit 0\n' >>"$repo/bin/fm-refresh-test-hints.sh"
+  rc=0; out=$(select_changed) || rc=$?
+  [ "$rc" -eq 0 ] || fail "missing inventory on fm-refresh-test-hints.sh must fall back under --changed"
+  assert_contains "$out" "tests/fm-unrelated.test.sh" "missing inventory on fm-refresh-test-hints.sh must select full suite"
+  assert_contains "$out" "tests/fm-test-manifests.test.sh" "missing inventory on fm-refresh-test-hints.sh must keep mapped suite"
+  rc=0; out=$(select_changed_mapped) || rc=$?
+  [ "$rc" -ne 0 ] || fail "missing inventory on fm-refresh-test-hints.sh must fail closed under --changed-mapped-only"
+  git -C "$repo" checkout -q -- bin/fm-refresh-test-hints.sh
+  cp "$tmp/inventory.py" "$repo/bin/fm_repo_inventory.py"
   printf '#!/usr/bin/env python3\nraise SystemExit(3)\n' >"$repo/bin/fm_repo_inventory.py"
   git -C "$repo" add bin/fm_repo_inventory.py
   git -C "$repo" commit -q -m inventory-failure
@@ -676,6 +689,12 @@ test_curated_bin_scan_health_without_paths() {
   git -C "$repo" add bin/fm_bad_syntax.py
   git -C "$repo" commit -q -m syntax-error
   degraded_scan_fails_closed "a SyntaxError on a curated bin path"
+  printf '\nexit 0\n' >>"$repo/bin/fm-refresh-test-hints.sh"
+  rc=0; out=$(select_changed) || rc=$?
+  [ "$rc" -eq 0 ] && assert_contains "$out" "tests/fm-unrelated.test.sh" "SyntaxError with fm-refresh-test-hints.sh must fall back to full suite"
+  rc=0; out=$(select_changed_mapped) || rc=$?
+  [ "$rc" -ne 0 ] || fail "SyntaxError with fm-refresh-test-hints.sh must fail closed under --changed-mapped-only"
+  git -C "$repo" checkout -q -- bin/fm-refresh-test-hints.sh
   git -C "$repo" rm -q bin/fm_bad_syntax.py
   git -C "$repo" commit -q -m remove-syntax-error
 
