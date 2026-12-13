@@ -1968,7 +1968,7 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
     write_atomic(run_dir / "request.json", json.dumps(request, indent=1) + "\n")
     head = side.head(sha)
     head["attempts"][model_id] = {"state": "requested", "at": request["at"], "dir": str(review_dir), "covers": covers,
-                                  "dod": dod_ids, "ci_pending": bool(ready_reason(url, again))}
+                                  "dod": dod_ids, "ci_pending": False if ci_retry else bool(ready_reason(url, again))}
     if snap_first and snap_first.get("in_scope"):
         head["attempts"][model_id]["verified_snapshot_sha256"] = snap_first["snapshot_sha256"]
         head["attempts"][model_id]["snapshot_nonce"] = snap_first["snapshot_nonce"]
