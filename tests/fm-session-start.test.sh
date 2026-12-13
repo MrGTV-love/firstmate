@@ -1753,61 +1753,35 @@ EOF
   cat > "$fakebin/ps" <<SH
 #!/usr/bin/env bash
 set -u
-if [ -r "/proc/\$PPID/cmdline" ]; then
-  ppid_cmd=\$(tr '\\0' ' ' < "/proc/\$PPID/cmdline" 2>/dev/null || true)
-else
-  ppid_cmd=\$(/bin/ps -ww -o args= -p "\$PPID" 2>/dev/null || true)
-fi
+is_plain_digest_cmd() { case "\$1" in *bash*) ;; *) return 1 ;; esac; case "\$2" in *" -c "*|*FM_SESSION_START_STAGE_FILE=*) return 1 ;; *fm-session-start.sh*) return 0 ;; *) return 1 ;; esac; }
+if [ -r "/proc/\$PPID/cmdline" ]; then ppid_cmd=\$(tr '\\0' ' ' < "/proc/\$PPID/cmdline" 2>/dev/null || true)
+else ppid_cmd=\$(/bin/ps -ww -o args= -p "\$PPID" 2>/dev/null || true); fi
 case "\$ppid_cmd" in
   *fm-lock.sh*)
     my_pgid=\$(/bin/ps -o pgid= -p "\$\$" 2>/dev/null | tr -d ' ')
-    pid=\$PPID
-    target=
-    matched=0
+    pid=\$PPID; target=; matched=0
     for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
       [ -n "\$pid" ] && [ "\$pid" != 1 ] || break
-      if [ -r "/proc/\$pid/stat" ]; then
-        next_pid=\$(sed 's/^[^)]*) //' "/proc/\$pid/stat" 2>/dev/null | awk '{print \$2}')
-      else
-        next_pid=\$(/bin/ps -o ppid= -p "\$pid" 2>/dev/null | tr -d ' ')
-      fi
+      if [ -r "/proc/\$pid/stat" ]; then next_pid=\$(sed 's/^[^)]*) //' "/proc/\$pid/stat" 2>/dev/null | awk '{print \$2}')
+      else next_pid=\$(/bin/ps -o ppid= -p "\$pid" 2>/dev/null | tr -d ' '); fi
       in_digest=0
       if [ -r "/proc/\$pid/environ" ]; then
-        if tr '\\0' '\\n' < "/proc/\$pid/environ" 2>/dev/null | grep -q '^FM_SESSION_START_STAGE_FILE=' \
-          && case "\$(tr '\\0' ' ' < "/proc/\$pid/cmdline" 2>/dev/null)" in *fm-session-start.sh*) true ;; *) false ;; esac; then
-          in_digest=1
-        fi
+        tr '\\0' '\\n' < "/proc/\$pid/environ" 2>/dev/null | grep -q '^FM_SESSION_START_STAGE_FILE=' \
+          && case "\$(tr '\\0' ' ' < "/proc/\$pid/cmdline" 2>/dev/null)" in *fm-session-start.sh*) in_digest=1 ;; esac
       else
         p_pgid=\$(/bin/ps -o pgid= -p "\$pid" 2>/dev/null | tr -d ' ')
         p_comm=\$(/bin/ps -o comm= -p "\$pid" 2>/dev/null || true)
         p_cmd=\$(/bin/ps -ww -o args= -p "\$pid" 2>/dev/null || true)
-        if [ -n "\$my_pgid" ] && [ "\$p_pgid" = "\$my_pgid" ]; then
-          case "\$p_comm" in
-            *bash*)
-              case "\$p_cmd" in
-                *" -c "*|*FM_SESSION_START_STAGE_FILE=*) ;;
-                *fm-session-start.sh*)
-                  parent_comm=\$([ -n "\$next_pid" ] && /bin/ps -o comm= -p "\$next_pid" 2>/dev/null || true)
-                  parent_cmd=\$([ -n "\$next_pid" ] && /bin/ps -ww -o args= -p "\$next_pid" 2>/dev/null || true)
-                  if [ "\$pid" = "\$my_pgid" ] \
-                    && case "\$parent_comm" in *bash*) true ;; *) false ;; esac \
-                    && case "\$parent_cmd" in *" -c "*|*FM_SESSION_START_STAGE_FILE=*) false ;; *fm-session-start.sh*) true ;; *) false ;; esac; then
-                    in_digest=0
-                  else
-                    in_digest=1
-                  fi
-                  ;;
-              esac
-              ;;
-          esac
+        if [ -n "\$my_pgid" ] && [ "\$p_pgid" = "\$my_pgid" ] && is_plain_digest_cmd "\$p_comm" "\$p_cmd"; then
+          parent_comm=\$([ -n "\$next_pid" ] && /bin/ps -o comm= -p "\$next_pid" 2>/dev/null || true)
+          parent_cmd=\$([ -n "\$next_pid" ] && /bin/ps -ww -o args= -p "\$next_pid" 2>/dev/null || true)
+          if ! { [ "\$pid" = "\$my_pgid" ] && is_plain_digest_cmd "\$parent_comm" "\$parent_cmd"; }; then
+            in_digest=1
+          fi
         fi
       fi
-      if [ "\$in_digest" -eq 1 ]; then
-        target=\$pid
-        matched=1
-      elif [ "\$matched" -eq 1 ]; then
-        break
-      fi
+      if [ "\$in_digest" -eq 1 ]; then target=\$pid; matched=1
+      elif [ "\$matched" -eq 1 ]; then break; fi
       pid=\$next_pid
     done
     [ -n "\$target" ] && kill -TERM "\$target" 2>/dev/null
