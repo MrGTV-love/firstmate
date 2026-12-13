@@ -8,7 +8,9 @@ import {
   classifyFirstmateCurrentOperationalText,
   encodeFirstmateOperationalInput,
   firstmateShellInvocation,
-  isNonSupervisorSession,
+  isSupervisorPosture,
+  resolveFirstmateEffectivePaths,
+  resolveFirstmatePosture,
 } from "./lib/fm-operational-input.ts";
 
 let guardFollowupActive = false;
@@ -17,10 +19,17 @@ type LockOwnership = "owned" | "missing" | "other";
 
 const extensionFile = fileURLToPath(import.meta.url);
 const extensionDir = dirname(extensionFile);
-const root = resolve(extensionDir, "../..");
-const fmHome = process.env.FM_HOME || process.env.FM_ROOT_OVERRIDE || root;
-const state = process.env.FM_STATE_OVERRIDE || `${fmHome}/state`;
+const root = process.env.FM_ROOT_OVERRIDE || resolve(extensionDir, "../..");
+const initialPaths = resolveFirstmateEffectivePaths(
+  root,
+  process.env.FM_HOME,
+  process.env.FM_STATE_OVERRIDE,
+  process.env.FM_CONFIG_OVERRIDE,
+);
+const fmHome = initialPaths.effectiveHome;
+const state = initialPaths.effectiveState;
 const marker = `${state}/.pi-turnend-extension-loaded`;
+let latestSessionId = process.env.PI_SESSION_ID || "";
 const extensionVersion = `sha256:${createHash("sha256").update(readFileSync(extensionFile)).digest("hex")}`;
 
 function parentPid(pid: string): string {
@@ -81,7 +90,15 @@ function markerNamesLiveAncestor(): boolean {
 }
 
 function markLoaded(): void {
-  if (isNonSupervisorSession() || !existsSync(state) || lockOwnership() === "other" || markerNamesLiveAncestor()) return;
+  if (
+    Boolean(process.env.FM_TASK_ID) ||
+    !isSupervisorPosture(root, fmHome, state, latestSessionId) ||
+    !existsSync(state) ||
+    lockOwnership() === "other" ||
+    markerNamesLiveAncestor()
+  ) {
+    return;
+  }
   writeFileSync(marker, `${extensionVersion}\n${process.pid}\n`);
 }
 
@@ -148,6 +165,7 @@ type SessionstartGeneration = {
   id: number;
   sessionId: string;
   source: SessionstartSource;
+  forSupervisor: boolean;
   stopping: boolean;
   delivered: boolean;
   child: ChildProcess | null;
@@ -279,6 +297,7 @@ function runSessionstartHook(generation: SessionstartGeneration): Promise<Sessio
     };
     const supervised = process.platform !== "win32";
     const runner = `${root}/bin/fm-sessionstart-run.sh`;
+    const sessionArgs = generation.sessionId ? ["--session-id", generation.sessionId] : [];
     const invocation = supervised
       ? {
           command: "node",
@@ -287,12 +306,13 @@ function runSessionstartHook(generation: SessionstartGeneration): Promise<Sessio
             runner,
             "--source",
             generation.source,
+            ...sessionArgs,
             "--pi-prerequisite",
           ],
         }
       : firstmateShellInvocation(
           runner,
-          ["--source", generation.source, "--pi-prerequisite"],
+          ["--source", generation.source, ...sessionArgs, "--pi-prerequisite"],
         );
     let child: ChildProcess;
     try {
@@ -405,12 +425,14 @@ function runSessionstartHook(generation: SessionstartGeneration): Promise<Sessio
 function createSessionstartGeneration(
   source: SessionstartSource,
   sessionId: string,
+  forSupervisor = isSupervisorPosture(root, fmHome, state, sessionId),
 ): SessionstartGeneration {
   const previous = activeSessionstartGeneration;
   const generation: SessionstartGeneration = {
     id: ++nextSessionstartGenerationId,
     sessionId,
     source,
+    forSupervisor,
     stopping: false,
     delivered: false,
     child: null,
@@ -478,6 +500,7 @@ function runGuard(): Promise<{ code: number; stderr: string }> {
     let child: ChildProcess;
     try {
       child = spawn(invocation.command, invocation.args, {
+        env: { ...process.env, FM_ROOT_OVERRIDE: root, FM_HOME: fmHome, FM_STATE_OVERRIDE: state },
         stdio: ["pipe", "ignore", "pipe"],
       });
     } catch {
@@ -491,7 +514,12 @@ function runGuard(): Promise<{ code: number; stderr: string }> {
     child.on("error", () => resolveResult({ code: 0, stderr: "" }));
     child.on("close", (code) => resolveResult({ code: code ?? 0, stderr }));
     child.stdin?.on("error", () => {});
-    child.stdin?.end('{"stop_hook_active":false}');
+    child.stdin?.end(
+      JSON.stringify({
+        stop_hook_active: false,
+        ...(latestSessionId ? { session_id: latestSessionId } : {}),
+      }),
+    );
   });
 }
 
@@ -501,11 +529,12 @@ function runChecker(script: string, command: string): Promise<{ code: number; st
   return new Promise((resolveResult) => {
     const invocation = firstmateShellInvocation(
       `${root}/bin/${script}`,
-      ["--command", command],
+      ["--command", command, ...(latestSessionId ? ["--session-id", latestSessionId] : [])],
     );
     let child: ChildProcess;
     try {
       child = spawn(invocation.command, invocation.args, {
+        env: { ...process.env, FM_ROOT_OVERRIDE: root, FM_HOME: fmHome, FM_STATE_OVERRIDE: state },
         stdio: ["ignore", "ignore", "pipe"],
       });
     } catch {
@@ -557,24 +586,61 @@ export default function (pi: ExtensionAPI) {
   };
   registerSessionstartExitListener();
 
+  let supervisorBootstrapped = false;
+
   pi.on?.("session_start", (event, ctx) => {
+    const sid = sessionIdFromContext(ctx);
+    if (sid) latestSessionId = sid;
     const reason = String((event as { reason?: unknown }).reason ?? "");
     const source = reason === "startup"
       ? startupRebuildSource(ctx) ?? "startup"
       : { new: "clear", resume: "resume", fork: "fork" }[reason];
     markLoaded();
-    if (!source || isNonSupervisorSession()) return;
+    const startIsSupervisor = isSupervisorPosture(root, fmHome, state, latestSessionId);
+    supervisorBootstrapped = false;
+    const startPosture = resolveFirstmatePosture(root, fmHome, state, latestSessionId);
+    if (!source || Boolean(process.env.FM_TASK_ID) || (startPosture.posture === "inert" && !startIsSupervisor)) {
+      sessionstartGeneration = null;
+      return;
+    }
     registerSessionstartExitListener();
     sessionstartGeneration = createSessionstartGeneration(
       source as SessionstartSource,
-      sessionIdFromContext(ctx),
+      sid,
+      startIsSupervisor,
     );
   });
 
   pi.on?.("before_agent_start", async (_event, ctx) => {
-    const generation = sessionstartGeneration;
+    const sid = sessionIdFromContext(ctx);
+    if (sid) latestSessionId = sid;
+    const nowSupervisor = !process.env.FM_TASK_ID && isSupervisorPosture(root, fmHome, state, latestSessionId);
+    if (!nowSupervisor) {
+      supervisorBootstrapped = false;
+    }
+    let generation = sessionstartGeneration;
+    if (nowSupervisor && !supervisorBootstrapped && (!generation || generation.delivered || !generation.forSupervisor)) {
+      registerSessionstartExitListener();
+      generation = createSessionstartGeneration("startup", latestSessionId, true);
+      sessionstartGeneration = generation;
+    } else if (!nowSupervisor && generation && !generation.delivered && generation.forSupervisor) {
+      const nowPosture = resolveFirstmatePosture(root, fmHome, state, latestSessionId).posture;
+      if (nowPosture === "repair-slot" || nowPosture === "direct-dev") {
+        registerSessionstartExitListener();
+        generation = createSessionstartGeneration("startup", latestSessionId, false);
+        sessionstartGeneration = generation;
+      } else {
+        await stopSessionstartGeneration(generation);
+        sessionstartGeneration = null;
+        return;
+      }
+    }
     if (!generation) return;
     const message = await claimSessionstartMessage(generation, ctx);
+    if (nowSupervisor && generation.forSupervisor && message) {
+      supervisorBootstrapped = true;
+    }
+    markLoaded();
     return message ? { message } : undefined;
   });
 
@@ -582,9 +648,12 @@ export default function (pi: ExtensionAPI) {
   // may retry without another before_agent_start, so the event keeps its
   // existing delivery path while sharing generation ownership and cancellation.
   pi.on?.("session_compact", async (_event, ctx) => {
-    if (isNonSupervisorSession()) return;
+    const sid = sessionIdFromContext(ctx);
+    if (sid) latestSessionId = sid;
+    const compactPosture = resolveFirstmatePosture(root, fmHome, state, latestSessionId);
+    if (Boolean(process.env.FM_TASK_ID) || (compactPosture.posture === "inert" && !isSupervisorPosture(root, fmHome, state, latestSessionId))) return;
     registerSessionstartExitListener();
-    const generation = createSessionstartGeneration("compact", sessionIdFromContext(ctx));
+    const generation = createSessionstartGeneration("compact", sid);
     sessionstartGeneration = generation;
     const message = await claimSessionstartMessage(generation, ctx);
     if (!message || !sessionstartGenerationIsLive(generation)) return;
@@ -605,7 +674,9 @@ export default function (pi: ExtensionAPI) {
     }
   });
 
-  pi.on("tool_call", async (event) => {
+  pi.on("tool_call", async (event, ctx) => {
+    const sid = sessionIdFromContext(ctx);
+    if (sid) latestSessionId = sid;
     if (event.type !== "tool_call" || event.toolName !== "bash") return {};
     const command = String((event.input as { command?: unknown })?.command ?? "");
     if (!command) return {};
@@ -614,7 +685,10 @@ export default function (pi: ExtensionAPI) {
     return { block: true, reason: result.stderr.trim() || "denied by the watcher-arm PreToolUse seatbelt" };
   });
 
-  pi.on("agent_settled", async () => {
+  pi.on("agent_settled", async (_event, ctx) => {
+    const sid = sessionIdFromContext(ctx);
+    if (sid) latestSessionId = sid;
+    if (!isSupervisorPosture(root, fmHome, state, latestSessionId)) return;
     if (guardFollowupActive) {
       guardFollowupActive = false;
       return;

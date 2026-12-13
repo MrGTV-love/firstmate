@@ -117,10 +117,6 @@ case "${1:-}" in
     fm_supervision_host_enabled "$CONFIG" "${2:-}" || exit 0
     # shellcheck source=bin/fm-hook-host-lib.sh
     . "$SCRIPT_DIR/fm-hook-host-lib.sh"
-    if fm_is_non_supervisor_session; then
-      [ -t 0 ] || cat >/dev/null 2>&1 || true
-      exit 0
-    fi
     ;;
   feed|commit|check) ;;
   -h|--help) sed -n '2,/^set -u/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -154,9 +150,11 @@ ENTRIES='if . == "" or endswith("\n") then .[:-1] else error("unterminated mirro
 
 # A writer records only the lock-owning primary session's dialog.
 writer_in_scope() {
+  local payload_sid=''
   # shellcheck source=bin/fm-primary-scope-lib.sh
   . "$SCRIPT_DIR/fm-primary-scope-lib.sh"
-  fm_supervisor_hook_active "$FM_ROOT" "$FM_HOME" "$STATE" || return 1
+  fm_posture_payload_session_id_to payload_sid "${PAYLOAD:-}"
+  fm_supervisor_hook_active "$FM_ROOT" "$FM_HOME" "$STATE" "$payload_sid" || return 1
   if [ "${1:-}" = claude ] && [ -r "$SCRIPT_DIR/fm-claude-fast-lock-lib.sh" ]; then
     # shellcheck source=bin/fm-claude-fast-lock-lib.sh
     . "$SCRIPT_DIR/fm-claude-fast-lock-lib.sh"

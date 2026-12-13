@@ -587,17 +587,23 @@ load_family_index() {
   fi
 }
 
-family_for_basename() {
+family_for_basename_into() {
   load_family_index
-  if family_index_key "$1"; then
-    printf '%s\n' "${!FAMILY_KEY:-unclassified}"
+  if family_index_key "$2"; then
+    printf -v "$1" '%s' "${!FAMILY_KEY:-unclassified}"
   else
-    printf '%s\n' unclassified
+    printf -v "$1" '%s' unclassified
   fi
 }
 
-# Preload once in the parent shell so every $(family_for_basename ...) subshell
-# inherits the populated index with zero forks.
+family_for_basename() {
+  local fam
+  family_for_basename_into fam "$1"
+  printf '%s\n' "$fam"
+}
+
+# Preload once in the parent shell so family_for_basename_into reads the
+# populated index in-process with zero forks.
 load_family_index
 
 expected_gate_skip_for_family() {
@@ -788,7 +794,7 @@ concurrent_safe_family_jobs_max() {
 script_allows_concurrency() {
   local s=$1 family
   is_proven_isolated_script "$s" && return 0
-  family=$(family_for_basename "$(basename "$s")")
+  family_for_basename_into family "${s##*/}"
   family_is_concurrent_safe "$family" || return 1
   list_has_line "$s" "$(all_repo_tests)"
 }
@@ -808,7 +814,7 @@ list_portable_family_parallel_with_family() {
   while IFS= read -r s; do
     [ -n "$s" ] || continue
     base=${s##*/}
-    fam=$(family_for_basename "$base")
+    family_for_basename_into fam "$base"
     if [ "$fam" = "real-herdr-gated" ]; then
       continue
     fi
@@ -841,7 +847,7 @@ list_portable_serial() {
       continue
     fi
     base=${s##*/}
-    fam=$(family_for_basename "$base")
+    family_for_basename_into fam "$base"
     if [ "$fam" = "real-herdr-gated" ]; then
       continue
     fi
@@ -1108,7 +1114,7 @@ select_family_list() {
   while IFS= read -r s; do
     [ -n "$s" ] || continue
     base=${s##*/}
-    fam=$(family_for_basename "$base")
+    family_for_basename_into fam "$base"
     if [ "$fam" = "$want" ]; then
       printf '%s\n' "$s"
     fi
@@ -1392,7 +1398,6 @@ run_coverage_guard() {
   local serial_largest_ms serial_indivisible_ms=0 serial_over=
   local parallel_ms parallel_unhinted=0 shard_unhinted parallel_min_ms parallel_max_ms=0 parallel_imbalance_ms
   local shard_makespan_ms parallel_makespan_ms=0 parallel_effective_jobs
-  local -a saved_scripts=()
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-coverage.XXXXXX")
 
   all_repo_tests | LC_ALL=C sort -u >"$tmp/all"
@@ -1432,43 +1437,45 @@ run_coverage_guard() {
     return 1
   fi
 
-  # Family-parallel, serial (whole lane and each CI shard), and Herdr shards
-  # without disturbing a caller's selection.
-  saved_scripts=("${SCRIPTS[@]+"${SCRIPTS[@]}"}")
-  SCRIPTS=()
-  select_lane portable-family-parallel
-  printf '%s\n' "${SCRIPTS[@]+"${SCRIPTS[@]}"}" | LC_ALL=C sort -u >"$tmp/family_parallel"
+  # Compute family-parallel, serial, and Herdr shard assignments once each
+  # (matching portable_parallel_assignments above) so checking N shards does not
+  # re-run the full assignment pipeline N times.
+  list_portable_family_parallel | LC_ALL=C sort -u >"$tmp/family_parallel"
+  if ! portable_family_parallel_assignments >"$tmp/family_parallel_assignments"; then
+    log "coverage guard: could not generate complete portable family-parallel shard assignments"
+    rm -rf "$tmp"
+    return 1
+  fi
   : >"$tmp/family_parallel_shards_raw"
   shard=1
   while [ "$shard" -le "$PORTABLE_FAMILY_PARALLEL_SHARDS" ]; do
-    SCRIPTS=()
-    select_lane "portable-family-parallel-${shard}of${PORTABLE_FAMILY_PARALLEL_SHARDS}"
-    if [ "${#SCRIPTS[@]}" -eq 0 ]; then
+    awk -F '\t' -v shard="$shard" '$1 == shard { print $2 }' "$tmp/family_parallel_assignments" >"$tmp/family_parallel_$shard"
+    if [ ! -s "$tmp/family_parallel_$shard" ]; then
       log "coverage guard: portable family-parallel shard $shard of $PORTABLE_FAMILY_PARALLEL_SHARDS is empty"
-      SCRIPTS=("${saved_scripts[@]+"${saved_scripts[@]}"}")
       rm -rf "$tmp"
       return 1
     fi
-    printf '%s\n' "${SCRIPTS[@]+"${SCRIPTS[@]}"}" >>"$tmp/family_parallel_shards_raw"
+    cat "$tmp/family_parallel_$shard" >>"$tmp/family_parallel_shards_raw"
     shard=$((shard + 1))
   done
 
-  SCRIPTS=()
-  select_lane portable-serial
-  printf '%s\n' "${SCRIPTS[@]+"${SCRIPTS[@]}"}" | LC_ALL=C sort -u >"$tmp/serial"
+  list_portable_serial | LC_ALL=C sort -u >"$tmp/serial"
+  if ! portable_serial_assignments >"$tmp/serial_assignments"; then
+    log "coverage guard: could not generate complete portable serial shard assignments"
+    rm -rf "$tmp"
+    return 1
+  fi
   : >"$tmp/serial_shards_raw"
   shard=1
   while [ "$shard" -le "$PORTABLE_SERIAL_SHARDS" ]; do
-    SCRIPTS=()
-    select_lane "portable-serial-${shard}of${PORTABLE_SERIAL_SHARDS}"
-    if [ "${#SCRIPTS[@]}" -eq 0 ]; then
+    awk -F '\t' -v shard="$shard" '$1 == shard { print $2 }' "$tmp/serial_assignments" >"$tmp/serial_$shard"
+    if [ ! -s "$tmp/serial_$shard" ]; then
       log "coverage guard: portable serial shard $shard of $PORTABLE_SERIAL_SHARDS is empty"
-      SCRIPTS=("${saved_scripts[@]+"${saved_scripts[@]}"}")
       rm -rf "$tmp"
       return 1
     fi
-    printf '%s\n' "${SCRIPTS[@]+"${SCRIPTS[@]}"}" >>"$tmp/serial_shards_raw"
-    read -r serial_ms serial_largest_ms <<<"$(printf '%s\n' "${SCRIPTS[@]+"${SCRIPTS[@]}"}" | portable_serial_lane_weight)"
+    cat "$tmp/serial_$shard" >>"$tmp/serial_shards_raw"
+    read -r serial_ms serial_largest_ms <<<"$(portable_serial_lane_weight <"$tmp/serial_$shard")"
     [ "$serial_ms" -le "$serial_max_ms" ] || serial_max_ms=$serial_ms
     [ "$serial_largest_ms" -le "$serial_indivisible_ms" ] || serial_indivisible_ms=$serial_largest_ms
     # Only this shard's own largest script may carry it past the target.
@@ -1478,24 +1485,25 @@ run_coverage_guard() {
     fi
     shard=$((shard + 1))
   done
-  SCRIPTS=()
-  select_family real-herdr-gated
-  printf '%s\n' "${SCRIPTS[@]+"${SCRIPTS[@]}"}" | LC_ALL=C sort -u >"$tmp/herdr"
+
+  select_family_list real-herdr-gated | LC_ALL=C sort -u >"$tmp/herdr"
+  if ! real_herdr_assignments >"$tmp/herdr_assignments"; then
+    log "coverage guard: could not generate complete real-herdr-gated shard assignments"
+    rm -rf "$tmp"
+    return 1
+  fi
   : >"$tmp/herdr_shards_raw"
   shard=1
   while [ "$shard" -le "$REAL_HERDR_SHARDS" ]; do
-    SCRIPTS=()
-    select_lane "real-herdr-gated-${shard}of${REAL_HERDR_SHARDS}"
-    if [ "${#SCRIPTS[@]}" -eq 0 ]; then
+    awk -F '\t' -v shard="$shard" '$1 == shard { print $2 }' "$tmp/herdr_assignments" >"$tmp/herdr_$shard"
+    if [ ! -s "$tmp/herdr_$shard" ]; then
       log "coverage guard: real-herdr-gated shard $shard of $REAL_HERDR_SHARDS is empty"
-      SCRIPTS=("${saved_scripts[@]+"${saved_scripts[@]}"}")
       rm -rf "$tmp"
       return 1
     fi
-    printf '%s\n' "${SCRIPTS[@]+"${SCRIPTS[@]}"}" >>"$tmp/herdr_shards_raw"
+    cat "$tmp/herdr_$shard" >>"$tmp/herdr_shards_raw"
     shard=$((shard + 1))
   done
-  SCRIPTS=("${saved_scripts[@]+"${saved_scripts[@]}"}")
 
   LC_ALL=C sort "$tmp/family_parallel_shards_raw" | uniq -d >"$tmp/family_parallel_shard_dups"
   if [ -s "$tmp/family_parallel_shard_dups" ]; then
@@ -2384,7 +2392,8 @@ families_for_changed_path() {
         printf '%s\n' "__script__:fm-afk-launch.test.sh"
       fi
       ;;
-    bin/fm-open-loops.sh|bin/fm_open_loops.py)
+    bin/fm-open-loops.sh|bin/fm_open_loops.py|bin/fm_open_loops_meta.py|bin/fm_open_loops_custody.py|bin/fm_open_loops_git.py)
+      printf '%s\n' "__script__:fm-open-loops-orphan.test.sh"
       printf '%s\n' "__script__:fm-open-loops-steer-result.test.sh"
       printf '%s\n' "__script__:fm-open-loops-episodes.test.sh"
       printf '%s\n' "__script__:fm-open-loops.test.sh"
@@ -2710,10 +2719,11 @@ families_for_changed_path() {
       printf '%s\n' live-harness-optin
       retirement_tests_for_reference "$path" || true
       ;;
-    bin/fm-bearings-snapshot.sh|bin/fm-fleet-snapshot.sh|bin/fm-fleet-view.sh|bin/fm-contributions.sh|bin/fm-contributions.jq|\
+    bin/fm-bearings-snapshot.sh|bin/fm-fleet-snapshot.sh|bin/fm-fleet-snapshot-state-lib.sh|bin/fm-fleet-view.sh|bin/fm-contributions.sh|bin/fm-contributions.jq|\
     bin/fm-home-summary-refresh.sh)
       printf '%s\n' snapshot-bearings
-      if [ "$path" = bin/fm-fleet-snapshot.sh ]; then
+      if [ "$path" = bin/fm-fleet-snapshot.sh ] || [ "$path" = bin/fm-fleet-snapshot-state-lib.sh ]; then
+        printf '%s\n' __script__:fm-open-loops-orphan.test.sh
         printf '%s\n' __script__:fm-open-loops.test.sh
         printf '%s\n' __script__:fm-open-loops-silence.test.sh
         printf '%s\n' __script__:fm-open-loops-inbox.test.sh
@@ -2753,7 +2763,7 @@ families_for_changed_path() {
     bin/fm-captain-hold.sh|bin/fm-hold-reason-lib.sh|bin/fm-supervision*|bin/fm-transition-lib.sh|\
     bin/fm-tmux-lib.sh|bin/fm-marker-lib.sh|bin/fm-operational-input.sh|\
     bin/fm-vendor-auth-probe.sh|\
-    bin/fm-primary-scope-lib.sh|bin/fm-project-mode.sh|bin/fm-forge-detect.sh|bin/fm-promote.sh|\
+    bin/fm-posture.sh|bin/fm-posture-lib.sh|bin/fm-primary-scope-lib.sh|bin/fm-project-mode.sh|bin/fm-forge-detect.sh|bin/fm-promote.sh|\
     bin/fm-ff-lib.sh|bin/fm-gotmp*|bin/*pretool*)
       printf '%s\n' pure-contract-unit
       retirement_tests_for_reference "$path" || true

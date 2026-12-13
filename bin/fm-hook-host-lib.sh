@@ -45,6 +45,10 @@ fm_hook_payload_is_foreign_host() {  # <payload>
 # non-supervisor session that must stand down on primary session-start and
 # turn-end hooks, unless FM_SUPERVISOR=1 explicitly opts into supervision.
 fm_is_non_supervisor_session() {
+  [ "${FM_POSTURE:-}" != "supervisor" ] || return 1
+  case "${FM_POSTURE:-}" in
+    repair-slot|direct-dev|inert) return 0 ;;
+  esac
   [ "${FM_SUPERVISOR:-}" != 1 ] || return 1
   [ "${FM_NON_SUPERVISOR:-}" = 1 ] || [ -n "${CLAUDE_BG_SESSION_CREDENTIAL:-}" ]
 }

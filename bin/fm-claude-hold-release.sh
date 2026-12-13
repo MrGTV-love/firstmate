@@ -27,11 +27,14 @@ FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 HOLD="$STATE/.main-eligible-rows.held"
 
-cat >/dev/null 2>&1 || true
+PAYLOAD=
+[ -t 0 ] || PAYLOAD=$(cat 2>/dev/null || true)
 [ -e "$HOLD" ] || exit 0
 # shellcheck source=bin/fm-primary-scope-lib.sh
 . "$SCRIPT_DIR/fm-primary-scope-lib.sh"
-fm_supervisor_hook_active "$FM_ROOT" "$FM_HOME" "$STATE" || exit 0
+PAYLOAD_SID=
+fm_posture_payload_session_id_to PAYLOAD_SID "$PAYLOAD"
+fm_supervisor_hook_active "$FM_ROOT" "$FM_HOME" "$STATE" "$PAYLOAD_SID" || exit 0
 # shellcheck source=bin/fm-wake-lib.sh
 . "$SCRIPT_DIR/fm-wake-lib.sh"
 if [ -r "$SCRIPT_DIR/fm-claude-fast-lock-lib.sh" ]; then
