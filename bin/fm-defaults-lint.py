@@ -74,7 +74,7 @@ YAML_NM_KNOB = re.compile(
 )
 ARITH_EXPR = re.compile(r"^[0-9]+(?:\s*[*+-]\s*[0-9]+)*$")
 GROUPED_DIGITS = r"[0-9]+(?:_[0-9]+)*"
-GROUPED_NUMBER = rf"{GROUPED_DIGITS}(?:\.{GROUPED_DIGITS})?"
+GROUPED_NUMBER = rf"(?:{GROUPED_DIGITS}(?:\.(?:{GROUPED_DIGITS})?)?|\.{GROUPED_DIGITS})(?:[eE][+-]?{GROUPED_DIGITS})?"
 GROUPED_EXPR = re.compile(rf"{GROUPED_NUMBER}(?:\s*[*+-]\s*{GROUPED_NUMBER})*")
 ALLOW_INLINE = re.compile(
     r"defaults-lint:\s*allow\s+reason=(\S+.*?)\s+expires=(\d{4}-\d{2}-\d{2})\s+approved-by=([A-Za-z0-9._-]+)"

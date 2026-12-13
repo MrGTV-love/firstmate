@@ -82,6 +82,10 @@ test_grouped_environment_defaults_are_judged_as_the_plain_number() {
 1_000|1000|1000
 60 * 1_000|60 * 1000|60000
 1_000.5|1000.5|1000.5
+1_000.|1000.|1000.
+.1_000|.1000|.1000
+1_0e1_0|10e10|10e10
+1_0.5E-1_0|10.5E-10|10.5E-10
 ROWS
   pass "a grouped environment default, bare or quoted, gets the plain number's report"
 }
@@ -95,6 +99,11 @@ test_one_ruling_covers_every_spelling_of_its_number() {
     registry RETRY_LIMIT 1000
     got=$(report bin/sample.py "RETRY_LIMIT = $spelling")
     [ "$got" = "1 RETRY_LIMIT=10000:unratified_default" ] || fail "$spelling must be refused under the ruling for 1000: $got"
+  done
+  for spelling in 1000. 1_000.; do
+    registry FM_RETRY_LIMIT 1000.
+    got=$(report bin/sample.py "x = os.environ.get('FM_RETRY_LIMIT', $spelling)")
+    [ "$got" = "0 " ] || fail "the environment default $spelling must pass under the ruling for 1000.: $got"
   done
   registry
   pass "a ruling accepts every spelling of its number and no spelling of another"
@@ -134,6 +143,10 @@ v1_0
 0x1_0
 1_0.0.1
 1_0._5
+1_0_.5
+._1_0
+1_0e_5
+1_0e
 "1_000"
 int(1_000)
 ROWS
