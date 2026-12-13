@@ -2105,7 +2105,11 @@ families_for_unmapped_bin() {
     printf '%s\n' "$out"
     found=1
   fi
-  if [ "$BIN_FALLBACK_DEPTH" -eq 0 ] && [ -f "$inv_helper" ]; then
+  if [ "$BIN_FALLBACK_DEPTH" -eq 0 ]; then
+    if [ ! -f "$inv_helper" ]; then
+      printf '__incomplete_scan__:%s\n' "$path"
+      return 0
+    fi
     local inv_out='' inv_rc=0
     if command -v python3 >/dev/null 2>&1; then
       inv_out=$(python3 "$inv_helper" consumers --root "$ROOT" --path "$path" 2>/dev/null) || inv_rc=$?
@@ -2161,7 +2165,10 @@ families_for_unmapped_bin() {
 # >4-edge fanout of a hub would overflow find_consumers.
 bin_scan_incomplete() {
   local path=$1 inv_helper="$ROOT/bin/fm_repo_inventory.py" inv_rc=0
-  [ -f "$inv_helper" ] || return 1
+  if [ ! -f "$inv_helper" ]; then
+    printf '__incomplete_scan__:%s\n' "$path"
+    return 0
+  fi
   if command -v python3 >/dev/null 2>&1; then
     python3 "$inv_helper" check-health --root "$ROOT" >/dev/null 2>&1 || inv_rc=$?
   else
@@ -2320,11 +2327,7 @@ emit_curated_rule_targets() {  # <path> <comma-separated-targets>
       @retirement) retirement_tests_for_reference "$path" || true ;;
       @retirement:*) retirement_tests_for_reference "${tok#@retirement:}" || true ;;
       @file-readers) file_readers "$path" || true ;;
-      @unmapped-bin)
-        if [ -e "$path" ]; then
-          families_for_unmapped_bin "$path" || true
-        fi
-        ;;
+      @unmapped-bin) families_for_unmapped_bin "$path" || true ;;
       @noop) ;;
       *) printf '%s\n' "$tok" ;;
     esac

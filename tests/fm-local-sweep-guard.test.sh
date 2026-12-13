@@ -20,6 +20,7 @@ TMP=$(fm_test_tmproot fm-local-sweep-guard)
 REPO="$TMP/repo"
 mkdir -p "$REPO/bin" "$REPO/tests/manifests/families"
 cp "$ROOT/bin/fm-test-run.sh" "$REPO/bin/fm-test-run.sh"
+cp "$ROOT/bin/fm_repo_inventory.py" "$REPO/bin/fm_repo_inventory.py"
 cp "$ROOT/bin/fm-duration.py" "$REPO/bin/fm-duration.py"
 cp "$ROOT/bin/fm-duration-lib.sh" "$REPO/bin/fm-duration-lib.sh"
 cp "$ROOT/tests/git-config-helpers.sh" "$REPO/tests/git-config-helpers.sh"

@@ -60,6 +60,7 @@ PY
   timeout_script=tests/fm-calm-pi-extension.test.sh
   mkdir -p "$timeout_repo/bin" "$timeout_repo/tests"
   cp "$RUNNER" "$timeout_repo/bin/fm-test-run.sh" && cp -R "$ROOT/tests/manifests" "$timeout_repo/tests/"
+  cp "$ROOT/bin/fm_repo_inventory.py" "$timeout_repo/bin/"
   cp "$ROOT/bin/fm-duration.py" "$timeout_repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$timeout_repo/tests/"
   cat >"$timeout_repo/$timeout_script" <<'SH'
@@ -203,6 +204,7 @@ test_family_proofs_run_in_separate_concurrent_phases() {
   repo="$tmp/repo"
   mkdir -p "$repo/bin" "$repo/tests"
   cp "$RUNNER" "$repo/bin/fm-test-run.sh" && cp -R "$ROOT/tests/manifests" "$repo/tests/"
+  cp "$ROOT/bin/fm_repo_inventory.py" "$repo/bin/"
   cp "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
   cp "$ROOT/bin/fm-timeout-lib.sh" "$repo/bin/fm-timeout-lib.sh"
@@ -281,7 +283,7 @@ test_jobs_admits_a_concurrent_safe_family() {
   repo="$tmp/repo"
   mkdir -p "$repo/bin" "$repo/tests"
   : >"$tmp/executed"
-  cp -R "$ROOT/tests/manifests" "$repo/tests/" && cp "$RUNNER" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" \
+  cp -R "$ROOT/tests/manifests" "$repo/tests/" && cp "$RUNNER" "$ROOT/bin/fm_repo_inventory.py" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" \
     "$ROOT/bin/fm-timeout-lib.sh" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
   # Execute the real admission/scheduler boundary without nesting unrelated
@@ -330,6 +332,7 @@ test_unmapped_new_test_never_inherits_family_concurrency() {
   repo="$tmp/repo"
   mkdir -p "$repo/bin" "$repo/tests"
   cp "$RUNNER" "$repo/bin/fm-test-run.sh" && cp -R "$ROOT/tests/manifests" "$repo/tests/"
+  cp "$ROOT/bin/fm_repo_inventory.py" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
   chmod +x "$repo/bin/fm-test-run.sh"
   # Two members of the proven residual family, plus a test basename the family
@@ -400,6 +403,7 @@ test_jobs_parallel_scheduler_and_failure_propagation() {
   d=tests/fm-supervision-instructions.test.sh
   mkdir -p "$repo/bin" "$repo/tests" "$evidence" "$fake_bin"
   cp "$RUNNER" "$runner" && cp -R "$ROOT/tests/manifests" "$repo/tests/"
+  cp "$ROOT/bin/fm_repo_inventory.py" "$(dirname "$runner")/"
   cp "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
   cat >"$fake_bin/stat" <<'SH'

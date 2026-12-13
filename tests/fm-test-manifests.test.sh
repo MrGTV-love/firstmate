@@ -30,6 +30,7 @@ test_list_scheduled_proven_isolated_uses_serial_weights() {
   repo="$tmp/repo"
   mkdir -p "$repo/bin" "$repo/tests"
   cp "$RUNNER" "$repo/bin/fm-test-run.sh" && cp -R "$ROOT/tests/manifests" "$repo/tests/"
+  cp "$ROOT/bin/fm_repo_inventory.py" "$repo/bin/"
   while IFS= read -r script; do
     printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/$script"
     chmod +x "$repo/$script"
@@ -62,6 +63,7 @@ test_parallel_hint_contracts_fail_closed() {
   repo="$tmp/repo"
   mkdir -p "$repo/bin" "$repo/tests"
   cp "$RUNNER" "$repo/bin/fm-test-run.sh"
+  cp "$ROOT/bin/fm_repo_inventory.py" "$repo/bin/"
   cp -R "$ROOT/tests/manifests" "$repo/tests/"
   for name in "$ROOT"/tests/*.test.sh; do
     : >"$repo/tests/${name##*/}"
@@ -109,6 +111,7 @@ test_manifest_validation_fails_closed() {
   repo="$tmp/repo"
   mkdir -p "$repo/bin" "$repo/tests"
   cp "$RUNNER" "$repo/bin/fm-test-run.sh"
+  cp "$ROOT/bin/fm_repo_inventory.py" "$repo/bin/"
   cp -R "$ROOT/tests/manifests" "$repo/tests/"
   chmod +x "$repo/bin/fm-test-run.sh"
 
@@ -199,7 +202,7 @@ test_manifest_paths_and_changed_selection() {
   repo="$tmp/repo"
   valid_paths="$tmp/valid.paths"
   mkdir -p "$repo/bin" "$repo/tests"
-  cp "$RUNNER" "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
+  cp "$RUNNER" "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm_repo_inventory.py" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
   cp -R "$ROOT/tests/manifests" "$repo/tests/"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-brief.test.sh"
@@ -658,7 +661,7 @@ test_family_index_is_injective() {
   trap "rm -rf '$tmp'" RETURN
   repo="$tmp/repo"
   mkdir -p "$repo/bin" "$repo/tests"
-  cp "$RUNNER" "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
+  cp "$RUNNER" "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm_repo_inventory.py" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
   cp -R "$ROOT/tests/manifests" "$repo/tests/"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-brief.test.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm_brief.test.sh"

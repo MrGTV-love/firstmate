@@ -174,6 +174,7 @@ test_per_script_timeout_bounds_a_hang() {
   hang=tests/fm-hang-fixture.test.sh
   mkdir -p "$repo/bin" "$repo/tests"
   cp "$RUNNER" "$runner" && cp -R "$ROOT/tests/manifests" "$repo/tests/"
+  cp "$ROOT/bin/fm_repo_inventory.py" "$(dirname "$runner")/"
   cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
   cp "$ROOT/bin/fm-timeout-lib.sh" "$repo/bin/fm-timeout-lib.sh"
   cp "$ROOT/bin/fm-duration.py" "$repo/bin/fm-duration.py"
@@ -303,6 +304,7 @@ test_each_script_runs_under_a_process_budget() {
   fixture=tests/fm-budget-fixture.test.sh
   mkdir -p "$repo/bin" "$repo/tests" "$tmp/failing-ps" "$tmp/budget-ps"
   cp "$RUNNER" "$repo/bin/fm-test-run.sh" && cp -R "$ROOT/tests/manifests" "$repo/tests/"
+  cp "$ROOT/bin/fm_repo_inventory.py" "$repo/bin/"
   cp "$ROOT/bin/fm-proc-budget.sh" "$ROOT/bin/fm-timeout-lib.sh" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
   cat >"$repo/$fixture" <<'SH'
@@ -363,6 +365,7 @@ test_changed_progress_guard_gives_slow_watcher_suites_headroom() {
   script=tests/fm-watch-triage.test.sh
   mkdir -p "$repo/bin" "$repo/tests"
   cp "$RUNNER" "$repo/bin/fm-test-run.sh" && cp -R "$ROOT/tests/manifests" "$repo/tests/"
+  cp "$ROOT/bin/fm_repo_inventory.py" "$repo/bin/"
   cp "$ROOT/bin/fm-duration.py" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
   cat >"$repo/$script" <<'SH'
@@ -396,6 +399,7 @@ test_max_wall_ms_is_a_result_not_advice() {
   fast=tests/fm-budget-fixture.test.sh
   mkdir -p "$repo/bin" "$repo/tests"
   cp "$RUNNER" "$runner" && cp -R "$ROOT/tests/manifests" "$repo/tests/"
+  cp "$ROOT/bin/fm_repo_inventory.py" "$(dirname "$runner")/"
   cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
   cat >"$repo/$fast" <<'SH'
 #!/usr/bin/env bash

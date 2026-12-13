@@ -344,7 +344,7 @@ test_T01_d1_partition_and_manifest_green() {
   mkdir -p "$repo/tests" "$repo/bin"
   cp "$ROOT/tests/lib.sh" "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/fm-test-run-helpers.sh" "$ROOT/tests/fm-test-run-splits.test.sh" "$repo/tests/"
   cp -R "$ROOT/tests/manifests" "$repo/tests/"
-  cp "$ROOT/bin/fm-test-run.sh" "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
+  cp "$ROOT/bin/fm-test-run.sh" "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm_repo_inventory.py" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
   cp "$ROOT/tests/fm-enforcement-plane-owned-paths.test.sh" "$repo/tests/"
   for f in fm-pr-merge fm-pr-merge-forges fm-pr-merge-checks fm-pr-merge-taskless fm-pr-merge-mixed-family fm-guard-readiness-merge fm-pr-auto-review-defaults; do
     cp "$ROOT/tests/$f.test.sh" "$repo/tests/"

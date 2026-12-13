@@ -236,6 +236,11 @@ def find_consumers(root: Path, target_rel: str) -> tuple[list[str], list[str], b
             return any(rx.search(txt) for rx in py_re_tokens)
 
         for hf in helper_files:
+            # tests/lib.sh is the universal base library every suite sources, so
+            # a bin/ path it happens to name must not inherit every consumer of
+            # that library; the runner treats lib.sh itself as base-library reach.
+            if hf.name == "lib.sh":
+                continue
             if _file_mentions(hf):
                 helper_hits.add(hf.name)
                 if hf.name.endswith(("-helpers.sh", "-fixture.sh")):

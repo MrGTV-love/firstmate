@@ -22,7 +22,7 @@ test_manifest_faults_fail_closed_in_both_modes() {
   trap "rm -rf '$tmp'" RETURN
   repo="$tmp/repo"
   mkdir -p "$repo/bin" "$repo/tests"
-  cp "$RUNNER" "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
+  cp "$RUNNER" "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm_repo_inventory.py" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
   cp -R "$ROOT/tests/manifests" "$repo/tests/"
   local name
@@ -645,6 +645,101 @@ test_curated_bin_scan_health_without_paths() {
   pass "a curated bin path checks hard scanner health without a .paths row: healthy keeps its exact suite even at >4-edge fanout, and each hard fault falls back"
 }
 
+test_deleted_unmapped_bin_rule_selects_independent_consumer() {
+  local tmp repo out
+  tmp=$(mktemp -d "${TMP_BASE}/fm-deleted-unmapped.XXXXXX")
+  # shellcheck disable=SC2064
+  trap "rm -rf '$tmp'" RETURN
+  repo="$tmp/repo"
+  mkdir -p "$repo/bin" "$repo/tests"
+  cp "$RUNNER" "$ROOT/bin/fm_repo_inventory.py" "$ROOT/bin/fm-duration.py" \
+    "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
+  cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
+  cp -R "$ROOT/tests/manifests" "$repo/tests/"
+  chmod +x "$repo/bin/fm-test-run.sh" "$repo/bin/fm_repo_inventory.py"
+
+  # The Slack rule owns a curated suite set plus @unmapped-bin. A separate CLI
+  # imports this module without any curated rule of its own.
+  printf 'TOKEN = "x"\n' >"$repo/bin/fm_slack_extra.py"
+  printf 'import fm_slack_extra\nprint(fm_slack_extra.TOKEN)\n' >"$repo/bin/fm-slack-independent-cli.py"
+  printf '#!/usr/bin/env bash\necho bin/fm-slack-independent-cli.py\nexit 0\n' >"$repo/tests/fm-slack-independent.test.sh"
+  local name
+  for name in fm-slack-watch fm-slack-watch-edge fm-slack-watch-intake fm-slack-intake-unchanged \
+    fm-slack-secret-scan fm-slack-deadline fm-slack-reply fm-wake-queue fm-unrelated; do
+    printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/$name.test.sh"
+  done
+  chmod +x "$repo/tests/"*.test.sh
+
+  git -C "$repo" init -q
+  git -C "$repo" config user.name test
+  git -C "$repo" config user.email test@example.invalid
+  git -C "$repo" add -A
+  git -C "$repo" commit -q -m init
+
+  git -C "$repo" rm -q bin/fm_slack_extra.py
+  out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --base HEAD --list) \
+    || fail "a deleted @unmapped-bin module must select cleanly: $out"
+  assert_contains "$out" "tests/fm-slack-watch.test.sh" "the curated Slack suite must survive module deletion"
+  assert_contains "$out" "tests/fm-slack-independent.test.sh" \
+    "a deleted @unmapped-bin module must still discover its independent importer's suite"
+  assert_not_contains "$out" "tests/fm-unrelated.test.sh" "deleted-module discovery must stay exact"
+  out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --changed-mapped-only --base HEAD --list) \
+    || fail "a deleted @unmapped-bin module must stay mapped under --changed-mapped-only: $out"
+  assert_contains "$out" "tests/fm-slack-watch.test.sh" "mapped-only must keep the curated Slack suite"
+  assert_contains "$out" "tests/fm-slack-independent.test.sh" "mapped-only must keep the independent importer's suite"
+
+  pass "deleting an @unmapped-bin module keeps curated suites and discovers an independent importer in both modes"
+}
+
+test_missing_inventory_fails_closed_on_bin_changes() {
+  local tmp repo out rc
+  tmp=$(mktemp -d "${TMP_BASE}/fm-missing-inventory.XXXXXX")
+  # shellcheck disable=SC2064
+  trap "rm -rf '$tmp'" RETURN
+  repo="$tmp/repo"
+  mkdir -p "$repo/bin" "$repo/tests"
+  cp "$RUNNER" "$ROOT/bin/fm_repo_inventory.py" "$ROOT/bin/fm-duration.py" \
+    "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
+  cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
+  cp -R "$ROOT/tests/manifests" "$repo/tests/"
+  chmod +x "$repo/bin/fm-test-run.sh" "$repo/bin/fm_repo_inventory.py"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-tier1-reap.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-tier1-reap.test.sh"
+  printf 'TOKEN = 1\n' >"$repo/bin/missing_inv_mod.py"
+  printf 'from missing_inv_mod import TOKEN\nprint(TOKEN)\n' >"$repo/bin/missing-inv-cli.py"
+  printf '#!/usr/bin/env bash\necho bin/missing-inv-cli.py\nexit 0\n' >"$repo/tests/fm-missing-inv.test.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-unrelated.test.sh"
+  chmod +x "$repo/bin/fm-tier1-reap.sh" "$repo/tests/"*.test.sh
+
+  git -C "$repo" init -q
+  git -C "$repo" config user.name test
+  git -C "$repo" config user.email test@example.invalid
+  git -C "$repo" add -A
+  git -C "$repo" commit -q -m init
+  git -C "$repo" rm -q bin/fm_repo_inventory.py
+  git -C "$repo" commit -q -m remove-inventory
+
+  expect_missing_inventory_fallback() {  # <label> <changed-file>
+    local label=$1 changed=$2
+    printf '\nexit 0\n' >>"$repo/$changed"
+    rc=0
+    out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --base HEAD --list 2>"$tmp/err") || rc=$?
+    [ "$rc" -eq 0 ] || fail "$label must select the complete suite under --changed, got exit $rc"
+    assert_contains "$out" "tests/fm-unrelated.test.sh" "$label must fall back to the complete suite"
+    assert_contains "$(cat "$tmp/err")" "incomplete dependency scan" "$label must report the missing scanner"
+    rc=0
+    out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --changed-mapped-only --base HEAD --list 2>"$tmp/err") || rc=$?
+    [ "$rc" -ne 0 ] || fail "$label must fail closed under --changed-mapped-only"
+    assert_contains "$(cat "$tmp/err")" "incomplete dependency scan" "$label must name the missing scanner in mapped-only"
+    git -C "$repo" checkout -q -- "$changed"
+  }
+
+  expect_missing_inventory_fallback "a curated bin path with no inventory helper" bin/fm-tier1-reap.sh
+  expect_missing_inventory_fallback "an uncurated package module with no inventory helper" bin/missing_inv_mod.py
+
+  pass "a missing inventory helper fails closed for curated and uncurated bin changes in both modes"
+}
+
 test_lint_partition_hints_fall_back_without_losing_roots() {
   local tmp repo part selected all hints union
   tmp=$(mktemp -d "${TMP_BASE}/fm-lint-hint-faults.XXXXXX")
@@ -714,7 +809,68 @@ test_lint_partition_hints_fall_back_without_losing_roots() {
   rm -f "$hints"
   check_union "a missing hint table"
 
-  pass "lint partitions fall back to byte cost for CRLF, leading-zero, unreadable, and missing hints without losing roots"
+  # Discriminating packing oracle. A valid small hint on the large script and
+  # large hints on two tiny scripts must move roots between shards; every
+  # invalid hint form must reproduce the exact byte-size assignment, so a
+  # packer that ignored the validity filter cannot pass this.
+  printf '#!/usr/bin/env bash\n' >"$repo/bin/large-hint.sh"
+  for name in $(seq 1 400); do
+    printf '# 0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123\n' \
+      >>"$repo/bin/large-hint.sh"
+  done
+  printf '#!/usr/bin/env bash\n# %-70s\nexit 0\n' tiny-a >"$repo/bin/tiny-a.sh"
+  printf '#!/usr/bin/env bash\n# %-70s\nexit 0\n' tiny-b >"$repo/bin/tiny-b.sh"
+  printf '#!/usr/bin/env bash\n# %-70s\nexit 0\n' tiny-c >"$repo/bin/tiny-c.sh"
+
+  pack_roots=$(cd "$repo" && bin/fm-lint.sh --list-files)
+  write_pack_hints() {  # <mode: valid|crlf|leadzero|negative>
+    local mode=$1 path weight
+    : >"$hints"
+    while IFS= read -r path; do
+      [ -n "$path" ] || continue
+      case "$path" in
+        bin/large-hint.sh) weight=1 ;;
+        bin/tiny-a.sh | bin/tiny-b.sh) weight=50000 ;;
+        bin/tiny-c.sh) weight=100 ;;
+        *) weight=1 ;;
+      esac
+      case "$mode" in
+        crlf) printf '%s\t%s\r\n' "$path" "$weight" ;;
+        leadzero) printf '%s\t01\n' "$path" ;;
+        negative) printf '%s\t-5\n' "$path" ;;
+        *) printf '%s\t%s\n' "$path" "$weight" ;;
+      esac
+    done <<<"$pack_roots" >"$hints"
+  }
+  snapshot_assignment() {  # <file>
+    local out_file=$1 part
+    : >"$out_file"
+    for part in 1of3 2of3 3of3; do
+      printf '[%s]\n' "$part" >>"$out_file"
+      (cd "$repo" && bin/fm-lint.sh --partition "$part" --list-files | LC_ALL=C sort) >>"$out_file"
+    done
+  }
+
+  write_pack_hints valid
+  snapshot_assignment "$tmp/pack-valid"
+  chmod 000 "$hints"
+  snapshot_assignment "$tmp/pack-unreadable"
+  chmod 644 "$hints"
+  rm -f "$hints"
+  snapshot_assignment "$tmp/pack-missing"
+  for name in crlf leadzero negative; do
+    write_pack_hints "$name"
+    snapshot_assignment "$tmp/pack-$name"
+  done
+
+  cmp -s "$tmp/pack-valid" "$tmp/pack-missing" \
+    && fail "valid duration hints must pack differently from byte sizes"
+  for name in crlf leadzero negative unreadable; do
+    cmp -s "$tmp/pack-$name" "$tmp/pack-missing" \
+      || fail "invalid hints ($name) must reproduce the exact byte-size shard assignment"
+  done
+
+  pass "lint partitions fall back to byte cost for CRLF, leading-zero, unreadable, empty, negative, duplicate, and missing hints without losing roots or mispacking"
 }
 
 fm_test_only
@@ -724,4 +880,6 @@ test_python_import_forms_and_deleted_module_selection
 test_inventory_edge_boundaries_and_degraded_scans
 test_esm_typescript_chain_selects_dispatch_resolve
 test_curated_bin_scan_health_without_paths
+test_deleted_unmapped_bin_rule_selects_independent_consumer
+test_missing_inventory_fails_closed_on_bin_changes
 test_lint_partition_hints_fall_back_without_losing_roots

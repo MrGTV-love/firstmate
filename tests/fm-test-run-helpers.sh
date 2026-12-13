@@ -41,7 +41,7 @@ init_changed_fixture_repo() {
   local repo=$1 script
   mkdir -p "$repo/bin" "$repo/tests"
   cp "$RUNNER" "$repo/bin/fm-test-run.sh" && cp -R "$ROOT/tests/manifests" "$repo/tests/"
-  cp "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
+  cp "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm_repo_inventory.py" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
   chmod +x "$repo/bin/fm-test-run.sh"
   for script in \
@@ -149,6 +149,7 @@ shard_fixture_init() {
   local dir=$1 name weight=${2:-1} filler_weight=${3:-1}
   mkdir -p "$dir/bin" "$dir/tests"
   cp "$RUNNER" "$dir/bin/fm-test-run.sh" && cp -R "$ROOT/tests/manifests" "$dir/tests/"
+  cp "$ROOT/bin/fm_repo_inventory.py" "$dir/bin/"
   # Keep coverage fixtures independent of production duration growth.
   python3 - "$dir/tests/manifests/weight-hints.tsv" "$weight" "$filler_weight" <<'PY' \
     || fail "could not seed the fixture's measured timing input"

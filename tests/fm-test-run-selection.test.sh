@@ -48,6 +48,7 @@ init_repo() {
   mkdir -p "$REPO/bin" "$REPO/tests/fixtures/demo" "$REPO/src" "$REPO/$PROTOCOLS" \
     "$REPO/.agents/skills/example" "$REPO/$ADAPTERS/references/common"
   cp "$RUNNER" "$REPO/bin/fm-test-run.sh" && cp -R "$ROOT/tests/manifests" "$REPO/tests/"
+  cp "$ROOT/bin/fm_repo_inventory.py" "$REPO/bin/"
   cp "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$REPO/bin/"
   chmod +x "$REPO/bin/fm-test-run.sh"
   for script in "${SUITES[@]}"; do
