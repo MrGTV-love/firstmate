@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import re
-import runpy
 import stat
 import sys
 
@@ -628,13 +627,148 @@ def cli_read_backlog(home_dir, data_dir, out_file):
     return 0
 
 
+def live_task_generations_fd(state_fd, spawn_gen_fn):
+    generations = {}
+    try:
+        for name in os.listdir(state_fd):
+            if name.startswith(".") or not name.endswith(".meta"):
+                continue
+            ident = name[:-len(".meta")]
+            if not valid_task_id(ident):
+                return None
+            text = read_regular_text(name, state_fd, limit=_REF_LINE_BYTES * 64)
+            generations[ident] = spawn_gen_fn(text)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+    return generations
+
+
+def verify_cached_home_input(state, data, home, now, max_age, shape_ok_fn, spawn_gen_fn):
+    roots = pin_collector_roots(home, state, data, os.path.join(str(home), "projects"), create_state=False)
+    try:
+        if roots["home_err"] or roots["state_err"] or roots["state_fd"] is None or roots["data_err"]:
+            return None
+        try:
+            snap = json.loads(read_regular_text(".home-input.json", roots["state_fd"]))
+        except (OSError, ValueError, UnicodeDecodeError):
+            return None
+        if not isinstance(snap, dict) or snap.get("schema") != "fm-fleet-home-input.v1":
+            return None
+        fm_home = snap.get("fm_home")
+        if not isinstance(fm_home, str) or not fm_home or not same_pinned_path(fm_home, roots["home_phys"]):
+            return None
+        generated_epoch = snap.get("generated_epoch")
+        if type(generated_epoch) is not int or not (0 <= now - generated_epoch <= max_age):
+            return None
+        backlog, tasks = snap.get("backlog"), snap.get("tasks")
+        if not isinstance(backlog, dict) or not isinstance(backlog.get("present"), bool) or not isinstance(backlog.get("records"), list):
+            return None
+        if not backlog["present"] and roots["data_fd"] is not None:
+            try:
+                os.lstat("backlog.md", dir_fd=roots["data_fd"])
+                return None
+            except FileNotFoundError:
+                pass
+            except OSError:
+                return None
+        if not shape_ok_fn(snap):
+            return None
+        backlog_path = backlog.get("path")
+        if not isinstance(backlog_path, str) or not backlog_path:
+            return None
+        data_phys = roots["data_phys"]
+        if data_phys is None:
+            try:
+                c1, c2 = _literal_phys_candidate(os.path.join(roots["home_phys"], "data"))
+                data_phys = c2 if (c2 and os.path.isdir(c2)) else c1
+                if os.path.abspath(str(data)) != os.path.abspath(os.path.join(str(home), "data")):
+                    d1, d2 = _literal_phys_candidate(data)
+                    data_phys = d2 if (d2 and os.path.isdir(d2)) else d1
+            except MetaPathError:
+                return None
+        if not same_pinned_path(backlog_path, os.path.join(data_phys, "backlog.md")):
+            return None
+        generations = live_task_generations_fd(roots["state_fd"], spawn_gen_fn)
+        if generations is None or len(generations) != len(tasks) or generations != {t["id"]: t.get("spawn_gen") or "" for t in tasks}:
+            return None
+        return snap
+    finally:
+        close_roots(roots)
+
+
+def load_reply_records(sfd, read_fields_fn):
+    grouped = {}
+    if sfd is None:
+        return grouped
+    try:
+        pr_fd = _step_dir_nofollow(sfd, "pending-replies")
+    except (FileNotFoundError, MetaPathError):
+        return grouped
+    try:
+        for name in sorted(os.listdir(pr_fd)):
+            if re.fullmatch(r"[a-fA-F0-9]{16}", name):
+                try:
+                    rec = read_fields_fn(name, dir_fd=pr_fd)
+                    grouped.setdefault(rec.get("task_id"), []).append(rec)
+                except (OSError, MetaPathError, UnicodeDecodeError):
+                    continue
+    finally:
+        os.close(pr_fd)
+    return grouped
+
+
+def _has_repo_candidates(collector):
+    if collector._roots.get("projects_err") or collector._roots.get("home_err"):
+        return True
+    hfd = collector._roots.get("home_fd")
+    if hfd is not None:
+        try:
+            os.lstat(".git", dir_fd=hfd)
+            return True
+        except OSError:
+            pass
+    pfd = collector._roots.get("projects_fd")
+    if pfd is not None:
+        try:
+            if any(not n.startswith(".") for n in os.listdir(pfd)):
+                return True
+        except OSError:
+            return True
+    return any(isinstance(t, dict) and t.get("project") for t in collector.tasks)
+
+
 def _load_extensions():
     here = Path(__file__).resolve().parent
     ns = globals()
     ns["_META"] = ns
-    for fname in ("fm_open_loops_git.py", "fm_open_loops_custody.py"):
-        fpath = here / fname
-        exec(compile(fpath.read_text(encoding="utf-8"), str(fpath), "exec"), ns)
+    exts = [here / "fm_open_loops_git.py", here / "fm_open_loops_custody.py"]
+    if all(p.is_file() for p in exts):
+        for fpath in exts:
+            exec(compile(fpath.read_text(encoding="utf-8"), str(fpath), "exec"), ns)
+        return
+    # Standalone 5-file copies omit optional git/custody extensions; fail closed only if repos exist.
+    def confined_repo_origin(path):
+        raise MetaPathError("custody git extension unavailable (fm_open_loops_git.py)")
+    def confined_repo_slugs(collector, gh_pr_re, gh_origin_re, is_local_fn, src_errors):
+        if _has_repo_candidates(collector):
+            collector.degraded.append("projects inventory: custody extension missing")
+        slugs = set()
+        for url in [*collector.owned_urls, *(t["pr"].get("url") for t in collector.tasks)]:
+            m = gh_pr_re.fullmatch(url) if url else None
+            if m:
+                slugs.add(m[1])
+            elif url:
+                collector.pr_state(url)
+        return sorted(slugs)
+    def readonly_custody_check(collector, item, task, allow_forge=True):
+        wt = (task or {}).get("paths", {}).get("worktree", {}).get("path") if isinstance(task, dict) else None
+        proj = task.get("project") if isinstance(task, dict) else None
+        if not wt and not proj and not _has_repo_candidates(collector):
+            return None
+        raise MetaPathError("custody extension unavailable (fm_open_loops_custody.py)")
+    ns["confined_repo_origin"] = confined_repo_origin
+    ns["confined_repo_slugs"] = confined_repo_slugs
+    ns["readonly_custody_check"] = readonly_custody_check
 
 
 def _cli_main(argv):

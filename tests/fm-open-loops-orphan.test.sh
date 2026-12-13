@@ -945,7 +945,7 @@ bassert(run([code / "bin/fm-open-loops.sh", "--json"], env).returncode == 1, "un
 (home / "config/open-loops.json").unlink()
 
 standalone = world / "standalone-bin"; standalone.mkdir()
-for fn in ("fm-open-loops.sh", "fm_open_loops.py", "fm_open_loops_meta.py", "fm_open_loops_custody.py", "fm_open_loops_git.py", "fm-duration.py", "fm-gh-rest.sh"):
+for fn in ("fm-open-loops.sh", "fm_open_loops.py", "fm_open_loops_meta.py", "fm-duration.py", "fm-gh-rest.sh"):
     shutil.copy2(root / "bin" / fn, standalone / fn)
     (standalone / fn).chmod(0o755)
 snap_payload = run([code / "bin/fm-fleet-snapshot.sh", "--home-input"], env).stdout
@@ -954,8 +954,13 @@ snap_payload = run([code / "bin/fm-fleet-snapshot.sh", "--home-input"], env).std
 for pyexe in ("python3", "/usr/bin/python3"):
     if not shutil.which(pyexe): continue
     iso_res = run([pyexe, "-I", str(standalone / "fm_open_loops.py"), "--json"], env)
-    bassert(iso_res.returncode == 0 and by_cat(json.loads(iso_res.stdout)).get("act-o") == {"orphan_in_flight"}, (pyexe, iso_res.stderr))
-bassert(run([standalone / "fm-open-loops.sh", "--json"], env).returncode == 0, "5-file sh")
+    iso_rep = json.loads(iso_res.stdout) if iso_res.returncode == 0 else {}
+    bassert(iso_res.returncode == 0 and iso_rep.get("complete") is True and by_cat(iso_rep).get("act-o") == {"orphan_in_flight"}, (pyexe, iso_res.stderr, iso_rep))
+sh5 = json.loads(run([standalone / "fm-open-loops.sh", "--heartbeat", "--json"], env).stdout)
+bassert(sh5.get("complete") is True and by_cat(sh5).get("act-o") == {"orphan_in_flight"}, sh5)
+mk_clean_git(home / "projects/firstmate")
+deg5 = json.loads(run([standalone / "fm-open-loops.sh", "--json"], env).stdout)
+bassert(deg5.get("complete") is False and by_cat(deg5).get("act-o") == {"orphan_in_flight"} and "coverage" in by_cat(deg5).get("ledger degraded", set()), deg5)
 CASE
 
 # 11. Lints & fixed-wait guard (skipped under mutant harness if requested).

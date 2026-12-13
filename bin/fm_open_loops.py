@@ -18,7 +18,6 @@ import sqlite3
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 import weakref
 
@@ -273,13 +272,16 @@ def parse_axi_active_steps(toon_text):
     return rows
 
 
+def _override_paths(home):
+    raw_home = Path(os.path.abspath(str(home)))
+    return (raw_home,
+            *(Path(os.environ.get(f"FM_{k}_OVERRIDE") or raw_home / d)
+              for k, d in (("STATE", "state"), ("DATA", "data"), ("CONFIG", "config"), ("PROJECTS", "projects"))))
+
+
 class Collector:
     def __init__(self, home, now, heartbeat=False, _roots=None):
-        raw_home = Path(os.path.abspath(str(home)))
-        raw_state = Path(os.environ.get("FM_STATE_OVERRIDE") or raw_home / "state")
-        raw_data = Path(os.environ.get("FM_DATA_OVERRIDE") or raw_home / "data")
-        raw_cfg = Path(os.environ.get("FM_CONFIG_OVERRIDE") or raw_home / "config")
-        raw_proj = Path(os.environ.get("FM_PROJECTS_OVERRIDE") or raw_home / "projects")
+        raw_home, raw_state, raw_data, raw_cfg, raw_proj = _override_paths(home)
         self._roots = _roots if _roots is not None else META_API["pin_collector_roots"](
             raw_home, raw_state, raw_data, raw_proj, create_state=False)
         self._staged_temp_dirs = []
@@ -578,7 +580,24 @@ class Collector:
                 self.home_input_generated_epoch = snap["generated_epoch"]
             self._consume_snapshot(snap)
         except SOURCE_ERRORS as err:
-            META_API["read_backlog_only_snapshot"](self, BIN, err)
+            self._read_backlog_only(err)
+
+    def _read_backlog_only(self, err):
+        if self._roots.get("home_err") or self._roots.get("data_err") or self._roots.get("state_fd") is not None:
+            raise err
+        self.degraded.append(f"fleet snapshot: {str(err)[:160]}")
+        self.snapshot_backlog_complete = False
+        self.tasks = []
+        self.direct_reports = []
+        bo = json.loads(self.run([BIN / "fm-fleet-snapshot.sh", "--backlog-only"]))
+        if not isinstance(bo, dict) or bo.get("schema") != "fm-fleet-backlog.v1":
+            raise ValueError("unsupported backlog snapshot") from err
+        if bo["backlog"].get("present") is False:
+            raise ValueError("backlog is unavailable") from err
+        recs = bo["backlog"]["records"]
+        self.backlog = [r for r in recs if r.get("structured")]
+        self.degraded.extend("unstructured backlog row: " + str(r.get("raw", ""))[:100]
+                             for r in recs if not r.get("structured") and r.get("state") != "done")
 
     def reply_records(self, task_id):
         if self.reply_by_task is None:
@@ -738,7 +757,51 @@ class Collector:
 
     def backlog_rows(self, local_only=False):
         today = dt.datetime.fromtimestamp(self.now, dt.timezone.utc).strftime("%Y-%m-%d")
-        META_API["collect_backlog_rows"](self, epoch, today, local_only=local_only)
+        by_id = {t["id"]: t for t in self.tasks}
+        dispatched = {p.name.rsplit(".", 1)[0] for p in self.state_files if p.name.endswith((".meta", ".status"))}
+        sfd = self._roots.get("state_fd")
+        for record in self.backlog:
+            since = epoch(record.get("since"))
+            ident = record["id"]
+            if record["state"] == "in_flight":
+                held = self._emit_captain_hold(record)
+                reason = None
+                if self._roots.get("state_err") or sfd is None:
+                    reason = f"unreadable state/{ident}.meta ({self._roots.get('state_err') or 'state unavailable'})"
+                else:
+                    try:
+                        META_API["read_regular_text"](META_API["safe_state_name"](ident, ".meta"), sfd, content=False)
+                    except FileNotFoundError:
+                        reason = f"in_flight without state/{ident}.meta"
+                    except MetaPathError as error:
+                        msg = str(error)
+                        reason = f"non-regular state/{ident}.meta ({msg})" if ("symbolic link" in msg or "non-regular" in msg) else f"unreadable state/{ident}.meta ({msg})"
+                        if not ("symbolic link" in msg or "non-regular" in msg):
+                            self.degraded.append(f"backlog metadata {ident}: {msg[:120]}")
+                    except (OSError, ValueError) as error:
+                        msg = getattr(error, "strerror", None) or str(error)
+                        self.degraded.append(f"backlog metadata {ident}: {msg[:120]}")
+                        reason = f"unreadable state/{ident}.meta ({msg})"
+                if reason is not None:
+                    self.invalid_meta_subjects.add(ident)
+                    if not held:
+                        self.add("orphan_in_flight", ident,
+                                 "reconcile the in-flight item against live state or retire/re-queue it in the backlog",
+                                 since, evidence=reason)
+                    if (record.get("kind") or "ship") == "ship" and not record.get("captain_drop"):
+                        self._invalid_ship_targets.append((record, by_id.get(ident)))
+            elif record["state"] == "queued":
+                held = self._emit_captain_hold(record)
+                if (not local_only and not held and not record.get("hold_kind")
+                        and not record.get("unresolved_blocker_ids")
+                        and (not record.get("hold_until") or record["hold_until"] <= today)):
+                    selected = ident in by_id or ident in dispatched
+                    self.add("ready_not_started", ident,
+                             "dispatch the dependency-cleared work" if selected
+                             else "informational: queued and not selected for dispatch",
+                             since, informational=not selected)
+        if not local_only:
+            self.backlog_verified = self.snapshot_backlog_complete
 
     def invalid_ship_custody_rows(self, allow_forge=True):
         for record, task in self._invalid_ship_targets:
@@ -1482,15 +1545,54 @@ class Collector:
             self.add("coverage", "ledger degraded", "restore the unreadable sources and rerun the reconciler",
                      None, evidence="; ".join(self.degraded))
 
+    @staticmethod
+    def _is_backlog_captain_hold(row):
+        source = row.get("source")
+        if isinstance(source, dict) and "kind" in source:
+            return source.get("kind") == "captain_hold"
+        if isinstance(row.get("opening"), dict):
+            return False
+        return (row.get("category") == "unanswered_question"
+                and str(row.get("subject", "")).endswith(":captain-hold") and row.get("owner") == "captain")
+
     def _row_obsolete(self, row, current_ids):
         if row.get("subject") in self.invalid_meta_subjects and row.get("category") in INVALID_WORKER_CATEGORIES:
             return True
         return bool(self.backlog_verified and row.get("id") not in current_ids and (
-            row.get("category") == "orphan_in_flight" or META_API["is_backlog_captain_hold"](row)))
+            row.get("category") == "orphan_in_flight" or self._is_backlog_captain_hold(row)))
 
     def hold_last(self, reason):
         """Quota is below the floor: keep the last published rows, each marked stale, and say when it resets."""
-        META_API["apply_hold_last"](self, reason, read_ledger)
+        self.stale_reason = reason
+        verified = self.backlog_verified
+        self.rows, self.degraded = {}, []
+        self.invalid_meta_subjects, self._invalid_ship_targets = set(), []
+        self.backlog_rows(local_only=True)
+        self.invalid_ship_custody_rows(allow_forge=False)
+        self.backlog_verified = verified
+        local_rows = {rid: row for rid, row in self.rows.items()
+                      if row.get("category") in ("orphan_in_flight", "unlanded_commit") or self._is_backlog_captain_hold(row)}
+        local_ids = set(local_rows)
+        self.rows, self.degraded = {}, []
+        sfd = self._roots.get("state_fd")
+        try:
+            previous = None if (self._roots.get("state_err") or sfd is None) else read_ledger(sfd)
+        except (OSError, ValueError):
+            previous = None
+        if previous is None:
+            self.rows.update(local_rows)
+            self.degraded.append(reason)
+            self.add("coverage", "ledger degraded", "restore the unreadable sources and rerun the reconciler", None, evidence=reason)
+            return
+        self.stale_generated = previous["generated_epoch"]
+        for row in previous["rows"]:
+            if not isinstance(row, dict) or not isinstance(row.get("id"), str) or row.get("subject") == "ledger stale" or self._row_obsolete(row, local_ids):
+                continue
+            self.rows[row["id"]] = dict(row, stale=True)
+        for rid, row in local_rows.items():
+            self.rows.setdefault(rid, row)
+        self.add("coverage", "ledger stale", "wait for the GitHub quota window to reset; the next run refreshes every row",
+                 None, evidence=reason, informational=True)
 
     def consumer_observations(self):
         """Reuse this collection's liveness, bound to the captured task generation."""
@@ -2683,45 +2785,31 @@ def main():
     if args.check_in and not os.environ.get("FM_HOME"):
         print('error: "FM_HOME is required for a check-in"')
         return 1
-    raw_home = Path(os.path.abspath(os.environ.get("FM_HOME") or os.environ.get("FM_ROOT_OVERRIDE") or str(BIN.parent)))
-    raw_state = Path(os.environ.get("FM_STATE_OVERRIDE") or raw_home / "state")
-    raw_data = Path(os.environ.get("FM_DATA_OVERRIDE") or raw_home / "data")
-    raw_proj = Path(os.environ.get("FM_PROJECTS_OVERRIDE") or raw_home / "projects")
+    raw_home, raw_state, raw_data, _, raw_proj = _override_paths(
+        os.environ.get("FM_HOME") or os.environ.get("FM_ROOT_OVERRIDE") or str(BIN.parent))
     need_state_lock = bool(args.heartbeat or args.check_in or receipt_mode)
     roots = META_API["pin_collector_roots"](raw_home, raw_state, raw_data, raw_proj, create_state=need_state_lock)
-    lock_fd = None
-    collector = None
-    receipt_rc = None
+    lock_fd = collector = None
     try:
-        if roots["home_err"] or (need_state_lock and (roots["state_err"] or roots["state_fd"] is None)):
-            raise ValueError(roots["home_err"] or roots["state_err"] or "state directory unavailable")
-        batch = read_batch(args.batch) if args.command == "action" and args.batch else ()
-        now = int(os.environ.get("FM_OPEN_LOOPS_NOW", time.time()))
-        if roots["state_fd"] is not None:
-            lock_fd = META_API["open_lock_fd"](roots["state_fd"])
-            if receipt_mode:
-                fcntl.lockf(lock_fd, fcntl.LOCK_EX, 1, 1)
-                receipt_rc = ledger_action(args, Path(roots["state_phys"]), now, batch, state_fd=roots["state_fd"])
-            else:
+        try:
+            if roots["home_err"] or (need_state_lock and (roots["state_err"] or roots["state_fd"] is None)):
+                raise ValueError(roots["home_err"] or roots["state_err"] or "state directory unavailable")
+            batch = read_batch(args.batch) if args.command == "action" and args.batch else ()
+            now = int(os.environ.get("FM_OPEN_LOOPS_NOW", time.time()))
+            if roots["state_fd"] is not None:
+                lock_fd = META_API["open_lock_fd"](roots["state_fd"])
+                if receipt_mode:
+                    fcntl.lockf(lock_fd, fcntl.LOCK_EX, 1, 1)
+                    return ledger_action(args, Path(roots["state_phys"]), now, batch, state_fd=roots["state_fd"])
                 try:
                     fcntl.lockf(lock_fd, fcntl.LOCK_EX | (fcntl.LOCK_NB if args.heartbeat else 0), 1, 0)
                 except (BlockingIOError, PermissionError):
-                    receipt_rc = 0
-        if receipt_rc is None:
+                    return 0
             collector = Collector(raw_home, now, heartbeat=bool(args.heartbeat and not args.check_in), _roots=roots)
-    except (OSError, ValueError) as error:
-        if lock_fd is not None:
-            os.close(lock_fd)
-        META_API["close_roots"](roots)
-        print("error: " + json.dumps(str(error)))
-        return 1
-    if receipt_rc is not None:
-        if lock_fd is not None:
-            os.close(lock_fd)
-        META_API["close_roots"](roots)
-        return receipt_rc
+        except (OSError, ValueError) as error:
+            print("error: " + json.dumps(str(error)))
+            return 1
 
-    try:
         try:
             collector.collect()
         except QuotaLow as low:
@@ -2745,7 +2833,10 @@ def main():
         print(json.dumps(report) if args.json else render(report))
         return 0
     finally:
-        collector.close()
+        if collector is not None:
+            collector.close()
+        else:
+            META_API["close_roots"](roots)
         if lock_fd is not None:
             os.close(lock_fd)
 
