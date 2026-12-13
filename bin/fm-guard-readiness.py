@@ -3483,10 +3483,10 @@ def _stage_closure_round(staging, check_bytes, round1_inputs):
     import difflib
     diff = []
     for name in PRE_CODE_PLAN_FILES:
-        new = read_regular_file(staging / name)[0].decode("utf-8") if os.path.lexists(str(staging / name)) else ""
+        new = read_regular_file(staging / name)[0].decode("utf-8", "surrogateescape") if os.path.lexists(str(staging / name)) else ""
         for line in difflib.unified_diff(round1_inputs.get(name, "").splitlines(True), new.splitlines(True), f"round1/{name}", f"round2/{name}"):
             diff.append(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n")
-    _atomic_write_readonly(staging / "plan-changes.diff", ("".join(diff) or "no lines changed\n").encode("utf-8"))
+    _atomic_write_readonly(staging / "plan-changes.diff", ("".join(diff) or "no lines changed\n").encode("utf-8", "surrogateescape"))
     return [
         f"This is the closure round. {prior} plan-changes.diff holds every plan line changed since Round 1.",
         "Use Verdict: FAIL only when one is NOT MET or a changed line adds a blocking gap. Put anything else under Notes with Verdict: PASS WITH NOTES.",
@@ -3591,7 +3591,7 @@ def run_pre_code_check(args):
         if eval_bytes is not None:
             _copy_if_regular(record_dir / "eval-plan.json", staging / "eval-plan.json")
             _copy_if_regular(record_dir / "eval-plan.sha256", staging / "eval-plan.sha256")
-        round1_inputs = {n: read_regular_file(staging / n)[0].decode("utf-8") for n in PRE_CODE_PLAN_FILES if os.path.lexists(str(staging / n))}
+        round1_inputs = {n: read_regular_file(staging / n)[0].decode("utf-8", "surrogateescape") for n in PRE_CODE_PLAN_FILES if os.path.lexists(str(staging / n))}
         closure_lines = _stage_closure_round(staging, raw_ep, round1_seal.get("round1_inputs")) if round_num == 2 else []
         for sf in staging.iterdir():
             shutil.copy2(sf, scratch / sf.name)

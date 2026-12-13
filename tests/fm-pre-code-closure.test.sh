@@ -172,6 +172,14 @@ SH
   cl_diff '+{"schema":"fm-case-plan.v1","task_id":"t-closure","note":"second"}'
   cl_fresh; cl_round 2 PASS
   cl_diff 'no lines changed'
+  # A byte that is not UTF-8 must not stop either round, and the diff must carry it unchanged.
+  cl_fresh; rm -f "$rec/pre-code-check.md" "$seal"; printf '# D\ncaf\351 one\n' > "$rec/design.md"; cl_round 1 FAIL
+  [ "$RC" -eq 0 ] || fail "Round 1 must run on a plan file that is not UTF-8: $OUT"
+  printf '# D\ncaf\351 two\n' > "$rec/design.md"; cl_round 2 PASS
+  [ "$RC" -eq 0 ] || fail "Round 2 must run on a plan file that is not UTF-8: $OUT"
+  for part in $'-caf\351 one' $'+caf\351 two'; do
+    LC_ALL=C grep -qxF -- "$part" "$cdir/seen/plan-changes.diff" || fail "plan-changes.diff must hold the changed line byte for byte: $part"
+  done
   python3 - "$GATE" "$cdir" <<'PY' || fail "eval-plan.json must show as added and as removed"
 import importlib.util, pathlib, sys, tempfile
 spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
