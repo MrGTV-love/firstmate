@@ -291,7 +291,7 @@ def build_b2_case(tag, authors=None, scope="strict", pre_reviewer=None, pre_revi
         f"    print(json.dumps({{'state': 'OPEN', 'isDraft': False, 'mergeStateStatus': 'CLEAN', 'headRefOid': h, 'baseRefOid': {base!r}, 'baseRefName': 'main', 'title': 'T', 'body': 'B', 'labels': [], 'mergeable': 'MERGEABLE', 'statusCheckRollup': []}}))\n"
         f"    sys.exit(0)\n"
         f"if len(sys.argv) >= 2 and sys.argv[1] == 'api':\n"
-        f"    if 'branches/main' in ' '.join(sys.argv):\n"
+        f"    if 'branches/main' in ' '.join(sys.argv) and 'rules/branches/' not in ' '.join(sys.argv):\n"
         f"        print(json.dumps({{'protected': False}}))\n"
         f"    else:\n"
         f"        print('[]')\n"

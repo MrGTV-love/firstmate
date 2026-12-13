@@ -236,6 +236,7 @@ PY
   FM_HOME="$c_shr/home" FM_STATE_OVERRIDE="$c_shr/state" FM_DATA_OVERRIDE="$c_shr/home/data" FM_CONFIG_OVERRIDE="$c_shr/home/config" \
     FM_PR_GH_BIN="$c_shr/fakebin/gh" FM_GUARD_READINESS_CONFIG="$cfg" \
     FM_TEST_GH_VIEW_JSON="$c_shr/github-view.json" FM_TEST_GH_VIEW_CURRENT="$c_shr/github-view-current.json" \
+    FM_TEST_GH_BRANCH="$c_shr/github-branch.json" FM_TEST_GH_REQUIRED_RULES="$c_shr/github-required-rules.json" \
     FM_TEST_GH_HEAD="$c_shr/github-head" FM_TEST_GH_LOG="$c_shr/gh.log" PATH="$c_shr/fakebin:$PATH" \
     python3 - "$ROOT" "$GATE" "$c_shr" "$base" "$h2_shr" "$cfg" "$AUTO_URL" "$AUTO_TERRA" <<'PY' || fail "B1 shrunk request_read / Note 5 control failed"
 import importlib.util, json, os, pathlib, subprocess, sys
@@ -394,6 +395,12 @@ def build_strict_case(tag, pr_in_meta=True, scope="strict", rel=".github/workflo
         f"h = open({str(gh_head_f)!r}).read().strip()\n"
         f"if len(sys.argv) >= 2 and sys.argv[1] == 'pr' and sys.argv[2] == 'view':\n"
         f"    print(json.dumps({{'state': 'OPEN', 'isDraft': False, 'mergeStateStatus': 'CLEAN', 'headRefOid': h, 'baseRefOid': {base!r}, 'baseRefName': 'main', 'mergeable': 'MERGEABLE', 'statusCheckRollup': []}}))\n"
+        f"    sys.exit(0)\n"
+        f"if len(sys.argv) >= 2 and sys.argv[1] == 'api':\n"
+        f"    if 'branches/main' in ' '.join(sys.argv) and 'rules/branches/' not in ' '.join(sys.argv):\n"
+        f"        print(json.dumps({{'protected': False}}))\n"
+        f"    else:\n"
+        f"        print('[]')\n"
         f"    sys.exit(0)\n"
         f"sys.exit(0)\n",
         encoding="utf-8",
@@ -568,10 +575,11 @@ assert run_gate(gate_path, h4_h, st4, rec4, wt4, b4, h2_4, gh4).returncode != 0 
 spec_ar = importlib.util.spec_from_file_location("ar_b1", str(root / "bin/fm-pr-auto-review.py"))
 ar_b1 = importlib.util.module_from_spec(spec_ar); spec_ar.loader.exec_module(ar_b1)
 merge_calls = []
-saved_ar_env = {k: os.environ.get(k) for k in ("FM_HOME", "FM_STATE_OVERRIDE", "FM_DATA_OVERRIDE", "FM_CONFIG_OVERRIDE", "FM_PR_GH_BIN", "FM_GUARD_READINESS_CONFIG")}
+saved_ar_env = {k: os.environ.get(k) for k in ("FM_HOME", "FM_STATE_OVERRIDE", "FM_DATA_OVERRIDE", "FM_CONFIG_OVERRIDE", "FM_PR_GH_BIN", "FM_GUARD_READINESS_CONFIG", "PATH")}
 try:
     os.environ.update({"FM_HOME": str(h4_h), "FM_STATE_OVERRIDE": str(st4), "FM_DATA_OVERRIDE": str(h4_h / "data"),
-                       "FM_CONFIG_OVERRIDE": str(h4_h / "config"), "FM_PR_GH_BIN": str(gh4), "FM_GUARD_READINESS_CONFIG": str(cfg)})
+                       "FM_CONFIG_OVERRIDE": str(h4_h / "config"), "FM_PR_GH_BIN": str(gh4), "FM_GUARD_READINESS_CONFIG": str(cfg),
+                       "PATH": f"{gh4.parent}:{os.environ.get('PATH', '')}"})
     hm4 = ar_b1.Home(); side4 = ar_b1.Sidecar(hm4, "task-b1", url)
     orig_run = ar_b1.run
     def trap_merge(cmd, *a, **kw):
@@ -754,10 +762,11 @@ assert ar_src_b1.count(old_m6) == 1
 ar_mut6.write_text(ar_src_b1.replace(old_m6, "    if False:\n        head_snap = rv_dir / f\"{sha}.json\"\n        if False:", 1), encoding="utf-8")
 sp6 = importlib.util.spec_from_file_location("ar_m6", str(ar_mut6)); m6_mod = importlib.util.module_from_spec(sp6); sp6.loader.exec_module(m6_mod)
 m6_mod.BIN = fake_merge_bin
-saved6 = {k: os.environ.get(k) for k in ("FM_HOME", "FM_STATE_OVERRIDE", "FM_DATA_OVERRIDE", "FM_CONFIG_OVERRIDE", "FM_PR_GH_BIN", "FM_GUARD_READINESS_CONFIG")}
+saved6 = {k: os.environ.get(k) for k in ("FM_HOME", "FM_STATE_OVERRIDE", "FM_DATA_OVERRIDE", "FM_CONFIG_OVERRIDE", "FM_PR_GH_BIN", "FM_GUARD_READINESS_CONFIG", "PATH")}
 try:
     os.environ.update({"FM_HOME": str(hm6), "FM_STATE_OVERRIDE": str(st6), "FM_DATA_OVERRIDE": str(hm6 / "data"),
-                       "FM_CONFIG_OVERRIDE": str(hm6 / "config"), "FM_PR_GH_BIN": str(gh6), "FM_GUARD_READINESS_CONFIG": str(cfg)})
+                       "FM_CONFIG_OVERRIDE": str(hm6 / "config"), "FM_PR_GH_BIN": str(gh6), "FM_GUARD_READINESS_CONFIG": str(cfg),
+                       "PATH": f"{gh6.parent}:{os.environ.get('PATH', '')}"})
     orig_ar6_bin = ar_b1.BIN
     ar_b1.BIN = fake_merge_bin
     try:

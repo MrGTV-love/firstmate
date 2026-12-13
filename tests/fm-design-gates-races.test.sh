@@ -926,7 +926,7 @@ PY
   FM_HOME="$c_p12/home" FM_STATE_OVERRIDE="$c_p12/state" FM_CONFIG_OVERRIDE="$c_p12/home/config" python3 "$ROOT/bin/fm-dod-registry.py" record-outcome --dod-id DOD-P12 --verdict PASS --repo example/repo --commit-sha "$tsha_p12" --base-sha "$bsha_p12" --surface-tree-sha "$tsha_p12" --reader-model "$AUTO_SONNET" --author-families openai --isolated --skill-receipt-sha256 "$rsha_p12" --criteria-grades '{"U1":"Passed","C1":"Passed","C2":"Passed","C3":"Passed"}' --report-path "$c_p12/rep/review.md" >/dev/null
   _r9_ar_py() {
     local d=$1; shift
-    FM_HOME="$d/home" FM_STATE_OVERRIDE="$d/state" FM_DATA_OVERRIDE="$d/home/data" FM_CONFIG_OVERRIDE="$d/home/config" FM_PR_GH_BIN="$d/fakebin/gh" FM_GUARD_READINESS_CONFIG="$cfg" FM_TEST_GH_VIEW_JSON="$d/github-view.json" FM_TEST_GH_VIEW_CURRENT="$d/github-view-current.json" FM_TEST_GH_HEAD="$d/github-head" FM_TEST_GH_LOG="$d/gh.log" PATH="$d/fakebin:$PATH" python3 "$@"
+    FM_HOME="$d/home" FM_STATE_OVERRIDE="$d/state" FM_DATA_OVERRIDE="$d/home/data" FM_CONFIG_OVERRIDE="$d/home/config" FM_PR_GH_BIN="$d/fakebin/gh" FM_GUARD_READINESS_CONFIG="$cfg" FM_TEST_GH_VIEW_JSON="$d/github-view.json" FM_TEST_GH_VIEW_CURRENT="$d/github-view-current.json" FM_TEST_GH_BRANCH="$d/github-branch.json" FM_TEST_GH_REQUIRED_RULES="$d/github-required-rules.json" FM_TEST_GH_HEAD="$d/github-head" FM_TEST_GH_LOG="$d/gh.log" PATH="$d/fakebin:$PATH" python3 "$@"
   }
   _r9_ar_py "$c_p12" -c 'import importlib.util,os,sys; ar=importlib.util.module_from_spec(s:=importlib.util.spec_from_file_location("ar",os.path.join(sys.argv[1],"bin/fm-pr-auto-review.py"))); s.loader.exec_module(ar); home=ar.Home(); assert ar.try_dod_registry_carryover(home,"task-x1",sys.argv[2],sys.argv[3],sys.argv[4],ar.read_meta(home,"task-x1"),ar.Sidecar(home,"task-x1",sys.argv[2]),{"groups":{"ship":[{"model":"gpt-5.1-codex","family":"openai"}]}})=="held"' "$ROOT" "$AUTO_URL" "$h1" "$bsha_p12" || fail "F2 #709 carryover on exempt-p12 + Row 3 must return 'held'"
   printf 'VERDICT: PASS head=%s\n- Loosens a deny or allow list: no\n- Widens what a guard permits: no\n- Touches customer data, billing or spend: no\nProtected class: no - ext\nVERDICT: PASS\n' "$h1" > "$c_p12/ext-pass.md"
@@ -1373,7 +1373,7 @@ PY
 {"schema":"fm-guard-readiness.v1","tier":"strict","base_sha":"$base","head_sha":"$head","plan_sha256":"$psha","eval_plan_sha256":"$ep_sha","eval_run_id":"eval-run-d1","config_sha256":"$cfg_sha","harm_record":"design.md:2","author_models":["gpt-5.1-codex"],"late_plan":false,"late_reason":"","pre_code_probe":{"command":"true","observed":"ok"},"criteria_trace":[{"id":"C1","plan_row":"R1","test_command":"run-eval","observed":"promote","result":"pass"}],"decision_point_faults":[{"decision_id":"D1","location":"bin/eval_scorer.py::score","branch":"scores sanitized","fault_kind":"absent","test_command":"t","observed":"blocked","result":"pass","control_command":"c","control_observed":"ok"}]}
 JSON
   printf '%s\n' "$base" > "$cdir/github-base"
-  add_gh_mocks "$cdir" "$head"
+  write_github_required "$cdir"; add_gh_mocks "$cdir" "$head"
   fm_write_meta "$home/state/t-d1.meta" "window=fm-t-d1" "worktree=$repo" "project=$repo" \
     "kind=ship" "model=gpt-5.1-codex" "branch=fm/d1" "mode=direct-PR" "yolo=on" \
     "guard_design_scope=strict" "eval_design_scope=strict" "pr=$AUTO_URL" "contract=$cpath@$csha"
@@ -1412,7 +1412,7 @@ sys.stdin.read()
 
   FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" FM_CONFIG_OVERRIDE="$home/config" \
     FM_PR_GH_BIN="$cdir/fakebin/gh" FM_GUARD_READINESS_CONFIG="$cfg" \
-    FM_TEST_GH_VIEW_JSON="$cdir/github-view.json" FM_TEST_GH_VIEW_CURRENT="$cdir/github-view-current.json" \
+    FM_TEST_GH_VIEW_JSON="$cdir/github-view.json" FM_TEST_GH_VIEW_CURRENT="$cdir/github-view-current.json" FM_TEST_GH_BRANCH="$cdir/github-branch.json" FM_TEST_GH_REQUIRED_RULES="$cdir/github-required-rules.json" \
     FM_TEST_GH_HEAD="$cdir/github-head" FM_TEST_GH_LOG="$cdir/gh.log" PATH="$cdir/fakebin:$PATH" \
     python3 - "$ROOT" "$AUTO_URL" "$head" "$base" "$out" "$rec" "$home/state" "$bhome" "$cdir/d1-mut" <<'PY' \
     || { exec 5>&-; wait "$bpid" 2>/dev/null || true; fail "D1 assertions failed"; }
