@@ -114,8 +114,8 @@ PY
 # without the flush one that does, so the case runs there too. After an unsupported flush fsync is
 # the strongest sync there is, so what was synced counts as durable.
 # A swap-<kind>-<n> mode acts as another user of the directory at the nth moment between the
-# fragment's copy getting its name and the registry being cut: each opening of that name, and each
-# sync or flush once it is done. The moments are traced; swap-none-0 only counts them. The kinds put
+# fragment's copy getting its name and the registry being cut: each opening of that name, each
+# sync or flush once it is done, and the instant just before the cut. The moments are traced; swap-none-0 only counts them. The kinds put
 # at the name a link to <home>/victim (symlink, hard-link), other bytes in a new file (other-file)
 # or in the same one (rewritten), nothing (removed), or a link to the copy itself, moved away (moved).
 # A die-linked mode kills the writer as soon as a file it wrote is linked to a second name.
@@ -175,6 +175,7 @@ def link(*args, **kwargs):
     real_link(*args, **kwargs)
     if mode == "die-linked": os._exit(9)
 def ftruncate(fd, size):
+    if is_ledger(fd): moment()  # the last moment: after the final check of the copy, before the cut
     if is_ledger(fd) and not any("torn" in name and durable.get(i) == fragment for name, i in durable.get("names", {}).items()):
         raise SystemExit("the registry was cut before its fragment would survive a crash")
     real_ftruncate(fd, size)
@@ -689,8 +690,10 @@ test_a_file_system_without_the_drive_flush_relies_on_fsync() {
 # between the copy getting its name and the cut: a link to the writer's own file must not change that
 # file, and the registry may lose the fragment only while the name still holds it. The victim has the
 # fragment's exact bytes, so only refusing the link itself, not comparing bytes, can tell it apart.
+# The last moment comes after the final check, so no check before the cut can see it: there the cut
+# happens, the check after it finds the name changed, and the line goes straight back.
 test_write_refuses_when_the_saved_fragment_is_swapped_before_the_cut() {
-  local fragment="$FRAGMENTS/nul-fill" state kind at moments label out trace victim id
+  local fragment="$FRAGMENTS/nul-fill" state kind at moments label out trace victim id acted
   for state in fresh reused; do
     new_torn_home "swap-$state-count" "$state" "$fragment"
     out=$(run_shim "$HOME_DIR/trace" "$fragment" swap-none-0 settle --dod-id DOD-A --json 2>&1) || fail "$state fragment, counting moments: $out"
@@ -709,7 +712,8 @@ test_write_refuses_when_the_saved_fragment_is_swapped_before_the_cut() {
           run_shim "$trace" "$fragment" "swap-$kind-$at" settle --dod-id DOD-A --json
         grep -qx swap "$trace" || fail "$label: nothing was swapped"
         cmp "$HOME_DIR/before" "$LEDGER" || fail "$label: the registry changed although its fragment was not at the saved name"
-        assert_equals "" "$(registry_events "$trace")" "$label: the refused write acted on the registry"
+        acted=''; [ "$at" -lt "$moments" ] || acted=$'cut registry\nappend registry\nsync registry'
+        assert_equals "$acted" "$(registry_events "$trace")" "$label: the refused write did more to the registry than putting the line back"
         cmp "$fragment" "$victim" || fail "$label: the refused write changed the bytes of a file it was pointed at"
         assert_equals "$id 640" "$(identity_of "$victim") $(mode_of "$victim")" "$label: the refused write changed a file it was pointed at"
       done

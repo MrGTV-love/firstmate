@@ -32,7 +32,6 @@ HEX_SHA_RE = re.compile(r"^[0-9a-f]{40}|[0-9a-f]{64}$")
 HEX_SHA64_RE = re.compile(r"^[0-9a-f]{64}$")
 O_NOFOLLOW, O_NONBLOCK = getattr(os, "O_NOFOLLOW", 0), getattr(os, "O_NONBLOCK", 0)
 _LOCK_CTX = threading.local()
-build_fixture_payload = policy.build_fixture_payload
 
 
 class RegistryError(Exception):
@@ -155,7 +154,10 @@ def _set_aside_torn_tail(fd: int, registry_path: Path) -> None:
             except AttributeError: pass  # no such flush on this platform
             except OSError as exc:
                 if exc.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOTTY): raise  # these three: this file system has no such flush, so fsync is all it offers
-            check_saved(); os.ftruncate(fd, keep); os.fsync(fd)
+            check_saved(); os.ftruncate(fd, keep)
+            try: check_saved()  # the copy could go in the instant before the cut: then the line goes back and the write refuses
+            except OSError: os.write(fd, fragment); os.fsync(fd); raise
+            os.fsync(fd)
     except OSError as exc: raise RegistryError("REGISTRY_UNAVAILABLE", f"cannot set aside the torn last line of {registry_path}: {exc}", 1) from exc
 
 
@@ -444,9 +446,6 @@ def prune_regression_fixtures(scope: str = "home", repo_root: str | None = None,
     with _acquire_custody_locks(hdir, reg_path, exclusive=True, create_registry=bool(retire_settled or any(v is not None for v in (max_fixtures, max_bytes, retention_days))), use_state_lock=(scope != "repo")) as (rfd, dfd):
         return _prune_under_locks(rfd, dfd, fx_dir, resolve_state_dir(hdir) if scope != "repo" else None,
                                   limit_count=max_fixtures, limit_bytes=max_bytes, retention_days=retention_days, retire_settled=retire_settled, settled_prs=settled_prs)
-
-
-maintain_regression_store = prune_regression_fixtures
 
 
 def resolve_registered(rows: list[dict], dod_id: str, repo_root: Path | None = None, registry_path: Path | None = None) -> dict:
