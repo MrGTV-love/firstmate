@@ -863,10 +863,9 @@ JS
   : > "$omp_recovery_repo/config/supervision-host-off"
   cp -RL "$ROOT/.omp" "$omp_recovery_repo/.omp"
   cp -RL "$ROOT/.pi" "$omp_recovery_repo/.pi"
-  setup_mock_pi_node_modules "$omp_recovery_repo"
-
+  setup_mock_pi_node_modules "$omp_recovery_repo"; mkdir -p "$TMP_ROOT/omp"
   cat > "$TMP_ROOT/omp/recover-and-pending.mjs" <<'JS'
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 const repo = process.env.REPO;
@@ -931,12 +930,27 @@ for (const kind of ["omp", "pi"]) {
     }
   }
 }
-// Pending-header ordering: session_start produces unclaimed non-supervisor header, then session switches to supervisor BEFORE first before_agent_start:
+// Pending-header ordering: session_start child finishes producing unclaimed non-supervisor header (observed deterministically via .runner-produced), THEN posture switches to supervisor BEFORE first before_agent_start:
 delete process.env.FM_NON_SUPERVISOR;
 spawnSync(`${repo}/bin/fm-posture.sh`, ["set", "repair-slot", "--root", repo], { encoding: "utf8" });
+const realRunner = `${repo}/bin/fm-sessionstart-run.real.sh`;
+renameSync(`${repo}/bin/fm-sessionstart-run.sh`, realRunner);
+writeFileSync(`${repo}/bin/fm-sessionstart-run.sh`, `#!/usr/bin/env bash\n"${realRunner}" "$@" | tee "${repo}/state/.runner-produced.tmp"\nrc=\${PIPESTATUS[0]}\n[ "\$rc" -eq 0 ] && mv -f "${repo}/state/.runner-produced.tmp" "${repo}/state/.runner-produced"\nexit "\$rc"\n`, { mode: 0o755 });
+const waitProduced = async (pred, label) => {
+  let prev = "", quiet = 0;
+  while (!pred()) {
+    // fixed-wait: pacing - progress-bounded event-loop yield while sessionstart runner atomically renames .runner-produced
+    await new Promise((r) => setTimeout(r, 20));
+    const cur = readdirSync(`${repo}/state`).join(",");
+    quiet = cur === prev ? quiet + 1 : 0; prev = cur;
+    if (quiet > 250) throw new Error(`stalled waiting for ${label}`);
+  }
+};
 for (const kind of ["omp", "pi"]) {
+  rmSync(`${repo}/state/posture-sessions`, { recursive: true, force: true });
   rmSync(`${repo}/state/.lock`, { force: true });
   rmSync(`${repo}/state/.session-start-complete`, { force: true });
+  rmSync(`${repo}/state/.runner-produced`, { force: true });
   const handlers = new Map();
   const pi = {
     on(event, h) { handlers.set(event, [...(handlers.get(event) ?? []), h]); },
@@ -949,15 +963,14 @@ for (const kind of ["omp", "pi"]) {
   const sid = `pend-${kind}`;
   const ctx = { sessionManager: { getSessionId: () => sid, getSessionFile: () => `${repo}/s.jsonl` } };
   for (const h of handlers.get("session_start") ?? []) await h({ type: "session_start", reason: "startup" }, ctx);
-  // fixed-wait: pacing - allow non-supervisor session_start child to finish producing its unclaimed header before posture switch
-  await new Promise((r) => setTimeout(r, 150));
+  await waitProduced(() => existsSync(`${repo}/state/.runner-produced`) && readFileSync(`${repo}/state/.runner-produced`, "utf8").includes("FIRSTMATE POSTURE: repair-slot"), `${kind} unclaimed non-supervisor header production`);
   spawnSync(`${repo}/bin/fm-posture.sh`, ["session", "supervisor", "--root", repo, "--session-id", sid], { encoding: "utf8" });
   let firstMsg = "";
   for (const h of handlers.get("before_agent_start") ?? []) {
     const res = await h({ type: "before_agent_start", prompt: "first turn after switch" }, ctx);
     if (res?.message?.content) firstMsg = String(res.message.content);
   }
-  if (!firstMsg.includes("FIRSTMATE_OP: v1 session-start:") || !firstMsg.includes("SESSION START") || !existsSync(`${repo}/state/.lock`)) {
+  if (!firstMsg.includes("FIRSTMATE_OP: v1 session-start:") || !firstMsg.includes("SESSION START") || firstMsg.includes("FIRSTMATE POSTURE: repair-slot") || !existsSync(`${repo}/state/.lock`)) {
     throw new Error(`${kind} reused stale unclaimed non-supervisor header instead of bootstrapping supervisor: lock=${existsSync(`${repo}/state/.lock`)} msg=${firstMsg}`);
   }
 }
