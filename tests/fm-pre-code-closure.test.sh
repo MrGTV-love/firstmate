@@ -236,7 +236,8 @@ test_transcript_must_hold_the_prompt() {
   cat > "$bin/review" <<SH
 #!/usr/bin/env bash
 set -eu
-{ printf 'Model: %s\nRound: 1/2\nVerdict: PASS\n' "\$2"; printf '%s\n' "\$1" | grep -E '^(Plan|Design)-SHA256: ' | sort -u -r; } > pre-code-check.md
+{ printf 'Model: %s\n' "\$2"; printf '%s\n' "\$1" | grep -m1 '^Round: '; printf 'Verdict: %s\n' "\$(cat "$cdir/verdict")"
+  printf '%s\n' "\$1" | grep -E '^(Plan|Design)-SHA256: ' | sort -u -r; } > pre-code-check.md
 SH
   cat > "$bin/dsh" <<SH
 #!/usr/bin/env bash
@@ -259,10 +260,14 @@ review "\$2" gemini-4-neon-xhigh
 echo '{"conversation_id":"conv-1"}'
 SH
   chmod +x "$bin"/*
-  tr_run() {  # <model>: sets OUT and RC
-    RC=0; rm -f "$home/state/t-read.pre-code-seal.json" "$rec/pre-code-check.md"
+  tr_round() {  # <model> <round> <verdict>: sets OUT and RC
+    RC=0; printf '%s' "$3" > "$cdir/verdict"
     OUT=$(AGY_APP_DATA_DIR="$cdir/agy" PATH="$bin:$PATH" python3 "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" \
-      --base main --task-id t-read --state-dir "$home/state" --config-dir "$home/config" --author-models claude-opus-5-5 --model "$1" --json 2>&1) || RC=$?
+      --base main --task-id t-read --state-dir "$home/state" --config-dir "$home/config" --author-models claude-opus-5-5 --model "$1" --round "$2" --json 2>&1) || RC=$?
+  }
+  tr_run() {  # <model>: a first Round 1 that passes
+    rm -f "$home/state/t-read.pre-code-seal.json" "$rec/pre-code-check.md"
+    tr_round "$1" 1 PASS
   }
   for model in deepseek/deepseek-v4-flash gemini-4-neon-xhigh; do
     tr_run "$model"
@@ -277,6 +282,16 @@ SH
     done
     tr_run "$model"
     [ "$RC" -eq 0 ] || fail "a refused $model review must be recorded when it is run again: $OUT"
+    # The same in Round 2: the failed Round 1 stays as it was, so Round 2 can be run again.
+    rm -f "$home/state/t-read.pre-code-seal.json" "$rec/pre-code-check.md"
+    tr_round "$model" 1 FAIL
+    rm -f "$cdir/seal.r1"; cp "$home/state/t-read.pre-code-seal.json" "$cdir/seal.r1"; cp "$rec/pre-code-check.md" "$cdir/check.r1"
+    : > "$cdir/recorded"; tr_round "$model" 2 PASS; rm "$cdir/recorded"
+    [ "$RC" -ne 0 ] || fail "a $model Round 2 without the prompt that was sent must be refused, got: $OUT"
+    cmp -s "$home/state/t-read.pre-code-seal.json" "$cdir/seal.r1" || fail "a refused $model Round 2 must leave the Round 1 seal as it was"
+    cmp -s "$rec/pre-code-check.md" "$cdir/check.r1" || fail "a refused $model Round 2 must leave the Round 1 record as it was"
+    tr_round "$model" 2 PASS
+    [ "$RC" -eq 0 ] || fail "a refused $model Round 2 must be recorded when it is run again: $OUT"
   done
   pass "a DeepSeek or Gemini pre-code review is recorded only when its transcript holds the prompt it was sent"
 }
