@@ -1,7 +1,8 @@
 # Firstmate portable test shards
 
 `bin/fm-test-run.sh` owns portable lane composition and execution.
-`tests/manifests/weight-hints.tsv` owns the managed duration hint tables (`portable-parallel`, `portable-serial`, `portable-family-parallel`, and `real-herdr`), and `tests/manifests/families/*.tests` (plus optional `*.paths`) own per-family test membership and declarative path triggers so concurrent PRs adding tests in different families edit separate files and do not escalate to the full matrix.
+`tests/manifests/weight-hints.tsv` owns the managed duration hint tables (`portable-parallel`, `portable-serial`, `portable-family-parallel`, and `real-herdr`), `tests/manifests/path-rules.tsv` owns the curated changed-path to family or script rules, and `tests/manifests/families/*.tests` (plus optional `*.paths`) own per-family test membership and declarative path triggers, so concurrent PRs adding tests in different families edit separate files and do not escalate to the full matrix.
+`tests/manifests/lint-weight-hints.tsv` separately feeds lint partition packing, and `bin/fm_repo_inventory.py` resolves transitive `bin/` consumers for changed Python, shell, and ESM sources.
 Feature PRs must not hand-edit `tests/manifests/weight-hints.tsv` or append chronological per-PR prose to this document: new suites pack at the default weight until `bin/fm-refresh-test-hints.sh` (scheduled nightly via `.github/workflows/refresh-test-hints.yml`) regenerates the hints file from green `main` CI timing artifacts, with refresh provenance kept in the refresh commit or artifact rather than appended prose.
 An exception is a script that joins the portable parallel lanes, which needs its own `portable-parallel` row as [Parallel lanes](#parallel-lanes) describes.
 `bin/fm-test-isolation-proof.sh` owns the proven-isolated candidate set.

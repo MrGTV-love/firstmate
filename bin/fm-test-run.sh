@@ -1406,31 +1406,45 @@ validate_test_manifests() {
   fi
   local lint_hints_file rules_file have_tests=0
   lint_hints_file=$(lint_weight_hints_file)
-  if [ -f "$lint_hints_file" ]; then
-    if ! awk -F '\t' '
-      /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
-      NF != 2 { print "bad column count on line " NR; exit 1 }
-      $1 == "" || $1 ~ /[[:space:]]/ { print "invalid path " $1 " on line " NR; exit 1 }
-      $2 !~ /^[1-9][0-9]*$/ { print "invalid lint duration " $2 " on line " NR; exit 1 }
-      seen[$1]++ { print "duplicate lint weight row for " $1 " on line " NR; exit 1 }
-    ' "$lint_hints_file" >&2; then
-      log "coverage guard: malformed lint weight hints manifest: $lint_hints_file"
-      bad=1
-    fi
+  if [ ! -f "$lint_hints_file" ] || [ ! -r "$lint_hints_file" ]; then
+    log "coverage guard: missing or unreadable lint weight hints manifest: $lint_hints_file"
+    bad=1
+  elif ! awk -F '\t' '
+    /\r/ { print "CRLF line ending on line " NR; exit 1 }
+    /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+    { rows++ }
+    NF != 2 { print "bad column count on line " NR; exit 1 }
+    $1 == "" || $1 ~ /[[:space:]]/ { print "invalid path " $1 " on line " NR; exit 1 }
+    $2 !~ /^[1-9][0-9]*$/ { print "invalid lint duration " $2 " on line " NR; exit 1 }
+    seen[$1]++ { print "duplicate lint weight row for " $1 " on line " NR; exit 1 }
+    END { if (rows == 0) { print "no lint weight rows"; exit 1 } }
+  ' "$lint_hints_file" >&2; then
+    log "coverage guard: malformed lint weight hints manifest: $lint_hints_file"
+    bad=1
   fi
   rules_file=$(path_rules_file)
   [ -n "$all_tests" ] && have_tests=1
-  if [ -f "$rules_file" ]; then
-    if ! FM_KNOWN_FAMILIES="$known" FM_ALL_TESTS="$all_tests" awk -F '\t' -v have_tests="$have_tests" '
+  if [ ! -f "$rules_file" ] || [ ! -r "$rules_file" ]; then
+    log "coverage guard: missing or unreadable curated path-rules manifest: $rules_file"
+    bad=1
+  elif ! FM_KNOWN_FAMILIES="$known" FM_ALL_TESTS="$all_tests" awk -F '\t' -v have_tests="$have_tests" '
       BEGIN {
         n = split(ENVIRON["FM_KNOWN_FAMILIES"], kf, "\n")
         for (i = 1; i <= n; i++) if (kf[i] != "") fam[kf[i]] = 1
         m = split(ENVIRON["FM_ALL_TESTS"], at, "\n")
         for (i = 1; i <= m; i++) if (at[i] != "") tst[at[i]] = 1
+        rows = 0
       }
+      /\r/ { printf "fm-test-run: coverage guard: CRLF line ending in %s line %d\n", FILENAME, NR; bad = 1; exit bad }
       /^[[:space:]]*$/ || /^#/ { next }
       {
-        row_ok = (NF == 2 && $1 != "" && $2 != "")
+        rows++
+        row_ok = (NF == 2 && $1 != "" && $2 != "" && $1 !~ /[[:space:]]/)
+        if (row_ok && (($1 in seenp) || seenp[$1]++)) {
+          printf "fm-test-run: coverage guard: duplicate curated path rule for %s in %s\n", $1, FILENAME
+          bad = 1
+          row_ok = 0
+        }
         if (row_ok) {
           k = split($2, toks, ",")
           if (k < 1) row_ok = 0
@@ -1439,9 +1453,10 @@ validate_test_manifests() {
             if (t == "") { row_ok = 0; break }
             if (t == "@runner-serial" || t == "@retirement" || t == "@file-readers" || t == "@unmapped-bin" || t == "@noop") continue
             if (substr(t, 1, 12) == "@retirement:" && length(t) > 12) continue
+            if (substr(t, 1, 1) == "@") { row_ok = 0; break }
             if (substr(t, 1, 11) == "__script__:") {
               s = substr(t, 12)
-              if (s !~ /\.test\.sh$/) { row_ok = 0; break }
+              if (s !~ /^[A-Za-z0-9._-]+\.test\.sh$/) { row_ok = 0; break }
               tkey = "tests/" s
               if (have_tests == 1 && !(tkey in tst)) { row_ok = 0; break }
               continue
@@ -1454,10 +1469,10 @@ validate_test_manifests() {
           bad = 1
         }
       }
-      END { exit bad }
+      END { if (rows == 0) { printf "fm-test-run: coverage guard: empty curated path-rules manifest: %s\n", FILENAME; bad = 1 } exit bad }
     ' "$rules_file" >&2; then
+      log "coverage guard: malformed curated path rules manifest: $rules_file"
       bad=1
-    fi
   fi
   [ "$bad" -eq 0 ]
 }
@@ -2247,6 +2262,7 @@ source_importers() {  # <path>
 path_rule_is_valid() {
   local pattern=${1%%$'\t'*} target=${1#*$'\t'}
   [ -n "$pattern" ] && [ "$pattern" != "$1" ] || return 1
+  case "$pattern" in *[[:space:]]*) return 1 ;; esac
   case "$target" in
     ''|*$'\t'*) return 1 ;;
     __script__:*) grep -Fxq "tests/${target#__script__:}" < <(all_repo_tests) ;;
@@ -2489,12 +2505,18 @@ families_for_changed_path() {
     bin/*)
       # A deleted script has no consuming suite left to select, the same rule
       # the fixture case above applies. Refusing on its absent mapping would
-      # make every retirement branch unable to select its changed tests.
+      # make every retirement branch unable to select its changed tests. A
+      # deleted module still selects its retirement tests and the survivors
+      # that import or name it, so deleting bin/<pkg>/<mod>.py reaches the
+      # importing CLI's suite instead of silently selecting nothing.
       if families_for_manifest_paths "$path"; then
         :
       elif [ -e "$path" ]; then
         families_for_unmapped_bin "$path" \
           || printf '%s\n' "__unmapped__:$path"
+      else
+        retirement_tests_for_reference "$path" || true
+        families_for_unmapped_bin "$path" || true
       fi
       ;;
     README.md|VISION.md|LICENSE|assets/*|docs/*|.gitignore)
@@ -2545,9 +2567,10 @@ add_running_tests() {
 }
 
 validate_path_rules_for_changed() {
-  local rules_file known
+  local rules_file known fam_dir f row
   rules_file=$(path_rules_file)
-  [ -d "$ROOT/$MANIFEST_DIR_REL" ] || return 0
+  fam_dir="$ROOT/$MANIFEST_DIR_REL/families"
+  [ -d "$ROOT/$MANIFEST_DIR_REL" ] || die "test manifest directory missing: $ROOT/$MANIFEST_DIR_REL"
   [ -f "$rules_file" ] && [ -r "$rules_file" ] || die "curated path-rules manifest missing or unreadable: $rules_file"
   known=$(list_known_families)
   if ! FM_KNOWN_FAMILIES="$known" awk -F '\t' '
@@ -2561,6 +2584,7 @@ validate_path_rules_for_changed() {
     {
       rows++
       if (NF != 2 || $1 == "" || $2 == "" || $1 ~ /[[:space:]]/) exit 1
+      if (($1 in seenp) || seenp[$1]++) exit 1
       k = split($2, toks, ",")
       if (k < 1) exit 1
       for (j = 1; j <= k; j++) {
@@ -2568,6 +2592,7 @@ validate_path_rules_for_changed() {
         if (t == "") exit 1
         if (t == "@runner-serial" || t == "@retirement" || t == "@file-readers" || t == "@unmapped-bin" || t == "@noop") continue
         if (substr(t, 1, 12) == "@retirement:" && length(t) > 12) continue
+        if (substr(t, 1, 1) == "@") exit 1
         if (substr(t, 1, 11) == "__script__:") {
           if (substr(t, 12) !~ /^[A-Za-z0-9._-]+\.test\.sh$/) exit 1
           continue
@@ -2579,6 +2604,22 @@ validate_path_rules_for_changed() {
   ' "$rules_file"; then
     die "curated path-rules manifest malformed or empty: $rules_file"
   fi
+  # Validate every per-family .paths manifest now, so a malformed row fails
+  # closed even when the changed path matches a curated rule that returns
+  # before that family's rows would otherwise be inspected.
+  for f in "$fam_dir"/*.paths; do
+    [ -e "$f" ] || continue
+    [ -r "$f" ] || die "path-rule family manifest unreadable: $f"
+    while IFS= read -r row || [ -n "$row" ]; do
+      case "$row" in
+        ''|'#'*) continue ;;
+      esac
+      case "$row" in
+        *$'\r'*) die "CRLF path rule in $f: $row" ;;
+      esac
+      path_rule_is_valid "$row" || die "invalid path rule in $f: $row"
+    done <"$f"
+  done
 }
 
 select_changed() {

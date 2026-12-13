@@ -4,7 +4,7 @@
 # First matching row wins for curated mappings; tests/manifests/families/*.paths remains additive.
 tests/manifests/lint-weight-hints.tsv	__script__:fm-test-manifests.test.sh,__script__:fm-lint.test.sh
 tests/manifests/path-rules.tsv	__script__:fm-test-manifests.test.sh,__script__:fm-test-run-changed.test.sh
-bin/fm_repo_inventory.py	__script__:fm-test-manifests.test.sh,__script__:fm-test-run-changed.test.sh
+bin/fm_repo_inventory.py	__script__:fm-test-manifests.test.sh,__script__:fm-test-manifests-inventory.test.sh,__script__:fm-test-run-changed.test.sh
 tests/fm-backend-herdr-eventwait.test.py	real-herdr-gated,backend-dispatch,real-treehouse
 tests/omp_wake_turns.py	__script__:fm-omp-wake-turns.test.sh,__script__:fm-omp-stale-wake-live-e2e.test.sh
 tests/fm-jev-guard-native-assert.py|tests/fm-jev-guard-native-fixture.py	__script__:fm-jev-guard-omp-live-e2e.test.sh,__script__:fm-jev-guard-claude-live-e2e.test.sh

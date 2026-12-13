@@ -382,6 +382,20 @@ test_changed_dependency_selection_and_unmapped_failure() {
   rm -f "$repo/src/unmapped.ts"
   listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD)
   [ -z "$listed" ] || fail "a retired unmapped source without consumers selected tests: $listed"
+
+  # A deleted unmapped bin/ module whose surviving code names nothing still
+  # selects no suite and succeeds in both selection modes.
+  printf '\n' >>"$repo/bin/unmapped-source.sh"
+  git -C "$repo" add bin/unmapped-source.sh
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm unmapped-source-change
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid rm -q bin/unmapped-source.sh
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) \
+    || fail "a deleted unmapped bin module without consumers must select cleanly"
+  [ -z "$listed" ] || fail "a deleted unconsumed unmapped bin module selected tests: $listed"
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --changed-mapped-only --base HEAD) \
+    || fail "a deleted unconsumed unmapped bin module must stay clean under --changed-mapped-only"
+  [ -z "$listed" ] || fail "mapped-only selected tests for a deleted unconsumed bin module: $listed"
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm unmapped-source-deletion
   rm -rf "$tmp"
   pass "changed selection covers dependents, takes the complete suite for live unmapped source, and accepts retired unconsumed source"
 }

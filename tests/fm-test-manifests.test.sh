@@ -192,11 +192,12 @@ test_manifest_validation_fails_closed() {
 }
 
 test_manifest_paths_and_changed_selection() {
-  local tmp repo out script
+  local tmp repo out row valid_paths
   tmp=$(mktemp -d "${TMP_BASE}/fm-manifest-paths.XXXXXX")
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
   repo="$tmp/repo"
+  valid_paths="$tmp/valid.paths"
   mkdir -p "$repo/bin" "$repo/tests"
   cp "$RUNNER" "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
@@ -209,17 +210,15 @@ test_manifest_paths_and_changed_selection() {
   git -C "$repo" init -q
   git -C "$repo" config user.name test
   git -C "$repo" config user.email test@example.invalid
+  # Valid additive rows for an unmapped script and one that also has a curated
+  # rule, so both selection sources can be shown working before a malformed row
+  # is introduced.
   printf '%s\t%s\n' \
     bin/fm-custom-manifest.sh __script__:fm-brief.test.sh \
     bin/fm-tier1-reap.sh __script__:fm-brief.test.sh \
-    bin/fm-misspelled-family.sh pure-contract-unt \
-    bin/fm-missing-script.sh __script__:fm-absent.test.sh \
-    bin/fm-helper-target.sh __script__:git-config-helpers.sh \
-    >"$repo/tests/manifests/families/pure-contract-unit.paths"
+    >"$valid_paths"
+  cp "$valid_paths" "$repo/tests/manifests/families/pure-contract-unit.paths"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-custom-manifest.sh"
-  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-misspelled-family.sh"
-  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-missing-script.sh"
-  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-helper-target.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-tier1-reap.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-tier1-reap.test.sh"
   git -C "$repo" add -A
@@ -237,14 +236,26 @@ test_manifest_paths_and_changed_selection() {
     || fail "curated mapping selection with a .paths rule failed"
   assert_contains "$out" "tests/fm-tier1-reap.test.sh" "a .paths rule must not suppress the curated mapping"
 
-  for script in fm-misspelled-family fm-missing-script fm-helper-target; do
-    printf '# tweak\n' >>"$repo/bin/$script.sh"
-    git -C "$repo" commit -q -am "touch $script"
-    if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --changed --base HEAD~1 --list 2>&1); then
-      fail "a .paths rule with an unresolved target must refuse $script.sh: $out"
+  # A malformed .paths row fails closed under --check-coverage and under
+  # --changed, including when the changed path matches a curated rule that is
+  # evaluated before that family's rows would otherwise be read.
+  for row in \
+    "bin/fm-misspelled-family.sh	pure-contract-unt" \
+    "bin/fm-missing-script.sh	__script__:fm-absent.test.sh" \
+    "bin/fm-helper-target.sh	__script__:git-config-helpers.sh"; do
+    printf '%s\n' "$row" >>"$repo/tests/manifests/families/pure-contract-unit.paths"
+    if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
+      fail "malformed .paths row must fail --check-coverage: $row"
     fi
-    assert_contains "$out" "invalid path rule in" "$script.sh refusal must name the invalid rule"
-    assert_contains "$out" "invalid path rule matched source path: bin/$script.sh" "$script.sh refusal must name the source path"
+    assert_contains "$out" "invalid path rule in $repo/tests/manifests/families/pure-contract-unit.paths" \
+      "--check-coverage refusal must name the malformed .paths manifest"
+    printf '# tweak\n' >>"$repo/bin/fm-tier1-reap.sh"
+    if out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --base HEAD --list 2>&1); then
+      fail "malformed .paths row must fail --changed on a curated-matched path: $row"
+    fi
+    assert_contains "$out" "invalid path rule in" "the --changed refusal must name the invalid rule"
+    cp "$valid_paths" "$repo/tests/manifests/families/pure-contract-unit.paths"
+    git -C "$repo" checkout -q -- bin/fm-tier1-reap.sh
   done
 
   printf '# touch\n' >>"$repo/tests/manifests/weight-hints.tsv"
@@ -254,7 +265,7 @@ test_manifest_paths_and_changed_selection() {
   assert_contains "$out" "tests/fm-test-manifests.test.sh" "weight-hints change must select manifest suite"
   assert_contains "$out" "tests/fm-ci-workflow.test.sh" "weight-hints change must select CI workflow suite"
 
-  pass "per-family .paths and weight-hints.tsv drive --changed selection, and unresolved rule targets fail closed"
+  pass "per-family .paths and weight-hints.tsv drive --changed selection, and malformed rows fail closed in both modes"
 }
 
 make_refresh_fixture() {

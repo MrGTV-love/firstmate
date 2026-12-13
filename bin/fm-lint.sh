@@ -143,8 +143,8 @@
 # with the same cost-balanced packer while keeping repo-wide auxiliary checks on
 # shard 1.
 # Partitions are complete, disjoint, and measured-duration balanced; --list-files
-# exposes their actual roots. A root without a measured hint gets 6000 ms,
-# rounded above the observed 5352 ms per-root mean; it is never omitted.
+# exposes their actual roots. A root without a valid measured hint is weighted
+# by its byte count (minimum 1), and it is never omitted.
 # Partition mode starts with complete source-aware analysis, never changed-only
 # or --fast, and does not accept explicit paths. Each partition also runs
 # workflow lint and backend-purity checks, keeping either invocation
@@ -1532,8 +1532,11 @@ TAB=$(printf '\t')
 fm_lint_partition_weight_hints() {
   local hints_file="$ROOT/tests/manifests/lint-weight-hints.tsv"
   printf '#\t0\n'
-  [ -f "$hints_file" ] || return 0
-  awk '!/^[[:space:]]*(#|$)/' "$hints_file"
+  [ -f "$hints_file" ] && [ -r "$hints_file" ] || return 0
+  # Only well-formed rows are measured hints: a CRLF row, a malformed column
+  # count, a path carrying whitespace, or a non-positive-integer weight is
+  # not a usable measurement, so the root falls back to its byte size instead.
+  awk -F '\t' '!/\r/ && !/^[[:space:]]*(#|$)/ && NF == 2 && $1 !~ /[[:space:]]/ && $2 ~ /^[1-9][0-9]*$/' "$hints_file"
 }
 
 fm_lint_root_weights() {
@@ -1550,6 +1553,7 @@ fm_lint_root_weights() {
       weight=$(wc -c < "$path" 2>/dev/null | tr -d '[:space:]')
     fi
     case "$weight" in ''|*[!0-9]*) weight=1 ;; esac
+    [ "$weight" -ge 1 ] || weight=1
     printf '%s\t%s\t%s\n' "$weight" "$index" "$path"
     index=$((index + 1))
   done
@@ -1569,7 +1573,7 @@ fm_lint_select_balanced_subset() { # <want> <total>
   PARTITION_ROOTS=()
   weights_out=$(set -o pipefail; fm_lint_root_weights | awk -F '\t' '
     FILENAME != "-" { if ($1 != "#") hint[$1]=$2; next }
-    { printf "%s\t%s\t%s\n", (($3 in hint) ? hint[$3] : 6000), $2, $3 }
+    { printf "%s\t%s\t%s\n", (($3 in hint) ? hint[$3] : ($1 > 0 ? $1 : 1)), $2, $3 }
   ' <(fm_lint_partition_weight_hints) -) || return $?
   while IFS="$TAB" read -r index path; do
     [ -n "$path" ] || continue

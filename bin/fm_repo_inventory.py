@@ -159,6 +159,17 @@ def find_consumers(root: Path, target_rel: str) -> tuple[list[str], list[str], b
                     t_needles.add(dotted)
         return t_needles, m_needles
 
+    def _matches(cand: str, cur: str) -> bool:
+        """True when cand consumes cur by Python import or by naming its path."""
+        # Package __init__.py consumers include importers of the package name;
+        # submodule bin/pkg/mod.py also reaches bin/pkg/__init__.py if __init__ re-exports it.
+        t_needles, m_needles = _needles_for(cur)
+        if cand.endswith(".py") and m_needles:
+            if py_imports.get(cand, set()) & m_needles:
+                return True
+        body = bin_texts.get(cand, "")
+        return any(needle and needle in body for needle in t_needles)
+
     visited_bin: set[str] = {target_rel}
     frontier: list[str] = [target_rel]
     transitive_bins: list[str] = []
@@ -166,39 +177,38 @@ def find_consumers(root: Path, target_rel: str) -> tuple[list[str], list[str], b
     for _hop in range(4):
         next_frontier: list[str] = []
         for cur in frontier:
-            t_needles, m_needles = _needles_for(cur)
-            # Package __init__.py consumers include importers of the package name;
-            # submodule bin/pkg/mod.py also reaches bin/pkg/__init__.py if __init__ re-exports it.
             for cand in bin_files:
-                if cand in visited_bin:
+                if cand in visited_bin or not _matches(cand, cur):
                     continue
-                matched = False
-                if cand.endswith(".py") and m_needles:
-                    imp = py_imports.get(cand, set())
-                    if imp & m_needles:
-                        matched = True
-                if not matched:
-                    body = bin_texts.get(cand, "")
-                    for needle in t_needles:
-                        if needle and needle in body:
-                            matched = True
-                            break
-                if matched:
-                    visited_bin.add(cand)
-                    transitive_bins.append(cand)
-                    next_frontier.append(cand)
+                visited_bin.add(cand)
+                transitive_bins.append(cand)
+                next_frontier.append(cand)
         if not next_frontier:
             frontier = []
             break
         frontier = next_frontier
     if frontier:
-        complete = False
+        # Four reverse bin/ edges are supported completely. The scan is only
+        # incomplete when the fourth reached module itself still has an
+        # unvisited bin/ consumer, which the fifth edge would have found.
+        if any(
+            _matches(cand, cur)
+            for cur in frontier
+            for cand in bin_files
+            if cand not in visited_bin
+        ):
+            complete = False
 
     # Direct test references (including test helpers sourced by *.test.sh)
     tests_dir = root / "tests"
     direct_tests: set[str] = set()
     if tests_dir.is_dir():
-        all_t_needles, all_m_needles = _needles_for(target_rel)
+        all_t_needles: set[str] = set()
+        all_m_needles: set[str] = set()
+        for rel_reached in [target_rel, *transitive_bins]:
+            rel_t_needles, rel_m_needles = _needles_for(rel_reached)
+            all_t_needles |= rel_t_needles
+            all_m_needles |= rel_m_needles
         search_tokens = {tok for tok in (all_t_needles | all_m_needles) if tok}
         py_re_tokens = [
             re.compile(rf"\b(?:from|import)\s+{re.escape(m)}\b")
