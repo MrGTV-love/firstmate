@@ -158,6 +158,7 @@ RULE_PREFIX = "Isolated independent quality review"
 PR_URL = re.compile(r"https://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)/pull/([1-9][0-9]*)")
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 GREEN_STATES = ("CLEAN", "HAS_HOOKS")
+PARALLEL_REVIEW_STATES = ("CLEAN", "HAS_HOOKS", "BLOCKED", "UNSTABLE")
 CLASSES = ("destructive", "irreversible", "security-sensitive")
 FACTS = review_policy.FACTS
 GRADES = review_policy.GRADES
@@ -485,6 +486,29 @@ def ready_reason(url, view):
     for context in sorted(required - reported):
         return f"required check {context} has not reported"
     return None
+
+
+def review_ready_reason(url, view):
+    """None when the PR can launch Stage 2 read-only review (pending CI allowed; failing checks or unmergeable state wait)."""
+    if str(view.get("state", "")).upper() != "OPEN":
+        return "pull request is not open"
+    if view.get("isDraft") is not False:
+        return "pull request is a draft"
+    if view.get("mergeable") != "MERGEABLE":
+        return f"pull request is {view.get('mergeable') or 'not mergeable'}"
+    merge_state = view.get("mergeStateStatus")
+    if merge_state not in PARALLEL_REVIEW_STATES:
+        return f"forge merge state is {merge_state or 'unreadable'}, not green"
+    rollup = view.get("statusCheckRollup")
+    problems = checks_not_green(rollup) if isinstance(rollup, list) else None
+    if problems is None:
+        return "check rollup unreadable"
+    for state, name in problems:
+        if state != "pending":
+            return f"check {name} is not green"
+    if any(state == "pending" for state, _ in problems):
+        return None
+    return ready_reason(url, view)
 
 
 def runner_path(home):
@@ -2274,7 +2298,7 @@ def advance(home, task, url, meta, side):
     ensure_objects(meta, sha, base)
     if collect(home, task, url, sha, base, side, meta) or head.get("outcome"):
         return
-    reason = ready_reason(url, view)
+    reason = review_ready_reason(url, view)
     if reason:
         phase(side, sha, "waiting", reason)
         side.save()
@@ -2289,6 +2313,11 @@ def advance(home, task, url, meta, side):
         )
         return
     if is_repair_lane(meta, view):
+        merge_reason = ready_reason(url, view)
+        if merge_reason:
+            phase(side, sha, "waiting", merge_reason)
+            side.save()
+            return
         merge_repair_lane(home, task, url, sha, side, meta)
         return
     rv_err = _ensure_rv_clean_for_head(home, task, sha)
@@ -2322,6 +2351,11 @@ def advance(home, task, url, meta, side):
             phase(side, sha, "held", "a captain merge word is recorded for this head")
             emit(home, task, side, sha, "captain-word", f"held: a captain merge word is recorded at {sha[:12]}; the merge is Main's",
                  f"a captain merge word is recorded at {sha[:12]}; the merge is Main's")
+            return
+        merge_reason = ready_reason(url, view)
+        if merge_reason:
+            phase(side, sha, "waiting", merge_reason)
+            side.save()
             return
         # A PASS verify carried from an earlier head answers the protected-class question for this one:
         # verify proved this head adds no change that read did not see.

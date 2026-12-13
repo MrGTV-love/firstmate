@@ -175,6 +175,8 @@ def call_pattern(names, kind):
 
 def case_arm_text(line):
     """The message part of a shell case arm; a pattern such as *"connection refused"*) tests text and does not emit it."""
+    if ')' not in line:
+        return line
     quote = None
     for index, char in enumerate(line):
         if quote:
@@ -191,6 +193,8 @@ def case_arm_text(line):
 
 def emits_refusal(text):
     """True when a string literal carries the refusal vocabulary; an operand of == or !=, or a prefix or suffix a startswith or endswith call tests for, does not emit it."""
+    if not WORD.search(text):
+        return False
     for match in STRING.finditer(text):
         if WORD.search(match.group()) and not COMPARED.search(text[:match.start()]) \
                 and not re.match(r'\s*[=!]==?', text[match.end():]):
@@ -272,6 +276,8 @@ def event_denies(body):
     that first argument. The guard id, a later option, a comment or a following
     command never decides: only a decision that is exactly allow is an allow event.
     """
+    if 'guard-event' not in body and 'guard_event' not in body:
+        return False
     match = GUARD_EVENT.search(body)
     if not match:
         return False
@@ -291,8 +297,10 @@ def python_event_lines(lines):
     Resolve only literal writer paths and os.path.join bindings, not arbitrary
     functions named record. Never execute the scanned module.
     """
+    source = '\n'.join(lines)
+    if 'fm-guard-event.sh' not in source:
+        return set()
     try:
-        source = '\n'.join(lines)
         tree = ast.parse(source)
         module_table = symtable.symtable(source, '<guard-scan>', 'exec')
     except SyntaxError:
@@ -458,7 +466,11 @@ def embedded_kind(opener_line, tag):
     return None
 
 
-def scan_file(root, rel, helpers, hook_names):
+TRIPLE_QUOTE = re.compile(r'"""|\'\'\'')
+OPENCODE_THROW = re.compile(r'\bthrow new Error\(')
+
+
+def scan_file(root, rel, helpers, hook_names, call_patterns=None):
     path = os.path.join(root, rel)
     kind = kind_of(rel)
     if kind == 'other':
@@ -467,6 +479,8 @@ def scan_file(root, rel, helpers, hook_names):
     python_events = python_event_lines(lines) if kind == 'py' else set()
     hook = kind == 'sh' and is_hook_script(rel, hook_names)
     opencode = rel.startswith('.opencode/plugins/')
+    if call_patterns is None:
+        call_patterns = {k: call_pattern(v, k) for k, v in helpers.items()}
     heredoc = None
     heredoc_stderr = False
     body_kind = None
@@ -495,7 +509,7 @@ def scan_file(root, rel, helpers, hook_names):
                 continue
             eff = body_kind  # an interpreter heredoc is code in that interpreter's language
         if eff == 'py':
-            quotes = len(re.findall(r'"""|\'\'\'', line))
+            quotes = len(TRIPLE_QUOTE.findall(line))
             if triple == 'doc':
                 if quotes % 2 == 1:
                     triple = None
@@ -516,7 +530,7 @@ def scan_file(root, rel, helpers, hook_names):
                         sites.append((number, 'A', stripped))
                     continue
                 triple = 'run'  # a string expression that runs: scan its body like any message
-                opener_tail = re.split(r'"""|\'\'\'', line)[-1]
+                opener_tail = TRIPLE_QUOTE.split(line)[-1]
                 if WORD.search(opener_tail):
                     sig.append('B')
         if is_comment(stripped, eff) or not stripped:
@@ -532,7 +546,7 @@ def scan_file(root, rel, helpers, hook_names):
                 heredoc = opener.group(2)
                 heredoc_stderr = '>&2' in line
                 body_kind = embedded_kind(line, heredoc)
-        calls = call_pattern(helpers.get(eff, set()), eff) if eff in helpers else None
+        calls = call_patterns.get(eff)
         if MARKER.search(line) and 'A' not in sig:
             sig.append('A')
         message = case_arm_text(line) if eff == 'sh' else line
@@ -548,7 +562,7 @@ def scan_file(root, rel, helpers, hook_names):
                 or (hook and eff == 'sh' and EXIT_TWO.search(stripped)
                     and not any('usage' in row for row in lines[max(0, number - 3):number - 1])
                     and '$#' not in (lines[number - 2] if stripped == 'exit 2' and number > 1 else stripped)) \
-                or (opencode and re.search(r'\bthrow new Error\(', line)):
+                or (opencode and OPENCODE_THROW.search(line)):
             sig.append('D')
         if event_denies(body) or number in python_events:
             sig.append('E')
@@ -609,6 +623,9 @@ def touched_lines(root, ref, rels):
 
 def map_sites(sites, registry):
     errors = []
+    sites_by_file = {}
+    for site in sites:
+        sites_by_file.setdefault(site['file'], []).append(site)
     for guard in registry.get('guards', []):
         gid = guard.get('id', '')
         markers = guard.get('sites')
@@ -623,10 +640,10 @@ def map_sites(sites, registry):
             continue
         for marker in markers:
             expected = marker.get('count', 1)
-            if not isinstance(expected, int) or expected < 1:
+            if isinstance(expected, bool) or not isinstance(expected, int) or expected < 1:
                 errors.append(('S2', gid, 'site marker count for %s must be a positive integer' % marker['file']))
                 continue
-            hits = [s for s in sites if s['file'] == marker['file'] and marker['match'] in s['text_full']
+            hits = [s for s in sites_by_file.get(marker['file'], ()) if marker['match'] in s['text_full']
                     and ('key' not in marker or re.sub(r'~[0-9]+$', '', s['key']) == marker['key'])
                     and ('within' not in marker or marker['within'] in s['within'])]
             if not hits:
@@ -685,11 +702,12 @@ def main(argv):
     files = sorted(set(files))
 
     helpers = collect_helpers(root, files)
+    call_patterns = {k: call_pattern(v, k) for k, v in helpers.items()}
     hook_names = hook_script_names(root)
     sites = []
     for rel in files:
         seen = {}
-        for number, sig, text, opener in scan_file(root, rel, helpers, hook_names):
+        for number, sig, text, opener in scan_file(root, rel, helpers, hook_names, call_patterns):
             sites.append({'key': site_key(rel, text, seen), 'file': rel, 'line': number, 'sig': sig,
                           'text': text[:200], 'text_full': text, 'within': opener, 'entry': None,
                           'touched': False})
