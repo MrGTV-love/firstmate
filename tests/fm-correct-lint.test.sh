@@ -186,6 +186,16 @@ PROMPT = "Protected classes are destructive, irreversible, and security-sensitiv
 PY
   python3 "$LINT" --root "$repo" --base main >/dev/null \
     || fail "expected exit 0 when fm-review-runner omits Bash/bash"
+  # Red case: a NUL byte fails closed as a finding on every Python (ValueError before 3.12, SyntaxError after).
+  printf '# \0\n' >>"$repo/bin/fm-review-runner.py"
+  rc=0
+  out=$(python3 "$LINT" --root "$repo" --base main 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on a NUL byte in fm-review-runner.py, got $rc: $out"
+  case "$out" in
+    *Traceback*) fail "traceback instead of a finding for a NUL byte in fm-review-runner.py: $out" ;;
+    *'fm-review-runner.py: cannot parse Python AST'*) ;;
+    *) fail "expected a parse finding for a NUL byte in fm-review-runner.py, got: $out" ;;
+  esac
   pass "review-runner check rejects Bash/bash tool grants and passes read-only tools"
 }
 
@@ -407,6 +417,21 @@ SH
   rc=0
   python3 "$LINT" --root "$repo" --base main >/dev/null 2>&1 || rc=$?
   [ "$rc" -eq 1 ] || fail "expected exit 1 on python3 - <<'PY' executable heredoc"
+
+  # A NUL byte on a later line of an embedded program fails closed; ast.parse reports no line for it.
+  printf '%s\n' '#!/usr/bin/env bash' "python3 - <<'PY'" 'x = 1' 'y = 2' PY >"$repo/bin/helper.sh"
+  git -C "$repo" add -A
+  git -C "$repo" -c user.name=f -c user.email=f@example.invalid commit -q -m embedded
+  printf '%s\n' '#!/usr/bin/env bash' "python3 - <<'PY'" 'x = 1' >"$repo/bin/helper.sh"
+  printf 'y = 2 # \0\nPY\n' >>"$repo/bin/helper.sh"
+  rc=0
+  out=$(python3 "$LINT" --root "$repo" --base HEAD 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on a NUL byte in an embedded Python program, got $rc: $out"
+  case "$out" in
+    *Traceback*) fail "traceback instead of a finding for a NUL byte in an embedded Python program: $out" ;;
+    *'bin/helper.sh:'*'cannot parse Python AST'*) ;;
+    *) fail "expected a parse finding for a NUL byte in an embedded Python program, got: $out" ;;
+  esac
 
   cat >"$repo/bin/helper.sh" <<'SH'
 #!/usr/bin/env bash

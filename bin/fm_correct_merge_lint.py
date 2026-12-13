@@ -398,9 +398,10 @@ def _scan_python_ast_for_direct_merge(
 ) -> None:
     try:
         tree = ast.parse(src, filename=rel)
-    except SyntaxError as exc:
-        err_ln = (exc.lineno or 1) + line_offset
-        if line_offset == 0 or err_ln in touched_lines:
+    except (SyntaxError, ValueError) as exc:  # a NUL byte is a ValueError before Python 3.12, and never has a line
+        lineno = getattr(exc, "lineno", None)
+        err_ln = (lineno or 1) + line_offset
+        if line_offset == 0 or lineno is None or err_ln in touched_lines:
             findings.append(
                 f"{rel}:{err_ln}: cannot parse Python AST to check for direct gh pr merge invocations: {exc}"
             )

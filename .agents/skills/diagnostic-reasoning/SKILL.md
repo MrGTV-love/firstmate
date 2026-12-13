@@ -6,6 +6,7 @@ description: >-
   Also use when the captain asks what agents keep getting wrong or for a repeat-mistake sweep, and when a second instance of an already-seen mistake class surfaces.
   Owns end-user-aligned reproduction, causal separation, divergent-path and history inspection, counterfactual testing, disconfirming evidence, the strongest-guard-first remedy order, and the repeat-mistake sweep.
 user-invocable: false
+disable-model-invocation: false
 metadata:
   internal: true
 ---
@@ -78,11 +79,14 @@ Nothing schedules it automatically.
 The sweep reads and files; it never fixes.
 
 1. Read the evidence: `data/learnings.md` and `data/memory-archive.md`, the `state/*.status` events still on disk, scout reports under `data/<id>/report.md`, recorded review verdicts in `state/review-records.jsonl`, and failed CI runs and review findings on recent task PRs read through `gh-axi`.
+   Add agent-transcript evidence through the Firstmate Backpass caller `bin/fm-backpass.mjs`, which finds this repository's sessions through `.backpassrc.json` discovery: `node bin/fm-backpass.mjs scan` lists them, and `node bin/fm-backpass.mjs analyze --json` reads them once `dispatch-profile-intake` has resolved the model roles Backpass will call.
+   Stop at `analyze`: `propose`, the bare full pass, and `apply` turn that evidence into memory-file edits, while the sweep only reads and files.
 2. Group instances into mistake classes by root cause, using the trigger, masking condition, and symptom separation above, not by matching wording.
 3. Count evidence per class: list every instance with its source and date.
    A class qualifies for a guard at two or more instances from different tasks.
 4. For each qualifying class, pick the ladder rung, name the recorded instance it would have rejected, and name any existing guard that missed.
-5. File each proposed guard as an ordinary backlog task following the configured-backend contract in [`docs/configuration.md`](../../../docs/configuration.md#required-tools-and-manual-mode), after checking the backlog for an existing item on the same class.
+   For a Firstmate class a static check can express, the Lint rung's owner is `bin/fm-correct-lint.py`: propose a new check in that file whose error message names the fix.
+5. File each proposed guard, including a proposed `bin/fm-correct-lint.py` check, as an ordinary backlog task following the configured-backend contract in [`docs/configuration.md`](../../../docs/configuration.md#required-tools-and-manual-mode), after checking the backlog for an existing item on the same class.
    Use `bin/fm-tasks-axi.sh add` for tasks-axi homes and the documented manual path for manual homes.
    Dispatch follows normal intake and the project's delivery mode.
    Never fix inline, and never edit a project's `AGENTS.md` or `CLAUDE.md`; guidance for firstmate's own material goes through `firstmate-coding-guidelines`.
