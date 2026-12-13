@@ -199,7 +199,9 @@
     "mechanical-file-size-ratchet",
     "implicit-home-dev-worktree-refusal",
     "backlog-worker-meta-coupling",
-    "merge-stacked-pr-custody"
+    "merge-stacked-pr-custody",
+    "pr-principal-non-bypass",
+    "pr-ci-enforcement-auth"
   ],
   "guards": [
     {
@@ -9514,6 +9516,78 @@
         {
           "file": "bin/fm-pr-merge-stacked-lib.sh",
           "match": "printf 'error: child PR #%s fetched tip %s does not match snapshotted head %s; refusing merge\\n' \\"
+        }
+      ]
+    },
+    {
+      "id": "pr-principal-non-bypass",
+      "version": "1",
+      "owner": "bin/fm_pr_enforcement_check.py",
+      "invariant": "Merges targeting MrGTV-love/firstmate main or integration/* require active default-branch protection and refuse whenever any active applicable branch ruleset across any page permits principal bypass (current_user_can_bypass != 'never').",
+      "layer": "runtime-block",
+      "source": "Live GitHub repos/{owner}/{repo} default_branch, paginated rulesets?targets=branch&per_page=100, and rulesets/{id} conditions.ref_name/current_user_can_bypass",
+      "trigger": "An active applicable branch ruleset reports current_user_can_bypass != 'never', fails/malforms, or main lacks active ruleset protection",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Ensure the merge identity has current_user_can_bypass == 'never' on every active applicable ruleset, then re-run bin/fm-pr-merge.sh <task-id> <pr-url>.",
+      "budget": 1,
+      "budget_reason": "Single fail-closed pre-merge gate before gh pr merge.",
+      "telemetry": "Not instrumented separately; emits REFUSED: rule=principal-non-bypass: on stderr.",
+      "test": "tests/fm-pr-enforcement-check.test.sh",
+      "tier": "A",
+      "harm": "irreversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm_pr_enforcement_check.py",
+          "match": "REFUSED: rule=principal-non-bypass:"
+        }
+      ]
+    },
+    {
+      "id": "pr-ci-enforcement-auth",
+      "version": "1",
+      "owner": "bin/fm_pr_enforcement_check.py",
+      "invariant": "Merges targeting MrGTV-love/firstmate bind live PR head.sha, base.ref, and base.sha across entry, post-/files pagination, and final post-auth readback, and require exact-head human authorization (verified captain-word or non-superseded non-author human GitHub APPROVED review) whenever any changed or renamed path matches is_ci_enforcement_path.",
+      "layer": "runtime-block",
+      "source": "Live GitHub pulls/{n}, paginated pulls/{n}/files and pulls/{n}/reviews, bin/fm-enforcement-plane.py is_ci_enforcement_path, and state/review-records.jsonl via bin/fm-review-record.py",
+      "trigger": "PR head/base/base-SHA mismatch, truncated/malformed file or review pages, symlink/FIFO/corrupt review-records.jsonl, or CI-enforcement change without verified captain-word or human APPROVED review at exact head",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Record a verified captain-word via bin/fm-review-record.py captain-word or obtain a non-author human APPROVED GitHub review at exact head, then re-run bin/fm-pr-merge.sh <task-id> <pr-url>.",
+      "budget": 1,
+      "budget_reason": "Single fail-closed pre-merge gate before gh pr merge.",
+      "telemetry": "Not instrumented separately; emits REFUSED: rule=pr-head-mismatch|pr-base-mismatch|pr-base-sha-mismatch|ci-enforcement-auth: on stderr.",
+      "test": "tests/fm-pr-enforcement-check.test.sh",
+      "tier": "A",
+      "harm": "irreversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm_pr_enforcement_check.py",
+          "match": "REFUSED: rule=pr-head-mismatch:"
+        },
+        {
+          "file": "bin/fm_pr_enforcement_check.py",
+          "match": "REFUSED: rule=pr-base-mismatch:"
+        },
+        {
+          "file": "bin/fm_pr_enforcement_check.py",
+          "match": "REFUSED: rule=pr-base-sha-mismatch:"
+        },
+        {
+          "file": "bin/fm_pr_enforcement_check.py",
+          "match": "REFUSED: rule=ci-enforcement-auth:"
         }
       ]
     }
