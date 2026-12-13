@@ -1603,7 +1603,7 @@ verify_repair_lane_ready() {
     return 1
   fi
   enforce_merge_policy repair "" || { emp_rc=$?; [ "$emp_rc" -eq 10 ] || return "$emp_rc"; require_recorded_review || return "$?"; }
-  printf 'repair-lane: fast local guards passed at %s\n' "$FM_PR_MERGE_HEAD" >&2
+  printf 'repair-lane: fast local guards passed at %s%s\n' "$FM_PR_MERGE_HEAD" "$([ "$emp_rc" -eq 0 ] && printf '; skipping review loop')" >&2
 }
 
 # Pre-merge conditions for a GitLab merge request, read from one live view of
