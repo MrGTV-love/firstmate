@@ -215,7 +215,7 @@ def jq_str(val):
 
 
 def has_exec_token(text):
-    return any(p.search(line) for line in text.splitlines() for p in EXEC_PATTERNS)
+    return any(p.search(line) for line in text.split("\n") for p in EXEC_PATTERNS)
 
 
 def file_has_writer(rel, cache):
@@ -325,7 +325,7 @@ for entry in guards:
         elif isinstance(budget_raw, float):
             bstr = str(budget_raw)
         elif isinstance(budget_raw, str):
-            bstr = budget_raw
+            bstr = budget_raw.rstrip("\n")
         else:
             bstr = json.dumps(budget_raw, separators=(",", ":"))
         if not INT_STR_RE.match(bstr):
