@@ -225,7 +225,147 @@ SH
     "replay after write failure must converge task-b2.meta pr_head= to new SHA"
   assert_absent "$case2/state/.stacked-restack-example-repo-42.json" \
     "replay after write failure must unlink restack journal once finalized"
-  pass "finalize_restacked_child_meta propagates write failures for replay and never recreates an unlinked child .meta"
+
+  # 3. Failed fm-pr-close-items.sh (non-0/non-3) must NOT mark close_items_done or unlink the journal;
+  #    replaying after the transient failure clears closes the backlog item and unlinks the journal.
+  local case3 origin3 seed3 proj3 wt3 a3_tip b3_tip main3_sha
+  case3=$(make_case stack-close-items-fail-replay)
+  rm -f "$case3/fakebin/git"
+  stack_init_repo "$case3"
+  origin3="$case3/origin.git"; seed3="$case3/seed"; proj3="$case3/project"; wt3="$case3/wt"
+  git -C "$seed3" checkout -q -b fm/a-ci main
+  printf 'a3\n' > "$seed3/a3.txt"; git -C "$seed3" add a3.txt; git -C "$seed3" commit -qm "A3"
+  git -C "$seed3" push -q -u origin fm/a-ci
+  a3_tip=$(git -C "$seed3" rev-parse HEAD)
+  git -C "$seed3" checkout -q -b fm/b-ci fm/a-ci
+  printf 'b3\n' > "$seed3/b3.txt"; git -C "$seed3" add b3.txt; git -C "$seed3" commit -qm "B3"
+  git -C "$seed3" push -q -u origin fm/b-ci
+  b3_tip=$(git -C "$seed3" rev-parse HEAD)
+  main3_sha=$(git -C "$origin3" rev-parse refs/heads/main)
+  git clone -q -b fm/a-ci "$origin3" "$wt3"
+  FM_HOME="$case3/home" FM_CONFIG_OVERRIDE="$case3/home/config" FM_STATE_OVERRIDE="$case3/state" FM_ROOT_OVERRIDE="$ROOT" \
+    "$ROOT/bin/fm-tasks-axi.sh" add extra-item-44 "closed by PR 44 body" --kind docs >/dev/null || fail "add extra-item-44 failed"
+  fm_write_meta "$case3/state/task-a3.meta" \
+    "window=fm-task-a3" "worktree=$wt3" "project=$proj3" "kind=ship" \
+    "model=gpt-5.1-codex" "branch=fm/a-ci" "mode=direct-PR"
+  printf '%s\n' "$main3_sha" > "$case3/github-base"
+  printf '%s\n' "$a3_tip" > "$case3/github-head"
+  stack_install_gh_mock "$case3"
+  stack_write_pr_json "$case3" 44 https://github.com/example/repo/pull/44 OPEN fm/a-ci "$a3_tip" main "$main3_sha" false example repo
+  stack_write_pr_json "$case3" 45 https://github.com/example/repo/pull/45 OPEN fm/b-ci "$b3_tip" fm/a-ci "$a3_tip" false example repo
+
+  # Configure PR #44 body with a firstmate-backlog-closes block, and make gh-axi pr view fail on attempt 1 so fm-pr-close-items.sh exits nonzero.
+  cat > "$case3/fakebin/gh-axi" <<SH
+#!/usr/bin/env bash
+if [ "\${1:-} \${2:-}" = "pr view" ]; then
+  if [ -f "$case3/fail-close-read" ]; then
+    echo "transient forge body read failure" >&2
+    exit 1
+  fi
+  printf 'MERGED\n<!-- firstmate-backlog-closes:begin -->\nCloses-backlog-item: extra-item-44\n<!-- firstmate-backlog-closes:end -->\n'
+  exit 0
+fi
+if [ "\${1:-}" = "api" ]; then
+  printf 'merged=true\n'
+  exit 0
+fi
+exit 0
+SH
+  chmod +x "$case3/fakebin/gh-axi"
+  # Also override gh pr view --json state,body inside fakebin/gh when fail-close-read is present.
+  sed -i.bak 's/"\*state,body\*")/"\*state,body\*") if [ -f "'"$case3"'\/fail-close-read" ]; then exit 1; fi;/' "$case3/fakebin/gh" 2>/dev/null || true
+  : > "$case3/fail-close-read"
+  # Replace home/data/backlog.md temporarily with a directory symlink? Simpler: make gh pr view --json state,body fail via wrapper!
+  mv "$case3/fakebin/gh" "$case3/fakebin/gh.orig"
+  cat > "$case3/fakebin/gh" <<SH
+#!/usr/bin/env bash
+if [ "\${1:-} \${2:-}" = "pr view" ] && [[ " \$* " == *" body,state "* ]]; then
+  if [ -f "$case3/fail-close-read" ]; then
+    echo "transient pr body read error" >&2
+    exit 1
+  fi
+  printf 'MERGED\n<!-- firstmate-backlog-closes:begin -->\nCloses-backlog-item: extra-item-44\n<!-- firstmate-backlog-closes:end -->\n'
+  exit 0
+fi
+exec "$case3/fakebin/gh.orig" "\$@"
+SH
+  chmod +x "$case3/fakebin/gh"
+
+  rc=0
+  stack_run_merge "$case3" task-a3 https://github.com/example/repo/pull/44 --squash \
+    > "$case3/stdout" 2> "$case3/stderr" || rc=$?
+  [ "$rc" -ne 0 ] || fail "failed fm-pr-close-items.sh must cause fm-pr-merge.sh to exit nonzero and retain journal"
+  assert_present "$case3/state/.stacked-restack-example-repo-44.json" \
+    "failed fm-pr-close-items.sh must retain restack journal for retry"
+
+  rm -f "$case3/fail-close-read"
+  rc=0
+  stack_run_merge "$case3" task-a3 https://github.com/example/repo/pull/44 --squash \
+    > "$case3/stdout2" 2> "$case3/stderr2" || rc=$?
+  expect_code 0 "$rc" "replay after transient fm-pr-close-items.sh failure failed: $(cat "$case3/stderr2")"
+  assert_absent "$case3/state/.stacked-restack-example-repo-44.json" \
+    "successful close replay must unlink restack journal"
+  assert_contains "$(FM_HOME="$case3/home" FM_CONFIG_OVERRIDE="$case3/home/config" FM_STATE_OVERRIDE="$case3/state" FM_ROOT_OVERRIDE="$ROOT" "$ROOT/bin/fm-tasks-axi.sh" show extra-item-44 --full)" \
+    "state: done" "replay must close extra-item-44 to done"
+
+  # 4. Same-run parent push interleaving: in A <- B <- C, if another actor pushes B right after B's pr edit (same run, before C is restacked),
+  #    C revalidates B live and settles to manual instead of restacking onto B's stale SHA.
+  local case4 origin4 seed4 proj4 wt4 a4_tip b4_tip c4_tip main4_sha
+  case4=$(make_case stack-samerun-b-moved)
+  rm -f "$case4/fakebin/git"
+  stack_init_repo "$case4"
+  origin4="$case4/origin.git"; seed4="$case4/seed"; proj4="$case4/project"; wt4="$case4/wt"
+  git -C "$seed4" checkout -q -b fm/sr-a main
+  printf 'a4\n' > "$seed4/a4.txt"; git -C "$seed4" add a4.txt; git -C "$seed4" commit -qm "A4"
+  git -C "$seed4" push -q -u origin fm/sr-a
+  a4_tip=$(git -C "$seed4" rev-parse HEAD)
+  git -C "$seed4" checkout -q -b fm/sr-b fm/sr-a
+  printf 'b4\n' > "$seed4/b4.txt"; git -C "$seed4" add b4.txt; git -C "$seed4" commit -qm "B4"
+  git -C "$seed4" push -q -u origin fm/sr-b
+  b4_tip=$(git -C "$seed4" rev-parse HEAD)
+  git -C "$seed4" checkout -q -b fm/sr-c fm/sr-b
+  printf 'c4\n' > "$seed4/c4.txt"; git -C "$seed4" add c4.txt; git -C "$seed4" commit -qm "C4"
+  git -C "$seed4" push -q -u origin fm/sr-c
+  c4_tip=$(git -C "$seed4" rev-parse HEAD)
+  main4_sha=$(git -C "$origin4" rev-parse refs/heads/main)
+  git clone -q -b fm/sr-a "$origin4" "$wt4"
+  fm_write_meta "$case4/state/task-a4.meta" \
+    "window=fm-task-a4" "worktree=$wt4" "project=$proj4" "kind=ship" \
+    "model=gpt-5.1-codex" "branch=fm/sr-a" "mode=direct-PR"
+  printf '%s\n' "$main4_sha" > "$case4/github-base"
+  printf '%s\n' "$a4_tip" > "$case4/github-head"
+  stack_install_gh_mock "$case4"
+  stack_write_pr_json "$case4" 46 https://github.com/example/repo/pull/46 OPEN fm/sr-a "$a4_tip" main "$main4_sha" false example repo
+  stack_write_pr_json "$case4" 47 https://github.com/example/repo/pull/47 OPEN fm/sr-b "$b4_tip" fm/sr-a "$a4_tip" false example repo
+  stack_write_pr_json "$case4" 48 https://github.com/example/repo/pull/48 OPEN fm/sr-c "$c4_tip" fm/sr-b "$b4_tip" false example repo
+
+  cat > "$case4/push-b-samerun-hook.sh" <<SH
+#!/usr/bin/env bash
+if [ "\${1:-}" = "47" ]; then
+  git -C "$seed4" fetch -q origin fm/sr-b
+  git -C "$seed4" checkout -q -B fm/sr-b FETCH_HEAD
+  printf 'b4-concurrent\n' > "$seed4/b4-extra.txt"
+  git -C "$seed4" add b4-extra.txt
+  git -C "$seed4" commit -qm "concurrent push to B mid-run"
+  git -C "$seed4" push -q origin fm/sr-b
+  new_b=\$(git -C "$seed4" rev-parse HEAD)
+  "$JQ_BIN" --arg sha "\$new_b" '.headRefOid = \$sha' "$case4/prs/47.json" > "$case4/prs/47.json.tmp" && mv "$case4/prs/47.json.tmp" "$case4/prs/47.json"
+fi
+exit 0
+SH
+  chmod +x "$case4/push-b-samerun-hook.sh"
+
+  rc=0
+  FM_TEST_STACK_EDIT_HOOK="$case4/push-b-samerun-hook.sh" \
+    stack_run_merge "$case4" task-a4 https://github.com/example/repo/pull/46 --squash \
+    > "$case4/stdout" 2> "$case4/stderr" || rc=$?
+  expect_code 0 "$rc" "same-run parent B push must settle C to manual cleanly: $(cat "$case4/stderr")"
+  assert_equals "$c4_tip" "$(git -C "$origin4" rev-parse refs/heads/fm/sr-c)" \
+    "same-run parent B push must NOT overwrite C onto B's superseded SHA"
+  assert_grep "stacked-child-restack:" "$case4/stderr" "C must emit manual stacked-child-restack diagnostic"
+  [ -n "$(git -C "$proj4" for-each-ref --contains "$c4_tip" --format='%(refname)' refs/fm/custody/)" ] \
+    || fail "C's pre-restack tip must stay held in refs/fm/custody/"
+  pass "finalize_restacked_child_meta write-fail replay, close-items failure retention, same-run parent push revalidation, and unlinked .meta safety work"
 }
 
 test_stacked_3_level_crash_after_b_completion_concurrent_push_marks_c_manual() {

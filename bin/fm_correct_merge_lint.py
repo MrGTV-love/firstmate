@@ -27,6 +27,7 @@ def _classify_heredoc_consumer(command_text: str) -> str:
     """Return 'shell', 'python', or 'data' for the command pipeline consuming a heredoc."""
     try:
         lex = shlex.shlex(command_text, posix=True, punctuation_chars=";&|()")
+        lex.whitespace = " \t\r"
         lex.whitespace_split = False
         lex.commenters = "#"
         raw_tokens = list(lex)
@@ -302,6 +303,7 @@ def _shell_line_invokes_gh_pr_merge(command_text: str, _depth: int = 0) -> bool:
             return True
     try:
         lex = shlex.shlex(command_text, posix=True, punctuation_chars=";&|()")
+        lex.whitespace = " \t\r"
         lex.whitespace_split = False
         lex.commenters = "#"
         raw_tokens = list(lex)
@@ -550,7 +552,6 @@ def check_no_direct_gh_pr_merge(
         heredoc_mode = "skip"
         heredoc_py_lines: list[str] = []
         heredoc_py_offset = 0
-        in_quote: str | None = None
         while i < len(lines):
             raw_line = lines[i]
             start_lineno = i + 1
@@ -584,57 +585,52 @@ def check_no_direct_gh_pr_merge(
                     i += 1
                     continue
                 # heredoc_mode == "shell": fall through and scan body line as shell command!
-            if in_quote is not None:
-                k = 0
-                while k < len(raw_line):
-                    if in_quote == '"' and raw_line[k] == "\\" and k + 1 < len(raw_line):
-                        k += 2
-                        continue
-                    if raw_line[k] == in_quote:
-                        in_quote = None
-                        raw_line = raw_line[k + 1:]
-                        break
-                    k += 1
-                if in_quote is not None:
-                    i += 1
-                    continue
+
+            def _scan_uncommented(text: str) -> tuple[str | None, str]:
+                qs: str | None = None
+                out_ch: list[str] = []
+                pos_k = 0
+                while pos_k < len(text):
+                    c_k = text[pos_k]
+                    if qs is None:
+                        if c_k == "\\" and pos_k + 1 < len(text):
+                            out_ch.append(text[pos_k:pos_k + 2])
+                            pos_k += 2
+                            continue
+                        if c_k == "#" and (pos_k == 0 or text[pos_k - 1].isspace()):
+                            break
+                        if c_k in ("'", '"'):
+                            qs = c_k
+                        out_ch.append(c_k)
+                    else:
+                        if qs == '"' and c_k == "\\" and pos_k + 1 < len(text):
+                            out_ch.append(text[pos_k:pos_k + 2])
+                            pos_k += 2
+                            continue
+                        if c_k == qs:
+                            qs = None
+                        out_ch.append(c_k)
+                    pos_k += 1
+                return qs, "".join(out_ch)
 
             buf = raw_line
             line_span = {start_lineno}
-            while buf.rstrip().endswith("\\") and (i + 1) < len(lines):
-                buf = buf.rstrip()[:-1] + " " + lines[i + 1]
-                i += 1
-                line_span.add(i + 1)
             i += 1
-
-            # Track unclosed quote or heredoc opener on `buf` so subsequent literal body lines are not scanned as commands.
-            q_state: str | None = None
-            scan_chars: list[str] = []
-            k = 0
-            while k < len(buf):
-                ch = buf[k]
-                if q_state is None:
-                    if ch == "\\" and k + 1 < len(buf):
-                        scan_chars.append(buf[k:k + 2])
-                        k += 2
-                        continue
-                    if ch == "#" and (k == 0 or buf[k - 1].isspace()):
-                        break
-                    if ch in ("'", '"'):
-                        q_state = ch
-                    scan_chars.append(ch)
+            while i < len(lines):
+                q_open, _ = _scan_uncommented(buf)
+                if q_open is not None:
+                    buf = buf + "\n" + lines[i]
+                    line_span.add(i + 1)
+                    i += 1
+                elif buf.rstrip().endswith("\\"):
+                    buf = buf.rstrip()[:-1] + " " + lines[i]
+                    line_span.add(i + 1)
+                    i += 1
                 else:
-                    if q_state == '"' and ch == "\\" and k + 1 < len(buf):
-                        scan_chars.append(buf[k:k + 2])
-                        k += 2
-                        continue
-                    if ch == q_state:
-                        q_state = None
-                    scan_chars.append(ch)
-                k += 1
-            in_quote = q_state
-            uncommented = "".join(scan_chars)
-            if in_quote is None and heredoc_end is None:
+                    break
+
+            q_state, uncommented = _scan_uncommented(buf)
+            if q_state is None and heredoc_end is None:
                 m_hd = _HEREDOC_START_RE.search(uncommented)
                 if m_hd:
                     # Ensure `<<` is not `<<<` here-string.

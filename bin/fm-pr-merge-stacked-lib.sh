@@ -466,8 +466,11 @@ EOF
 
       case "$close_rc" in
         0|3) ;;
-        *) printf 'actionable: the merge of %s stands, but its close step failed with status %s, so the backlog items it names may be left open; retry: %s\n' \
-             "$URL" "$close_rc" "${close_call[*]+"${close_call[*]}"}" >&2 ;;
+        *)
+          printf 'actionable: the merge of %s stands, but its close step failed with status %s, so the backlog items it names may be left open; retry: %s\n' \
+            "$URL" "$close_rc" "${close_call[*]+"${close_call[*]}"}" >&2
+          return 1
+          ;;
       esac
     fi
     python3 "$SCRIPT_DIR/fm_pr_merge_stacked.py" mark-post-merge "$jpath" close_items_done || return 1

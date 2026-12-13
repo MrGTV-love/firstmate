@@ -418,9 +418,36 @@ SH
   python3 "$LINT" --root "$repo" --base main >/dev/null 2>&1 || rc=$?
   [ "$rc" -eq 1 ] || fail "expected exit 1 on unquoted heredoc command substitution"
 
+  # Multiline bash -c '...' and multiline double-quoted "$(...)" must fail closed (exit 1).
+  cat >"$repo/bin/helper.sh" <<'SH'
+#!/usr/bin/env bash
+bash -c '
+echo before
+gh pr merge 123 --squash
+'
+SH
+  rc=0
+  python3 "$LINT" --root "$repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on multiline bash -c '... gh pr merge ...'"
+
+  cat >"$repo/bin/helper.sh" <<'SH'
+#!/usr/bin/env bash
+msg="line 1
+$(gh-axi pr merge 123 --squash)
+line 3"
+echo "$msg"
+SH
+  rc=0
+  python3 "$LINT" --root "$repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 on multiline double-quoted command substitution"
+
   cat >"$repo/bin/helper.sh" <<'SH'
 #!/usr/bin/env bash
 # gh pr merge 123 --squash
+msg='multiline literal prose:
+gh pr merge 123 --squash
+is never executed'
+printf '%s\n' "$msg"
 # command gh-axi pr merge 1
 cat <<'EOF'
 Never run:

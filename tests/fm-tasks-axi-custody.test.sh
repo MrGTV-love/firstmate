@@ -16,8 +16,10 @@ BASE_PATH=${FM_TEST_BASE_PATH:-/usr/bin:/bin:/usr/sbin:/sbin}
 unset TASKS_AXI_FILE TASKS_AXI_BACKEND FM_HOME FM_ROOT_OVERRIDE \
   FM_DATA_OVERRIDE FM_STATE_OVERRIDE FM_CONFIG_OVERRIDE FM_PROJECTS_OVERRIDE
 
-HAVE_TASKS_AXI=0
-command -v tasks-axi >/dev/null 2>&1 && HAVE_TASKS_AXI=1
+if ! command -v tasks-axi >/dev/null 2>&1; then
+  echo "error: tasks-axi binary is required for mandatory custody suite" >&2
+  exit 1
+fi
 
 empty_backlog() {  # <path>
   printf '## In flight\n\n## Queued\n\n## Done\n' > "$1"
@@ -623,6 +625,12 @@ test_implicit_home_refuses_dev_checkout_and_linked_worktree() {
     FM_ROOT_OVERRIDE="$dir/repo" "$WRAPPER" add primary-1 "single-home ok" 2>&1); rc=$?
   expect_code 0 "$rc" "single-home primary git checkout with unset FM_HOME failed: $out"
   assert_grep "primary-1" "$dir/repo/data/backlog.md" "single-home primary git checkout must still write its backlog"
+
+  # Missing tasks-axi binary must fail closed (exit 1) rather than skipping with exit 0.
+  local no_tx_out no_tx_rc=0
+  no_tx_out=$(PATH="$BASE_PATH" /bin/bash "${BASH_SOURCE[0]}" test_implicit_home_refuses_dev_checkout_and_linked_worktree 2>&1) || no_tx_rc=$?
+  expect_code 1 "$no_tx_rc" "custody suite without tasks-axi on PATH must fail closed (got: $no_tx_out)"
+  assert_not_contains "$no_tx_out" "skip:" "custody suite without tasks-axi must never emit skip:"
   pass "fm-tasks-axi.sh refuses unset FM_HOME in .fm-dev-checkout and linked worktrees while keeping single-home checkouts working"
 }
 
@@ -631,16 +639,12 @@ if [ "$#" -gt 0 ]; then
   exit 0
 fi
 
-if [ "$HAVE_TASKS_AXI" = 1 ]; then
-  test_start_refuses_missing_empty_malformed_missing_field_wrong_kind_and_symlink_meta
-  test_reopen_refuses_live_meta_and_backlog_close
-  test_direct_done_close_refuses_regular_and_symlink_meta
-  test_update_edit_refuses_state_status_and_unsafe_kind_mutations
-  test_captain_hold_unmodified_preserves_in_flight_and_meta_rows
-  test_bootstrap_refuses_invalid_meta_and_invalid_backlog_close_markers
-  test_bootstrap_converges_all_four_crash_windows_idempotently
-  test_legacy_pre_spawn_gen_teardown_migration_and_interrupted_stamp
-  test_implicit_home_refuses_dev_checkout_and_linked_worktree
-else
-  echo "skip: tasks-axi not found; custody cases not run"
-fi
+test_start_refuses_missing_empty_malformed_missing_field_wrong_kind_and_symlink_meta
+test_reopen_refuses_live_meta_and_backlog_close
+test_direct_done_close_refuses_regular_and_symlink_meta
+test_update_edit_refuses_state_status_and_unsafe_kind_mutations
+test_captain_hold_unmodified_preserves_in_flight_and_meta_rows
+test_bootstrap_refuses_invalid_meta_and_invalid_backlog_close_markers
+test_bootstrap_converges_all_four_crash_windows_idempotently
+test_legacy_pre_spawn_gen_teardown_migration_and_interrupted_stamp
+test_implicit_home_refuses_dev_checkout_and_linked_worktree

@@ -489,6 +489,36 @@ def cmd_restack_step(argv: list[str]) -> int:
         snap = matches[0]
         p_key = str(snap["parent_pr"])
 
+        def revalidate_ready_parent(parent_k: str) -> tuple[str, str]:
+            if int(parent_k) == pr_num:
+                return ("ok", "")
+            p_node = descendants.get(parent_k)
+            if not isinstance(p_node, dict) or parent_k not in ready_parents:
+                return ("moved", f"parent PR #{parent_k} is no longer ready")
+            p_info = probe_pr(p_node["url"])
+            p_sha = probe_remote_branch(repo, v_push_url, p_node["branch"])
+            if p_info is None or not p_sha:
+                return ("retry", f"could not revalidate live parent PR #{parent_k}")
+            p_state = (p_info.get("state") or "").upper()
+            p_base = p_info.get("baseRefName") or ""
+            exp_p_base = p_node.get("active_intended_base") or ""
+            exp_p_sha = ready_parents[parent_k]["new_sha"]
+            if p_state != "OPEN" or p_base != exp_p_base or p_sha != exp_p_sha:
+                ready_parents.pop(parent_k, None)
+                with open(ready_file, "w", encoding="utf-8") as rfh:
+                    json.dump(rstate, rfh)
+                return ("moved", f"parent PR #{parent_k} moved, retargeted, or closed after restack")
+            return ("ok", "")
+
+        pst, perr = revalidate_ready_parent(p_key)
+        if pst == "retry":
+            print(f"error: {node['url']}: {perr}", file=sys.stderr)
+            return 1
+        if pst != "ok":
+            mark_manual(node, perr)
+            progress = True
+            continue
+
         # Cross-repository fork child: retarget depth-1 base if needed, never push.
         if snap.get("cross_repo") or live_cross:
             if int(snap["parent_pr"]) == pr_num:
@@ -597,7 +627,15 @@ def cmd_restack_step(argv: list[str]) -> int:
         node["active_intended_base"] = snap["intended_base"]
         atomic_save(jpath, journal)
 
-        # Checkpoint 1: re-verify live PR state & base immediately before push.
+        # Checkpoint 1: re-verify live child PR state & base AND live parent tip immediately before push.
+        pst1, perr1 = revalidate_ready_parent(p_key)
+        if pst1 == "retry":
+            print(f"error: {node['url']}: {perr1}", file=sys.stderr)
+            return 1
+        if pst1 != "ok":
+            mark_manual(node, perr1)
+            progress = True
+            continue
         p1 = probe_pr(node["url"])
         if (p1 is None or (p1.get("state") or "").upper() != "OPEN"
                 or bool(p1.get("isCrossRepository"))
