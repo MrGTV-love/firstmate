@@ -398,22 +398,31 @@ for entry in guards:
 
 if retired_path and os.path.isfile(retired_path):
     try:
-        with open(retired_path, "r", encoding="utf-8") as fh:
+        with open(retired_path, "r", encoding="utf-8-sig") as fh:
             retired_rows = json.load(fh)
-    except (OSError, ValueError):
-        retired_rows = []
+    except (OSError, ValueError) as exc:
+        sys.stderr.write(f"error: retired guard registry is unreadable or invalid JSON ({retired_path}): {exc}\n")
+        sys.exit(2)
     if isinstance(retired_rows, dict):
         retired_iter = list(retired_rows.values())
     elif isinstance(retired_rows, list):
         retired_iter = retired_rows
     else:
-        retired_iter = []
+        sys.stderr.write(f"error: retired guard registry must be a JSON array or object ({retired_path})\n")
+        sys.exit(2)
+    seen_rids = set()
     for row in retired_iter:
         if not isinstance(row, dict):
             continue
-        rid = jq_str(row.get("id"))
-        if not rid:
+        raw_id = row.get("id")
+        if raw_id is None or raw_id is False or raw_id == "":
             continue
+        rid = jq_str(raw_id)
+        if not isinstance(raw_id, str):
+            add_v("R1", rid, "retired id must be a string")
+        if rid in seen_rids:
+            add_v("R1", rid, "duplicate retired guard id")
+        seen_rids.add(rid)
         # Match jq (.why // .reason // ""): only null/false fall through to .reason (0 stays "0").
         why_raw = row.get("why")
         reason = jq_str(why_raw) if (why_raw is not None and why_raw is not False) else jq_str(row.get("reason"))

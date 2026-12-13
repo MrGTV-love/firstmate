@@ -1038,4 +1038,27 @@ printf '%s\n' "$out" | grep -q '^VIOLATION R9 gguard: exemption has no case' || 
 printf '%s\n' "$out" | grep -q 'gone-zero: retired entry has no reason' && fail "retired why:0 must count as non-empty reason like jq //: $out"
 pass "R2 rejects cross-line backticks, R9 rejects empty exemption case, and retired why:0 matches jq //"
 
+# Malformed retired.json must fail closed; UTF-8 BOM and duplicate retired ids must be checked.
+RET_BAD=$(fixture "$TMP/ret_bad")
+printf '{bad json\n' >"$RET_BAD/docs/guards/retired.json"
+out=$("$LINT" --root "$RET_BAD" --mode enforce 2>&1) && fail "malformed retired.json must fail closed"
+printf '%s\n' "$out" | grep -q "retired guard registry is unreadable or invalid JSON" || fail "expected retired.json load error, got: $out"
+RET_BOM=$(fixture "$TMP/ret_bom")
+python3 - "$RET_BOM/docs/guards/retired.json" <<'PY'
+import pathlib, sys
+pathlib.Path(sys.argv[1]).write_bytes(b'\xef\xbb\xbf[{"id":"bom-ret","why":"retired","retirement_test":"tests/missing-bom.sh"}]\n')
+PY
+out=$("$LINT" --root "$RET_BOM" --mode enforce 2>&1) && fail "BOM retired.json with missing test must fail R7"
+printf '%s\n' "$out" | grep -q "^VIOLATION R7 bom-ret" || fail "expected R7 for BOM retired.json, got: $out"
+RET_DUP=$(fixture "$TMP/ret_dup")
+cat >"$RET_DUP/docs/guards/retired.json" <<'JSON'
+[
+  {"id":"dup-ret","why":"a","retirement_test":"tests/gguard.test.sh"},
+  {"id":"dup-ret","why":"b","retirement_test":"tests/gguard.test.sh"}
+]
+JSON
+out=$("$LINT" --root "$RET_DUP" --mode enforce 2>&1) && fail "duplicate retired id must fail R1"
+printf '%s\n' "$out" | grep -q "^VIOLATION R1 dup-ret.*duplicate retired guard id" || fail "expected R1 duplicate retired id, got: $out"
+pass "retired.json fails closed on malformed input, parses UTF-8 BOM, and refuses duplicate retired ids"
+
 printf 'ok - fm-guard-lint\n'
