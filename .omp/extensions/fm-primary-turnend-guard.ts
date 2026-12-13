@@ -620,12 +620,16 @@ export default function (pi: ExtensionAPI) {
     );
   }
 
+  let supervisorBootstrapped = false;
+
   pi.on?.("session_start", (_event, ctx) => {
     const sid = sessionIdFromContext(ctx);
     if (sid) latestSessionId = sid;
     sessionStarts += 1;
+    const startIsSupervisor = isSupervisorPosture(root, fmHome, state, latestSessionId);
+    supervisorBootstrapped = startIsSupervisor;
     const startPosture = resolveFirstmatePosture(root, fmHome, state, latestSessionId);
-    if (startPosture.posture === "inert" && !isSupervisorPosture(root, fmHome, state, latestSessionId)) {
+    if (startPosture.posture === "inert" && !startIsSupervisor) {
       sessionstartGeneration = null;
       return;
     }
@@ -638,15 +642,26 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on?.("before_agent_start", async (_event, ctx) => {
-    const generation = sessionstartGeneration;
+    const sid = sessionIdFromContext(ctx);
+    if (sid) latestSessionId = sid;
+    const nowSupervisor = isSupervisorPosture(root, fmHome, state, latestSessionId);
+    if (!nowSupervisor) {
+      supervisorBootstrapped = false;
+    }
+    let generation = sessionstartGeneration;
+    if (nowSupervisor && !supervisorBootstrapped && (!generation || generation.delivered)) {
+      registerSessionstartExitListener();
+      generation = createSessionstartGeneration("startup", latestSessionId);
+      sessionstartGeneration = generation;
+    }
     if (!generation) {
       markLoaded();
       return undefined;
     }
     const message = await claimSessionstartMessage(generation, ctx);
-    // The session-start hook has just claimed the lock for this process, so
-    // this is the first point where a lock that was foreign or absent at load
-    // time can be recorded under the live session.
+    if (nowSupervisor && message) {
+      supervisorBootstrapped = true;
+    }
     markLoaded();
     return message ? { message } : undefined;
   });

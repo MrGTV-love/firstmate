@@ -583,6 +583,8 @@ export default function (pi: ExtensionAPI) {
   };
   registerSessionstartExitListener();
 
+  let supervisorBootstrapped = false;
+
   pi.on?.("session_start", (event, ctx) => {
     const sid = sessionIdFromContext(ctx);
     if (sid) latestSessionId = sid;
@@ -591,8 +593,10 @@ export default function (pi: ExtensionAPI) {
       ? startupRebuildSource(ctx) ?? "startup"
       : { new: "clear", resume: "resume", fork: "fork" }[reason];
     markLoaded();
+    const startIsSupervisor = isSupervisorPosture(root, fmHome, state, latestSessionId);
+    supervisorBootstrapped = startIsSupervisor;
     const startPosture = resolveFirstmatePosture(root, fmHome, state, latestSessionId);
-    if (!source || Boolean(process.env.FM_TASK_ID) || (startPosture.posture === "inert" && !isSupervisorPosture(root, fmHome, state, latestSessionId))) {
+    if (!source || Boolean(process.env.FM_TASK_ID) || (startPosture.posture === "inert" && !startIsSupervisor)) {
       sessionstartGeneration = null;
       return;
     }
@@ -604,9 +608,24 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on?.("before_agent_start", async (_event, ctx) => {
-    const generation = sessionstartGeneration;
+    const sid = sessionIdFromContext(ctx);
+    if (sid) latestSessionId = sid;
+    const nowSupervisor = !process.env.FM_TASK_ID && isSupervisorPosture(root, fmHome, state, latestSessionId);
+    if (!nowSupervisor) {
+      supervisorBootstrapped = false;
+    }
+    let generation = sessionstartGeneration;
+    if (nowSupervisor && !supervisorBootstrapped && (!generation || generation.delivered)) {
+      registerSessionstartExitListener();
+      generation = createSessionstartGeneration("startup", latestSessionId);
+      sessionstartGeneration = generation;
+    }
     if (!generation) return;
     const message = await claimSessionstartMessage(generation, ctx);
+    if (nowSupervisor && message) {
+      supervisorBootstrapped = true;
+    }
+    markLoaded();
     return message ? { message } : undefined;
   });
 

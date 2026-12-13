@@ -122,7 +122,11 @@ if ! declare -F fm_resolve_posture >/dev/null 2>&1 \
 fi
 
 if declare -F fm_resolve_posture >/dev/null 2>&1; then
+  _FM_ORIG_HOME=$FM_HOME
   fm_resolve_posture "$FM_ROOT" "$FM_HOME" "$STATE" "$HOOK_SESSION_ID"
+  if [ "$FM_POSTURE_EFFECTIVE_HOME" != "$_FM_ORIG_HOME" ]; then
+    unset FM_STATE_OVERRIDE FM_CONFIG_OVERRIDE
+  fi
   FM_HOME=$FM_POSTURE_EFFECTIVE_HOME
   STATE=$FM_POSTURE_EFFECTIVE_STATE
   COMPLETION_FILE="$STATE/.session-start-complete"

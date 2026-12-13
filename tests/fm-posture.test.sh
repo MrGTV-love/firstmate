@@ -135,7 +135,7 @@ JS
 test_env_and_midsession_overrides_isolate_sibling_sessions() {
   local home="$TMP_ROOT/session-iso" fake_bin="$TMP_ROOT/fake-bin" out_a out_b pid_file
   make_checkout "$home" 1; clean_posture_env "$POSTURE_CLI" set repair-slot --root "$home" >/dev/null
-  mkdir -p "$fake_bin"; ln -s /bin/bash "$fake_bin/claude"; ln -s /bin/bash "$fake_bin/agy"; ln -s /bin/bash "$fake_bin/omp"
+  mkdir -p "$fake_bin" "$TMP_ROOT/pi"; ln -s /bin/bash "$fake_bin/claude"; ln -s /bin/bash "$fake_bin/agy"; ln -s /bin/bash "$fake_bin/omp"; ln -s /bin/bash "$fake_bin/pi"
   assert_equals "direct-dev" "$(clean_posture_env FM_POSTURE=direct-dev "$POSTURE_CLI" get --root "$home")" "FM_POSTURE=direct-dev overrides root-config repair-slot"
   assert_equals "supervisor" "$(clean_posture_env FM_POSTURE=supervisor "$POSTURE_CLI" get --root "$home")" "FM_POSTURE=supervisor overrides root-config repair-slot"
   assert_equals "inert" "$(clean_posture_env FM_TASK_ID=ship-1 FM_POSTURE=direct-dev "$POSTURE_CLI" get --root "$home")" "FM_TASK_ID worker always resolves inert"
@@ -167,6 +167,37 @@ test_env_and_midsession_overrides_isolate_sibling_sessions() {
   . "$POSTURE_LIB"; FM_RESOLVED_POSTURE=; fm_resolve_posture "$home" "$home" "$home/state" ""
   assert_equals "repair-slot" "$FM_RESOLVED_POSTURE" "mismatched lstart PID override must be rejected"
   assert_absent "$pid_file" "mismatched lstart PID override file must be unlinked lazily"
+
+  # 5. Nested independent harness boundary: Claude(supervisor) -> Pi(FM_POSTURE=direct-dev) and Pi(supervisor) -> Claude(FM_POSTURE=direct-dev).
+  cat > "$TMP_ROOT/pi/nested-check.mjs" <<'JS'
+import { pathToFileURL } from "node:url";
+const [root, home] = process.argv.slice(2);
+const mod = await import(pathToFileURL(`${root}/.pi/extensions/lib/fm-operational-input.ts`).href);
+process.stdout.write(mod.resolveFirstmatePosture(home, home).posture);
+JS
+  # shellcheck disable=SC2016
+  out_a=$(clean_posture_env "$fake_bin/claude" -c '
+    export CLAUDE_PID="$$" CLAUDE_CODE_SESSION_ID="claude-outer"
+    "$1" session supervisor --root "$2" >/dev/null || exit 1
+    sh_child=$(FM_POSTURE=direct-dev "$3/pi" -c "\"\$1\" get --root \"\$2\" && \"\$1\" session clear --root \"\$2\" >/dev/null && \"\$1\" get --root \"\$2\"; :" _ "$1" "$2")
+    ts_child=$(FM_POSTURE=direct-dev node "$4" "$5" "$2")
+    parent_after=$("$1" get --root "$2")
+    "$1" session clear --root "$2" >/dev/null || exit 1
+    printf "sh=%s ts=%s parent=%s\n" "${sh_child//$'\''\n'\''/,}" "$ts_child" "$parent_after"
+    :
+  ' _ "$POSTURE_CLI" "$home" "$fake_bin" "$TMP_ROOT/pi/nested-check.mjs" "$ROOT")
+  assert_equals "sh=direct-dev,direct-dev ts=direct-dev parent=supervisor" "$out_a" "nested Pi under Claude neither inherits nor clears parent Claude supervisor override"
+  # shellcheck disable=SC2016
+  out_b=$(clean_posture_env "$fake_bin/pi" -c '
+    export PI_TERMINAL_OWNER_PID="$$" PI_SESSION_ID="pi-outer"
+    "$1" session supervisor --root "$2" >/dev/null || exit 1
+    sh_child=$(FM_POSTURE=direct-dev "$3/claude" -c "\"\$1\" get --root \"\$2\" && \"\$1\" session clear --root \"\$2\" >/dev/null && \"\$1\" get --root \"\$2\"; :" _ "$1" "$2")
+    parent_after=$("$1" get --root "$2")
+    "$1" session clear --root "$2" >/dev/null || exit 1
+    printf "sh=%s parent=%s\n" "${sh_child//$'\''\n'\''/,}" "$parent_after"
+    :
+  ' _ "$POSTURE_CLI" "$home" "$fake_bin")
+  assert_equals "sh=direct-dev,direct-dev parent=supervisor" "$out_b" "nested Claude under Pi neither inherits nor clears parent Pi supervisor override"
   pass "fm-posture: env overrides, conversation overrides, and PID+lstart overrides isolate sibling sessions"
 }
 test_claude_agy_cursor_hooks_across_modes_and_session_bypasses() {
@@ -354,17 +385,8 @@ test_omp_and_pi_extensions_across_modes_and_midsession_bypasses() {
   setup_mock_pi_node_modules "$repo"
 
   clean_posture_env "$POSTURE_CLI" set repair-slot --root "$repo" >/dev/null
-
-  rc=0
-  out=$(clean_posture_env \
-    NODE_NO_WARNINGS=1 \
-    FM_WATCH_POLL=1 \
-    FM_HOME="$main_home" \
-    FM_CONFIG_OVERRIDE="$main_home/config" \
-    PI_SESSION_ID="omp-conv-1" \
-    REPO="$repo" \
-    POSTURE_CLI="$repo/bin/fm-posture.sh" \
-    node --input-type=module 2>&1 <<'JS'
+  mkdir -p "$TMP_ROOT/omp" "$TMP_ROOT/pi"
+  cat > "$TMP_ROOT/omp/run-omp.mjs" <<'JS'
 import { existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
@@ -442,27 +464,34 @@ if (armRefused?.details?.ok !== false) {
   throw new Error(`fm_watch_arm_omp must return details.ok=false in repair-slot, got: ${JSON.stringify(armRefused)}`);
 }
 
-// 2. Mid-session toggle to supervisor WITHOUT reloading extensions, arming a REAL live watcher child:
+// 2. Mid-session toggle to supervisor from an INITIALLY UNLOCKED session: before_agent_start runs real fm-session-start.sh, acquires state/.lock, and delivers supervisor digest:
+if (existsSync(`${repo}/state/.lock`)) throw new Error("omp started with pre-existing lock before supervisor switch");
 const setSup = spawnSync(process.env.POSTURE_CLI, ["session", "supervisor", "--root", repo, "--session-id", "omp-conv-1"], { encoding: "utf8" });
 if (setSup.status !== 0) throw new Error(`session supervisor failed: ${setSup.stderr}`);
-
+const { readdirSync, readFileSync, statSync, unlinkSync } = await import("node:fs");
+let supBootstrapMsg = "";
+for (const h of handlers.get("before_agent_start") ?? []) {
+  const res = await h({ type: "before_agent_start" }, ctx);
+  if (res?.message?.content) supBootstrapMsg = String(res.message.content);
+}
+if (!supBootstrapMsg.includes("FIRSTMATE_OP: v1 session-start:") || !supBootstrapMsg.includes("SESSION START")) {
+  throw new Error(`omp mid-session supervisor switch did not deliver supervisor digest: ${supBootstrapMsg}`);
+}
+if (!existsSync(`${repo}/state/.lock`) || readFileSync(`${repo}/state/.lock`, "utf8").trim() !== String(process.pid)) {
+  throw new Error(`omp mid-session supervisor switch did not acquire real state/.lock for pid ${process.pid}`);
+}
 let blockedTool = false;
 for (const h of handlers.get("tool_call") ?? []) {
   const res = await h({ type: "tool_call", toolName: "bash", input: { command: "bin/fm-watch-arm.sh &" } }, ctx);
   if (res?.block) blockedTool = true;
 }
 if (!blockedTool) throw new Error("mid-session toggle to supervisor did not re-enable omp tool_call seatbelt");
-
 let blockedStop = false;
 for (const h of handlers.get("session_stop") ?? []) {
   const res = await h({ type: "session_stop", stop_hook_active: false }, ctx);
   if (res?.continue && String(res.additionalContext).includes("TURN WOULD END BLIND")) blockedStop = true;
 }
 if (!blockedStop) throw new Error("mid-session toggle to supervisor did not re-enable omp session_stop turn-end guard");
-
-// Own state/.lock and arm the REAL bin/fm-watch-arm.sh -> bin/fm-watch.sh daemon in supervisor posture:
-const { readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } = await import("node:fs");
-writeFileSync(`${repo}/state/.lock`, `${process.pid}\n`);
 const armLive = await armTool.execute("tc-2", {}, undefined, undefined, ctx);
 if (armLive?.details?.ok !== true) throw new Error(`fm_watch_arm_omp failed to arm in supervisor mode: ${JSON.stringify(armLive)}`);
 const ompLifeLog = `${repo}/state/extensions/omp-primary-watch/lifecycle.log`;
@@ -528,7 +557,9 @@ await armTool.execute("tc-4", {}, undefined, undefined, ctx);
 await waitUntilJs(() => { try { process.kill(rearmedOmpPid, 0); return false; } catch { return true; } }, "omp cleanup retire");
 process.exit(0);
 JS
-  ) || rc=$?
+  ln -sf "$(command -v node)" "$TMP_ROOT/omp/omp"; ln -sf "$(command -v node)" "$TMP_ROOT/pi/pi"
+  rc=0
+  out=$(clean_posture_env NODE_NO_WARNINGS=1 FM_WATCH_POLL=1 FM_HOME="$main_home" FM_CONFIG_OVERRIDE="$main_home/config" PI_SESSION_ID="omp-conv-1" REPO="$repo" POSTURE_CLI="$repo/bin/fm-posture.sh" "$TMP_ROOT/omp/omp" "$TMP_ROOT/omp/run-omp.mjs" 2>&1) || rc=$?
   expect_code 0 "$rc" "omp extensions across repair-slot, supervisor, and direct-dev mid-session toggles: $out"
 
   # 4. Pi extensions (fm-primary-turnend-guard.ts + fm-primary-pi-watch.ts) in isolated pi_repo direct-dev mode:
@@ -537,14 +568,8 @@ JS
   : > "$pi_repo/state/task1.meta"; : > "$pi_repo/config/supervision-host-off"
   cp -RL "$ROOT/.pi" "$pi_repo/.pi"; setup_mock_pi_node_modules "$pi_repo"
   clean_posture_env "$POSTURE_CLI" set direct-dev --root "$pi_repo" >/dev/null
-  rc=0
-  out=$(clean_posture_env \
-    NODE_NO_WARNINGS=1 \
-    FM_WATCH_POLL=1 \
-    FM_HOME="$main_home" \
-    REPO="$pi_repo" \
-    node --input-type=module 2>&1 <<'JS'
-import { existsSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+  cat > "$TMP_ROOT/pi/run-pi.mjs" <<'JS'
+import { existsSync, readdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 const repo = process.env.REPO, handlers = new Map(), tools = new Map(), followUps = [], piRetryTimers = [], origPiTimeout = globalThis.setTimeout;
@@ -603,9 +628,20 @@ for (const badCmd of ['bin/fm-"watch".sh', "bin/fm-'watch'-arm.sh"]) {
   }
   if (!denied) throw new Error(`Pi tool_call allowed quoted watcher command ${badCmd} in direct-dev`);
 }
-writeFileSync(`${repo}/state/.lock`, `${process.pid}\n`);
+if (existsSync(`${repo}/state/.lock`)) throw new Error("Pi started with pre-existing lock before supervisor switch");
 const piSup = spawnSync(`${repo}/bin/fm-posture.sh`, ["session", "supervisor", "--root", repo, "--session-id", "pi-conv-1"], { encoding: "utf8" });
 if (piSup.status !== 0) throw new Error(`Pi session supervisor failed: ${piSup.stderr}`);
+let piBootstrapMsg = "";
+for (const h of handlers.get("before_agent_start") ?? []) {
+  const res = await h({ type: "before_agent_start", prompt: "bootstrap supervisor" }, ctx);
+  if (res?.message?.content) piBootstrapMsg = String(res.message.content);
+}
+if (!piBootstrapMsg.includes("FIRSTMATE_OP: v1 session-start:") || !piBootstrapMsg.includes("SESSION START")) {
+  throw new Error(`Pi mid-session supervisor switch did not deliver supervisor digest: ${piBootstrapMsg}`);
+}
+if (!existsSync(`${repo}/state/.lock`) || readFileSync(`${repo}/state/.lock`, "utf8").trim() !== String(process.pid)) {
+  throw new Error(`Pi mid-session supervisor switch did not acquire real state/.lock for pid ${process.pid}`);
+}
 const piLive = await piArmTool.execute("tc-pi-2", {}, undefined, undefined, ctx);
 if (piLive?.details?.ok !== true) throw new Error(`fm_watch_arm_pi failed to arm in supervisor mode: ${JSON.stringify(piLive)}`);
 const piLifeLog = `${repo}/state/extensions/pi-primary-watch/lifecycle.log`;
@@ -666,7 +702,8 @@ await piArmTool.execute("tc-pi-4", {}, undefined, undefined, ctx);
 await waitUntilPi(() => { try { process.kill(rearmedPiPid, 0); return false; } catch { return true; } }, "Pi cleanup retire");
 process.exit(0);
 JS
-  ) || rc=$?
+  rc=0
+  out=$(clean_posture_env NODE_NO_WARNINGS=1 FM_WATCH_POLL=1 FM_HOME="$main_home" REPO="$pi_repo" "$TMP_ROOT/pi/pi" "$TMP_ROOT/pi/run-pi.mjs" 2>&1) || rc=$?
   expect_code 0 "$rc" "Pi extensions in direct-dev mode: $out"
 
   pass "omp and Pi extensions inject 3-line posture header, stand down watchers/Stop guards, and switch live on mid-session overrides"
@@ -705,6 +742,13 @@ JS
   assert_contains "$shell_json" '"source":"invalid-config"' "invalid config token reports invalid-config"
   out=$(clean_posture_env FM_ROOT_OVERRIDE="$repo" FM_HOME="$repo" "$ROOT/bin/fm-sessionstart-run.sh" <<< '{"source":"startup"}')
   assert_equals "" "$out" "invalid config token stands down SessionStart without hijacking into supervisor"
+  printf 'supervisor\nunknown-trailing-token\n' > "$repo/config/home-posture"
+  parity_check "multi-token-corrupt-config"
+  assert_contains "$shell_json" '"posture":"inert"' "valid token followed by unknown token resolves inert"
+  assert_contains "$shell_json" '"source":"invalid-config"' "multi-token corrupt config reports invalid-config"
+  printf '# leading comment\nrepair-slot # inline comment\n\n' > "$repo/config/home-posture"
+  parity_check "commented-valid-config"
+  assert_contains "$shell_json" '"posture":"repair-slot"' "single valid token with comments resolves repair-slot"
 
   # 3. Symlinked config/home-posture fails safe to inert (invalid-config).
   printf 'direct-dev\n' > "$TMP_ROOT/outside-posture"
@@ -946,12 +990,6 @@ JS
 
   pass "malformed inputs, symlinks, TZ changes, colliding IDs, inert-launch recovery, and shell-vs-TS resolver parity hold"
 }
-
-fm_test_run_cases \
-  test_home_level_policy_lifecycle_and_header \
-  test_leaked_foreign_fm_home_does_not_hijack_repair_checkout_or_linked_worktree \
-  test_env_and_midsession_overrides_isolate_sibling_sessions \
-  test_claude_agy_cursor_hooks_across_modes_and_session_bypasses \
-  test_omp_and_pi_extensions_across_modes_and_midsession_bypasses \
-  test_malformed_inputs_tz_and_shell_ts_parity \
-  -- "$@"
+fm_test_run_cases test_home_level_policy_lifecycle_and_header test_leaked_foreign_fm_home_does_not_hijack_repair_checkout_or_linked_worktree \
+  test_env_and_midsession_overrides_isolate_sibling_sessions test_claude_agy_cursor_hooks_across_modes_and_session_bypasses \
+  test_omp_and_pi_extensions_across_modes_and_midsession_bypasses test_malformed_inputs_tz_and_shell_ts_parity -- "$@"

@@ -105,7 +105,7 @@ finally:
 # config file is absent or blank/comment-only, and 2 when the path exists as a
 # symlink, non-regular/unreadable file, or contains an invalid mode token.
 fm_posture_read_config_file() {  # <file>
-  local file=$1 content='' rc=0 line token
+  local file=$1 content='' rc=0 line token found=''
   FM_POSTURE_CONFIG_VALUE=
   _fm_posture_read_regular_nofollow_to content "$file" || rc=$?
   [ "$rc" -eq 0 ] || return "$rc"
@@ -114,14 +114,18 @@ fm_posture_read_config_file() {  # <file>
     token=${line#"${line%%[![:space:]]*}"}
     token=${token%"${token##*[![:space:]]}"}
     [ -n "$token" ] || continue
-    if fm_posture_is_valid_mode "$token"; then
-      FM_POSTURE_CONFIG_VALUE=$token
-      return 0
+    if [ -n "$found" ] || ! fm_posture_is_valid_mode "$token"; then
+      FM_POSTURE_CONFIG_VALUE=
+      return 2
     fi
-    return 2
+    found=$token
   done <<EOF
 $content
 EOF
+  if [ -n "$found" ]; then
+    FM_POSTURE_CONFIG_VALUE=$found
+    return 0
+  fi
   return 1
 }
 
@@ -186,26 +190,54 @@ fm_posture_pid_birth() {  # <pid>
   printf '%s\n' "$raw"
 }
 
-# Walk up to 16 hops to collect this session's contiguous harness ancestry,
-# extending across forked subshells of the same harness binary so command
-# substitutions inside a harness shell still reach the session anchor pid.
+# Identify normalized harness family from untruncated argv0 + comm (macOS ps truncates comm= to 16 chars).
+_fm_posture_harness_family_to() {  # <out-var> <comm> <args>
+  local _out=$1 _comm=$2 _args=$3 _argv0 _cand _name=''
+  _argv0=${_args%% *}
+  if [ "$FM_HARNESS_IS_CLAUDE" -eq 1 ]; then
+    _name="claude"
+  elif _cand=$(fm_harness_path_name "$_argv0" 2>/dev/null) || _cand=$(fm_harness_path_name "$_comm" 2>/dev/null); then
+    _name=$_cand
+  else
+    _cand=$(basename -- "${_argv0:-$_comm}" | tr '[:upper:]' '[:lower:]')
+    case "$_cand" in
+      *node*|*python*|*bun*)
+        for _h in claude codex opencode grok kimi pi-signed pi omp dsh agy cursor; do
+          case " $_args " in *"/$_h "*|*"/$_h/"*|*" $_h "*) _name=$_h; break ;; esac
+        done
+        ;;
+      *) _name=$_cand ;;
+    esac
+  fi
+  case "$_name" in
+    pi-signed) _name=pi ;;
+    dsh-tui) _name=dsh ;;
+    antigravity) _name=agy ;;
+    cursor-agent) _name=cursor ;;
+  esac
+  printf -v "$_out" '%s' "$_name"
+}
+
+# Walk up to 16 hops to collect this session's contiguous same-harness ancestry,
+# stopping immediately at any different harness binary so nested independent
+# harnesses never inherit or clear an enclosing parent harness's override.
 _fm_posture_harness_pids() {
   _fm_posture_ensure_lock_lib
-  local pid=$$ comm args base first_base='' printed=0
+  local pid=$$ comm args fam='' first_fam='' printed=0
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
     comm=$(fm_session_lock_proc comm "$pid") || break
     args=$(fm_session_lock_proc args "$pid")
     fm_omp_daemon_worker "$args" && break
     if fm_harness_process_matches "$comm" "$args"; then
-      base=$(basename -- "$comm" | tr '[:upper:]' '[:lower:]')
-      if [ -z "$first_base" ]; then
-        first_base=$base
-      elif [ "$FM_HARNESS_IS_CLAUDE" -ne 1 ] && [ "$base" != "$first_base" ]; then
+      _fm_posture_harness_family_to fam "$comm" "$args"
+      if [ -z "$first_fam" ]; then
+        first_fam=$fam
+      elif [ "$fam" != "$first_fam" ]; then
         break
       fi
       printf '%s\n' "$pid"
       printed=1
-    elif [ -n "$first_base" ]; then
+    elif [ -n "$first_fam" ]; then
       break
     fi
     pid=$(fm_session_lock_proc ppid "$pid" | tr -d ' ')
@@ -215,21 +247,36 @@ _fm_posture_harness_pids() {
   [ "$printed" -eq 1 ]
 }
 
-# Collect verified ancestor PIDs ($$, harness ancestry, and up to 16 ppid hops).
+# Collect verified ancestor PIDs within the current session boundary:
+# climbs from $$ up to the outermost PID of this session's contiguous harness
+# chain ($1) and stops there so a nested independent harness never inherits or
+# clears an enclosing parent harness's override.
 fm_posture_ancestor_pids() {  # [<harness-ancestry>]
-  local ancestry=${1:-} out="$$" walk_pid="${PPID:-}" hops=0 next_ppid
-  if [ -n "$ancestry" ]; then
-    out="$out"$'\n'"$ancestry"
+  local ancestry=${1:-} out="$$" walk_pid="${PPID:-}" hops=0 next_ppid boundary='' p
+  while IFS= read -r p; do
+    [ -n "$p" ] && boundary=$p
+  done <<EOF
+$ancestry
+EOF
+  if [ "$boundary" = "$$" ]; then
+    printf '%s\n' "$$"
+    return 0
   fi
   while [ -n "$walk_pid" ] && [ "$hops" -lt 16 ]; do
     case "$walk_pid" in ''|*[!0-9]*|0|1) break ;; esac
     out="$out"$'\n'"$walk_pid"
+    if [ -n "$boundary" ] && [ "$walk_pid" = "$boundary" ]; then
+      break
+    fi
     next_ppid=$(LC_ALL=C ps -o ppid= -p "$walk_pid" 2>/dev/null || true)
     next_ppid=${next_ppid//[[:space:]]/}
     [ -n "$next_ppid" ] && [ "$next_ppid" != "$walk_pid" ] || break
     walk_pid=$next_ppid
     hops=$((hops + 1))
   done
+  if [ -n "$ancestry" ]; then
+    out="$out"$'\n'"$ancestry"
+  fi
   printf '%s\n' "$out"
 }
 
@@ -253,7 +300,7 @@ EOF
 }
 
 _fm_posture_trusted_env_session_id() {  # <ancestry-pids>
-  local ancestry=${1:-} sid owner_pid p
+  local ancestry=${1:-} sid owner_pid scoped_pids inner_pid comm args fam=''
   _fm_posture_ensure_lock_lib
   if sid=$(fm_session_lock_trusted_session_id "$ancestry" 2>/dev/null) && [ -n "$sid" ]; then
     printf '%s\n' "$sid"
@@ -262,18 +309,24 @@ _fm_posture_trusted_env_session_id() {  # <ancestry-pids>
   if [ -n "${PI_SESSION_ID:-}" ]; then
     owner_pid=${PI_TERMINAL_OWNER_PID:-}
     if [ -n "$owner_pid" ]; then
-      if [ "$owner_pid" = "$$" ] || [ "$owner_pid" = "${PPID:-}" ]; then
-        printf '%s\n' "$PI_SESSION_ID"
-        return 0
+      if [ -n "$ancestry" ]; then
+        inner_pid=${ancestry%%$'\n'*}
+        comm=$(fm_session_lock_proc comm "$inner_pid" 2>/dev/null || true)
+        args=$(fm_session_lock_proc args "$inner_pid" 2>/dev/null || true)
+        fm_harness_process_matches "$comm" "$args" >/dev/null 2>&1 || true
+        _fm_posture_harness_family_to fam "$comm" "$args"
+        case "$fam" in
+          ''|pi|omp) ;;
+          *) return 1 ;;
+        esac
       fi
-      while IFS= read -r p; do
-        if [ -n "$p" ] && [ "$p" = "$owner_pid" ]; then
+      scoped_pids=$(fm_posture_ancestor_pids "$ancestry")
+      case $'\n'"$scoped_pids"$'\n' in
+        *$'\n'"$owner_pid"$'\n'*)
           printf '%s\n' "$PI_SESSION_ID"
           return 0
-        fi
-      done <<EOF
-$ancestry
-EOF
+          ;;
+      esac
     fi
   fi
   return 1

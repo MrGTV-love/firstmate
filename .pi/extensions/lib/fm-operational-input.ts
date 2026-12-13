@@ -122,12 +122,16 @@ function readPostureConfigFile(
 ): { status: "valid"; mode: "supervisor" | "repair-slot" | "direct-dev" } | { status: "absent" | "invalid" } {
   const opened = readRegularFileNoFollow(filePath);
   if (opened.status !== "ok") return opened;
+  let found: "supervisor" | "repair-slot" | "direct-dev" | undefined;
   for (const rawLine of opened.text.split(/\r?\n/)) {
     const token = rawLine.replace(/#.*$/, "").trim();
     if (!token) continue;
-    return isValidPostureMode(token) ? { status: "valid", mode: token } : { status: "invalid" };
+    if (found !== undefined || !isValidPostureMode(token)) {
+      return { status: "invalid" };
+    }
+    found = token;
   }
-  return { status: "absent" };
+  return found !== undefined ? { status: "valid", mode: found } : { status: "absent" };
 }
 
 function safeSessionKey(rawId: string | undefined): string | undefined {
@@ -199,27 +203,73 @@ export function resolveFirstmateEffectivePaths(
   return { effectiveRoot: canonRoot, effectiveHome, effectiveState, effectiveConfig };
 }
 
-function collectAncestorPids(maxHops = 16): number[] {
+const HARNESS_NAMES = ["claude", "codex", "opencode", "grok", "kimi", "pi-signed", "pi", "omp", "dsh", "dsh-tui", "agy", "antigravity", "cursor", "cursor-agent"] as const;
+
+function classifyProcessHarness(comm: string, args: string): string {
+  if (/__omp_worker_/.test(args)) return "__worker__";
+  const normalizeFam = (n: string): string => (n === "pi-signed" ? "pi" : n === "dsh-tui" ? "dsh" : n === "antigravity" ? "agy" : n === "cursor-agent" ? "cursor" : n);
+  const base = (comm.trim().split("/").pop() ?? "").toLowerCase();
+  for (const name of HARNESS_NAMES) {
+    if (base === name) return normalizeFam(name);
+  }
+  const argv0 = (args.trim().split(/\s+/)[0] ?? "").toLowerCase();
+  for (const candidate of [comm.toLowerCase(), argv0]) {
+    const segs = candidate.split("/");
+    for (const name of HARNESS_NAMES) {
+      if (segs.includes(name)) return normalizeFam(name);
+    }
+  }
+  if (/node|python|bun/.test(base)) {
+    const lowerArgs = args.toLowerCase();
+    for (const name of HARNESS_NAMES) {
+      if (new RegExp(`(?:^|[/\\s])${name}(?:[/\\s]|$)`).test(lowerArgs)) return normalizeFam(name);
+    }
+  }
+  return "";
+}
+
+function collectSessionLineage(maxHops = 16): { pids: number[]; harness: string } {
   const pids: number[] = [];
+  let firstHarness = "";
   let walkPid = process.pid;
   for (let hop = 0; hop < maxHops && Number.isInteger(walkPid) && walkPid > 1; hop += 1) {
     if (pids.includes(walkPid)) break;
-    pids.push(walkPid);
-    if (hop === 0 && Number.isInteger(process.ppid) && process.ppid > 1) {
-      walkPid = process.ppid;
-      continue;
-    }
+    let nextPid = NaN;
+    let fam = "";
     try {
-      const pp = spawnSync("ps", ["-o", "ppid=", "-p", String(walkPid)], { encoding: "utf8" });
-      if (pp.status !== 0) break;
-      const nextPid = Number.parseInt((pp.stdout ?? "").trim(), 10);
-      if (!Number.isInteger(nextPid) || nextPid <= 1 || nextPid === walkPid) break;
-      walkPid = nextPid;
+      const info = spawnSync("ps", ["-o", "ppid=,comm=,args=", "-p", String(walkPid)], { encoding: "utf8" });
+      if (info.status !== 0) {
+        if (hop === 0) pids.push(walkPid);
+        break;
+      }
+      const line = (info.stdout ?? "").trim();
+      const m = line.match(/^(\d+)\s+(\S+)\s*(.*)$/);
+      if (!m) {
+        if (hop === 0) pids.push(walkPid);
+        break;
+      }
+      nextPid = Number.parseInt(m[1], 10);
+      fam = classifyProcessHarness(m[2], m[3] ?? "");
     } catch {
+      if (hop === 0) pids.push(walkPid);
       break;
     }
+    if (fam === "__worker__") break;
+    if (fam) {
+      if (!firstHarness) {
+        firstHarness = fam;
+      } else if (fam !== firstHarness) {
+        break;
+      }
+      pids.push(walkPid);
+    } else {
+      if (firstHarness) break;
+      pids.push(walkPid);
+    }
+    if (!Number.isInteger(nextPid) || nextPid <= 1 || nextPid === walkPid) break;
+    walkPid = nextPid;
   }
-  return pids;
+  return { pids, harness: firstHarness };
 }
 
 function matchSessionOverride(
@@ -286,18 +336,28 @@ function matchSessionOverride(
 
   if (!hasConvEntries && validPidRecords.size === 0) return undefined;
 
-  const ancestorPids = collectAncestorPids(16);
+  const lineage = collectSessionLineage(16);
 
   if (hasConvEntries) {
     const trustedEnvIds: string[] = [];
     const claudeSid = process.env.CLAUDE_CODE_SESSION_ID;
     const claudePid = Number.parseInt(process.env.CLAUDE_PID ?? "", 10);
-    if (claudeSid && Number.isInteger(claudePid) && ancestorPids.includes(claudePid)) {
+    if (
+      claudeSid &&
+      (lineage.harness === "" || lineage.harness === "claude") &&
+      Number.isInteger(claudePid) &&
+      lineage.pids.includes(claudePid)
+    ) {
       trustedEnvIds.push(claudeSid);
     }
     const envPiSid = process.env.PI_SESSION_ID;
     const ownerPid = Number.parseInt(process.env.PI_TERMINAL_OWNER_PID ?? "", 10);
-    if (envPiSid && Number.isInteger(ownerPid) && ancestorPids.includes(ownerPid)) {
+    if (
+      envPiSid &&
+      (lineage.harness === "" || lineage.harness === "pi" || lineage.harness === "omp") &&
+      Number.isInteger(ownerPid) &&
+      lineage.pids.includes(ownerPid)
+    ) {
       trustedEnvIds.push(envPiSid);
     }
     for (const cid of trustedEnvIds) {
@@ -309,7 +369,7 @@ function matchSessionOverride(
   }
 
   if (validPidRecords.size === 0) return undefined;
-  for (const pid of ancestorPids) {
+  for (const pid of lineage.pids) {
     const matched = validPidRecords.get(pid);
     if (matched) return matched;
   }
