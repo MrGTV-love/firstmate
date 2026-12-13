@@ -626,7 +626,7 @@ args = [
 subprocess.run(args, check=True)
 PY
   git -C "$ratchet_repo" add bin/existing.py
-  git -C "$ratchet_repo" commit -qm "baseline multiline subprocess args"
+  git -C "$ratchet_repo" -c user.name=Test -c user.email=test@example.invalid commit -qm "baseline multiline subprocess args"
   git -C "$ratchet_repo" checkout -qb feat/ratchet-edit
 
   # 1. Changing only interior element "view" -> "merge" (first line of args=[ and subprocess.run line both unchanged) MUST fail!
