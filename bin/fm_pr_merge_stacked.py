@@ -58,18 +58,15 @@ def probe_pr(pr_url: str) -> dict | None:
         return None
 
 
-def probe_remote_branch(repo: str, v_push_url: str, branch: str) -> str:
-    p = subprocess.run(
-        ["git", "-C", repo, "ls-remote", "--heads", v_push_url, f"refs/heads/{branch}"],
-        capture_output=True, text=True,
-    )
+def probe_remote_branch(repo: str, v_push_url: str, branch: str) -> tuple[bool, str]:
+    p = subprocess.run(["git", "-C", repo, "ls-remote", "--heads", v_push_url, f"refs/heads/{branch}"], capture_output=True, text=True)
     if p.returncode != 0:
-        return ""
+        return False, ""
     for line in p.stdout.splitlines():
         parts = line.split()
         if len(parts) >= 2 and parts[1] == f"refs/heads/{branch}":
-            return parts[0]
-    return ""
+            return True, parts[0]
+    return True, ""
 
 
 def ensure_commit_local(repo: str, v_remote: str, sha: str, branch: str, num: int | None = None) -> bool:
@@ -354,10 +351,9 @@ def cmd_prewave_probe(argv: list[str]) -> int:
     descendants = attempt["descendants"]
     landed_head = attempt.get("parent_head") or attempt.get("parent_head_sha") or landed_key.split(":", 1)[0]
 
-    ready_parents = {
-        str(pr_num): {"old_sha": landed_head, "new_sha": fresh_base_sha}
-    }
+    ready_parents = {str(pr_num): {"old_sha": landed_head, "new_sha": fresh_base_sha}}
     live_cache = {}
+    retry_errors: list[str] = []
     dirty = False
 
     for key in sorted(descendants.keys(), key=lambda k: int(k)):
@@ -366,37 +362,32 @@ def cmd_prewave_probe(argv: list[str]) -> int:
         if st not in ("restacked", "pending"):
             continue
         pr_info = probe_pr(node["url"])
-        live_sha = probe_remote_branch(repo, v_push_url, node["branch"])
+        sha_ok, live_sha = probe_remote_branch(repo, v_push_url, node["branch"])
         live_state = (pr_info.get("state") or "").upper() if pr_info else ""
         live_base = (pr_info.get("baseRefName") or "") if pr_info else ""
         live_cross = bool(pr_info.get("isCrossRepository")) if pr_info and isinstance(pr_info.get("isCrossRepository"), bool) else False
         live_cache[key] = {
-            "state": live_state,
-            "base": live_base,
-            "cross": live_cross,
-            "sha": live_sha,
-            "pr_ok": pr_info is not None,
+            "state": live_state, "base": live_base, "cross": live_cross, "sha": live_sha,
+            "head_oid": (pr_info.get("headRefOid") or "") if pr_info else "",
+            "pr_ok": pr_info is not None, "sha_ok": sha_ok,
         }
         if st == "restacked":
-            new_sha = node.get("new_sha") or ""
-            replayed_old = node.get("replayed_old_sha") or ""
-            exp_base = node.get("active_intended_base") or ""
-            if (pr_info is not None and live_state == "OPEN"
-                    and live_base == exp_base and live_sha == new_sha
-                    and new_sha and replayed_old
-                    and ensure_commit_local(repo, v_remote, new_sha, node["branch"])
-                    and hold_commits(custody_sh, repo, hold_task, new_sha)):
-                ready_parents[key] = {"old_sha": replayed_old, "new_sha": new_sha}
-        elif st == "pending":
-            if pr_info is not None and live_state != "OPEN":
-                node["status"] = "closed"
-                dirty = True
+            new_sha, replayed_old, exp_base = node.get("new_sha") or "", node.get("replayed_old_sha") or "", node.get("active_intended_base") or ""
+            if pr_info is None or not sha_ok:
+                retry_errors.append(f"{node['url']}: transient failure probing restacked parent")
+            elif live_state == "OPEN" and live_base == exp_base and live_sha == new_sha and new_sha and replayed_old:
+                if ensure_commit_local(repo, v_remote, new_sha, node["branch"]) and hold_commits(custody_sh, repo, hold_task, new_sha):
+                    ready_parents[key] = {"old_sha": replayed_old, "new_sha": new_sha}
+                else:
+                    retry_errors.append(f"{node['url']}: transient fetch/custody failure for restacked parent {new_sha}")
+        elif st == "pending" and pr_info is not None and live_state != "OPEN":
+            node["status"] = "closed"
+            dirty = True
 
     if dirty:
         atomic_save(jpath, journal)
-
     with open(ready_file, "w", encoding="utf-8") as fh:
-        json.dump({"ready_parents": ready_parents, "live_cache": live_cache}, fh)
+        json.dump({"ready_parents": ready_parents, "live_cache": live_cache, "retry_errors": retry_errors}, fh)
     return 0
 
 
@@ -414,6 +405,7 @@ def cmd_restack_step(argv: list[str]) -> int:
     descendants = attempt["descendants"]
     ready_parents = rstate["ready_parents"]
     live_cache = rstate["live_cache"]
+    retry_errors: list[str] = list(rstate.get("retry_errors") or [])
 
     def mark_manual(node: dict, reason: str) -> None:
         node["status"] = "manual"
@@ -428,17 +420,19 @@ def cmd_restack_step(argv: list[str]) -> int:
             continue
         lc = live_cache.get(key) or {}
         if not lc.get("pr_ok"):
-            mark_manual(node, "live PR metadata unreadable during restack")
-            progress = True
+            retry_errors.append(f"{node['url']}: live PR metadata unreadable during restack; retry to continue")
             continue
         if lc.get("state") != "OPEN":
             node["status"] = "closed"
             atomic_save(jpath, journal)
             progress = True
             continue
-        live_sha = lc.get("sha") or ""
-        live_base = lc.get("base") or ""
         live_cross = bool(lc.get("cross"))
+        if not live_cross and not lc.get("sha_ok"):
+            retry_errors.append(f"{node['url']}: remote branch read failed during restack; retry to continue")
+            continue
+        live_sha = (lc.get("head_oid") or lc.get("sha") or "") if live_cross else (lc.get("sha") or "")
+        live_base = lc.get("base") or ""
 
         # 1) Crash-after-push completion path.
         intended_sha = node.get("intended_new_sha") or ""
@@ -446,8 +440,7 @@ def cmd_restack_step(argv: list[str]) -> int:
         if intended_sha and live_sha == intended_sha and active_parent is not None and str(active_parent) in ready_parents:
             if not ensure_commit_local(repo, v_remote, intended_sha, node["branch"], node["number"]) \
                     or not hold_commits(custody_sh, repo, hold_task, intended_sha):
-                mark_manual(node, f"could not fetch or hold already-pushed commit {intended_sha}")
-                progress = True
+                retry_errors.append(f"{node['url']}: transient fetch/hold failure for pushed commit {intended_sha}")
                 continue
             st2, err2 = checkpoint2_retarget(
                 pr_owner, pr_repo, pr_num, node, int(active_parent),
@@ -467,9 +460,7 @@ def cmd_restack_step(argv: list[str]) -> int:
         matches = []
         for snap in node.get("known_snapshots") or []:
             p_key = str(snap.get("parent_pr"))
-            if p_key not in ready_parents:
-                continue
-            if snap.get("old_sha") != live_sha:
+            if p_key not in ready_parents or snap.get("old_sha") != live_sha:
                 continue
             if live_base not in (snap.get("expected_old_base"), snap.get("intended_base")):
                 continue
@@ -496,8 +487,8 @@ def cmd_restack_step(argv: list[str]) -> int:
             if not isinstance(p_node, dict) or parent_k not in ready_parents:
                 return ("moved", f"parent PR #{parent_k} is no longer ready")
             p_info = probe_pr(p_node["url"])
-            p_sha = probe_remote_branch(repo, v_push_url, p_node["branch"])
-            if p_info is None or not p_sha:
+            p_sha_ok, p_sha = probe_remote_branch(repo, v_push_url, p_node["branch"])
+            if p_info is None or not p_sha_ok:
                 return ("retry", f"could not revalidate live parent PR #{parent_k}")
             p_state = (p_info.get("state") or "").upper()
             p_base = p_info.get("baseRefName") or ""
@@ -522,25 +513,24 @@ def cmd_restack_step(argv: list[str]) -> int:
         # Cross-repository fork child: retarget depth-1 base if needed, never push.
         if snap.get("cross_repo") or live_cross:
             if int(snap["parent_pr"]) == pr_num:
-                checkpoint2_retarget(
-                    pr_owner, pr_repo, pr_num, node, int(snap["parent_pr"]),
-                    snap["expected_old_base"], snap["intended_base"],
-                )
+                st_fk, err_fk = checkpoint2_retarget(pr_owner, pr_repo, pr_num, node, int(snap["parent_pr"]), snap["expected_old_base"], snap["intended_base"])
+                if st_fk == "retry":
+                    print(f"error: {node['url']}: {err_fk}", file=sys.stderr)
+                    return 1
+                if st_fk != "ok":
+                    mark_manual(node, f"cross-repository fork child PR requires manual restack ({err_fk})")
+                    progress = True
+                    continue
             mark_manual(node, "cross-repository fork child PR requires manual restack")
             progress = True
             continue
 
         # Same-repository child: pure git plumbing replay.
-        if node.get("restack_base_sha") and node.get("replayed_old_sha") == snap["old_sha"]:
-            base_for_child = node["restack_base_sha"]
-        else:
-            base_for_child = ready_parents[p_key]["new_sha"]
-
+        base_for_child = node["restack_base_sha"] if (node.get("restack_base_sha") and node.get("replayed_old_sha") == snap["old_sha"]) else ready_parents[p_key]["new_sha"]
         if not ensure_commit_local(repo, v_remote, snap["parent_old_sha"], snap["expected_old_base"], int(snap["parent_pr"])) \
                 or not ensure_commit_local(repo, v_remote, snap["old_sha"], node["branch"], node["number"]) \
                 or not ensure_commit_local(repo, v_remote, base_for_child, snap["intended_base"], int(snap["parent_pr"])):
-            mark_manual(node, "required ancestor or base commit missing locally")
-            progress = True
+            retry_errors.append(f"{node['url']}: transient fetch failure for required ancestor or base commit")
             continue
 
         anc = subprocess.run(
@@ -637,8 +627,10 @@ def cmd_restack_step(argv: list[str]) -> int:
             progress = True
             continue
         p1 = probe_pr(node["url"])
-        if (p1 is None or (p1.get("state") or "").upper() != "OPEN"
-                or bool(p1.get("isCrossRepository"))
+        if p1 is None:
+            print(f"error: {node['url']}: Checkpoint 1 gh pr view failed before push; retry to continue", file=sys.stderr)
+            return 1
+        if ((p1.get("state") or "").upper() != "OPEN" or bool(p1.get("isCrossRepository"))
                 or (p1.get("baseRefName") or "") not in (snap["expected_old_base"], snap["intended_base"])):
             mark_manual(node, "Checkpoint 1 detected concurrent PR state or base change before push")
             progress = True
@@ -651,9 +643,14 @@ def cmd_restack_step(argv: list[str]) -> int:
             capture_output=True, text=True,
         )
         if push.returncode != 0:
-            mark_manual(node, f"git push --force-with-lease failed: {push.stderr.strip()}")
-            progress = True
-            continue
+            chk_ok, chk_sha = probe_remote_branch(repo, v_push_url, node["branch"])
+            if not (chk_ok and chk_sha == cur):
+                if not chk_ok or chk_sha == snap["old_sha"]:
+                    print(f"error: {node['url']}: transient git push failure ({push.stderr.strip()}); retry to continue", file=sys.stderr)
+                    return 1
+                mark_manual(node, f"git push --force-with-lease failed: {push.stderr.strip()}")
+                progress = True
+                continue
 
         # Checkpoint 2: re-verify base immediately before depth-1 gh pr edit.
         st2, err2 = checkpoint2_retarget(
@@ -674,6 +671,9 @@ def cmd_restack_step(argv: list[str]) -> int:
     if progress:
         print("CONTINUE")
         return 0
+    if retry_errors:
+        print(f"error: {retry_errors[0]}", file=sys.stderr)
+        return 1
 
     # Zero progress in a full wave: every remaining pending node settles to manual.
     for key in sorted(descendants.keys(), key=lambda k: int(k)):

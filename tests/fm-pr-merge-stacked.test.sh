@@ -494,19 +494,135 @@ SH
   stack_write_pr_json "$case_dir" 90 https://github.com/example/repo/pull/90 OPEN fm/same-p "$same_p_tip" main "$main_sha" false example repo example/repo
   stack_write_pr_json "$case_dir" 91 https://github.com/example/repo/pull/91 OPEN shared-fork-name "$fork_child_tip" fm/same-p "$same_p_tip" true forker repo example/repo
 
+  # 3a. Transient gh pr edit failure on cross-repo fork child #91 preserves journal and pending status; retry completes base retarget!
+  : > "$case_dir/fail-fork-edit-once"
+  cat > "$case_dir/fork-edit-fail-hook.sh" <<SH
+#!/usr/bin/env bash
+if [ "\${1:-}" = "91" ] && [ -f "$case_dir/fail-fork-edit-once" ]; then
+  rm -f "$case_dir/fail-fork-edit-once"
+  echo "transient fork child retarget RPC error" >&2
+  exit 1
+fi
+exit 0
+SH
+  chmod +x "$case_dir/fork-edit-fail-hook.sh"
+
+  rc=0
+  FM_TEST_STACK_EDIT_HOOK="$case_dir/fork-edit-fail-hook.sh" \
+    stack_run_merge "$case_dir" task-x2 https://github.com/example/repo/pull/90 --squash \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" "transient gh pr edit failure on cross-repo fork child must exit 1 for retry"
+  assert_present "$case_dir/state/.stacked-restack-example-repo-90.json" \
+    "failed fork-child retarget must retain restack journal for retry"
+  assert_no_grep 'actionable: stacked-child-restack:' "$case_dir/stderr" \
+    "transient fork-child retarget failure must not settle child manual prematurely"
+  assert_equals "fm/same-p" "$("$JQ_BIN" -r '.baseRefName' "$case_dir/prs/91.json")" \
+    "fork child #91 base is still fm/same-p before retry"
+
   rc=0
   stack_run_merge "$case_dir" task-x2 https://github.com/example/repo/pull/90 --squash \
-    > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-  expect_code 0 "$rc" "same-repo parent with cross-repo fork child failed: $(cat "$case_dir/stderr")"
+    > "$case_dir/stdout2" 2> "$case_dir/stderr2" || rc=$?
+  expect_code 0 "$rc" "retry after transient fork-child retarget failure failed: $(cat "$case_dir/stderr2")"
   assert_equals "$fork_child_tip" "$(git -C "$origin" rev-parse refs/heads/shared-fork-name)" \
     "cross-repo fork child must NEVER overwrite same-named base-repo branch"
-  assert_grep 'pr edit 91 --repo example/repo --base main' "$case_dir/gh.log" \
-    "depth-1 cross-repo fork child #91 should retarget to main"
-  assert_grep 'actionable: stacked-child-restack:' "$case_dir/stderr" \
-    "cross-repo fork child must be marked manual with actionable notice"
+  assert_equals "main" "$("$JQ_BIN" -r '.baseRefName' "$case_dir/prs/91.json")" \
+    "retry must retarget cross-repo fork child #91 to main"
+  assert_grep 'actionable: stacked-child-restack:' "$case_dir/stderr2" \
+    "cross-repo fork child must be marked manual with actionable notice after retarget"
+  assert_absent "$case_dir/state/.stacked-restack-example-repo-90.json" \
+    "completed fork-child retarget retry must unlink restack journal"
   [ -n "$(git -C "$proj" for-each-ref --contains "$fork_child_tip" --format='%(refname)' refs/fm/custody/)" ] \
     || fail "cross-repo fork child tip must be held in custody"
-  pass "fork-parent isolation and cross-repo fork child manual protection work cleanly"
+
+  # 3b. Cross-repo fork child #96 whose baseRefName concurrently changed to 'unrelated-branch' settles manual without pr edit.
+  git -C "$seed" checkout -q -b fm/same-p2 main; printf 'sp2\n' > "$seed/sp2.txt"; git -C "$seed" add sp2.txt; git -C "$seed" commit -qm "sp2"; git -C "$seed" push -q -u origin fm/same-p2; local sp2_tip; sp2_tip=$(git -C "$seed" rev-parse HEAD)
+  printf '%s\n' "$(git -C "$origin" rev-parse refs/heads/main)" > "$case_dir/github-base"; printf '%s\n' "$sp2_tip" > "$case_dir/github-head"
+  fm_write_meta "$case_dir/state/task-x2b.meta" "window=fm-x2b" "worktree=$wt" "project=$proj" "kind=ship" "model=gpt-5.1-codex" "branch=fm/same-p2" "mode=direct-PR"
+  stack_write_pr_json "$case_dir" 95 https://github.com/example/repo/pull/95 OPEN fm/same-p2 "$sp2_tip" main "$(cat "$case_dir/github-base")" false example repo example/repo
+  stack_write_pr_json "$case_dir" 96 https://github.com/example/repo/pull/96 OPEN shared-fork-name "$fork_child_tip" fm/same-p2 "$sp2_tip" true forker repo example/repo
+  cat > "$case_dir/fork-retarget-merge-hook.sh" <<SH
+#!/usr/bin/env bash
+"$JQ_BIN" '.baseRefName = "unrelated-branch"' "$case_dir/prs/96.json" > "$case_dir/prs/96.json.tmp" && mv "$case_dir/prs/96.json.tmp" "$case_dir/prs/96.json"
+exit 0
+SH
+  chmod +x "$case_dir/fork-retarget-merge-hook.sh"
+  rc=0; FM_TEST_STACK_MERGE_HOOK="$case_dir/fork-retarget-merge-hook.sh" stack_run_merge "$case_dir" task-x2b https://github.com/example/repo/pull/95 --squash > "$case_dir/out95" 2> "$case_dir/err95" || rc=$?
+  expect_code 0 "$rc" "fork child with concurrently changed base must settle manual cleanly: $(cat "$case_dir/err95")"
+  assert_equals "unrelated-branch" "$("$JQ_BIN" -r '.baseRefName' "$case_dir/prs/96.json")" "concurrently retargeted fork child base must stay untouched"
+  assert_grep 'actionable: stacked-child-restack:' "$case_dir/err95" "concurrently retargeted fork child must report manual notice"
+  assert_absent "$case_dir/state/.stacked-restack-example-repo-95.json" "settled manual fork child must unlink journal"
+
+  # 4. Transient post-merge child gh pr view AND git ls-remote failures preserve journal; retry restacks both children and converges .meta!
+  local p92_tip c93_tip c94_tip real_git c93_new c94_new
+  main_sha=$(git -C "$origin" rev-parse refs/heads/main)
+  git -C "$seed" checkout -q -b fm/tr-p main
+  printf 'p92\n' > "$seed/p92.txt"; git -C "$seed" add p92.txt; git -C "$seed" commit -qm "p92"
+  git -C "$seed" push -q -u origin fm/tr-p; p92_tip=$(git -C "$seed" rev-parse HEAD)
+  git -C "$seed" checkout -q -b fm/tr-c1 fm/tr-p
+  printf 'c93\n' > "$seed/c93.txt"; git -C "$seed" add c93.txt; git -C "$seed" commit -qm "c93"
+  git -C "$seed" push -q -u origin fm/tr-c1; c93_tip=$(git -C "$seed" rev-parse HEAD)
+  git -C "$seed" checkout -q -b fm/tr-c2 fm/tr-p
+  printf 'c94\n' > "$seed/c94.txt"; git -C "$seed" add c94.txt; git -C "$seed" commit -qm "c94"
+  git -C "$seed" push -q -u origin fm/tr-c2; c94_tip=$(git -C "$seed" rev-parse HEAD)
+
+  printf '%s\n' "$main_sha" > "$case_dir/github-base"
+  printf '%s\n' "$p92_tip" > "$case_dir/github-head"
+  fm_write_meta "$case_dir/state/task-p92.meta" "window=fm-p92" "worktree=$wt" "project=$proj" "kind=ship" "model=gpt-5.1-codex" "branch=fm/tr-p" "mode=direct-PR"
+  fm_write_meta "$case_dir/state/task-c93.meta" "window=fm-c93" "worktree=$wt" "project=$proj" "kind=ship" "model=gpt-5.1-codex" "branch=fm/tr-c1" "mode=direct-PR" "pr=https://github.com/example/repo/pull/93" "pr_head=$c93_tip"
+  fm_write_meta "$case_dir/state/task-c94.meta" "window=fm-c94" "worktree=$wt" "project=$proj" "kind=ship" "model=gpt-5.1-codex" "branch=fm/tr-c2" "mode=direct-PR" "pr=https://github.com/example/repo/pull/94" "pr_head=$c94_tip"
+  stack_write_pr_json "$case_dir" 92 https://github.com/example/repo/pull/92 OPEN fm/tr-p "$p92_tip" main "$main_sha" false example repo example/repo
+  stack_write_pr_json "$case_dir" 93 https://github.com/example/repo/pull/93 OPEN fm/tr-c1 "$c93_tip" fm/tr-p "$p92_tip" false example repo example/repo
+  stack_write_pr_json "$case_dir" 94 https://github.com/example/repo/pull/94 OPEN fm/tr-c2 "$c94_tip" fm/tr-p "$p92_tip" false example repo example/repo
+
+  : > "$case_dir/fail-c93-view-once"
+  : > "$case_dir/fail-c94-lsremote-once"
+  cat > "$case_dir/tr-view-hook.sh" <<SH
+#!/usr/bin/env bash
+case "\${1:-}" in
+  */pull/93|93)
+    if [ -f "$case_dir/fail-c93-view-once" ] && [ "\$("$JQ_BIN" -r '.state' "$case_dir/prs/92.json")" = "MERGED" ]; then
+      rm -f "$case_dir/fail-c93-view-once"
+      echo "transient child pr view timeout" >&2
+      exit 1
+    fi ;;
+esac
+exit 0
+SH
+  chmod +x "$case_dir/tr-view-hook.sh"
+  real_git=$(command -v git)
+  cat > "$case_dir/fakebin/git" <<SH
+#!/usr/bin/env bash
+if [ -f "$case_dir/fail-c94-lsremote-once" ] && [[ " \$* " == *" ls-remote "* ]] && [[ " \$* " == *" refs/heads/fm/tr-c2"* ]]; then
+  rm -f "$case_dir/fail-c94-lsremote-once"
+  echo "transient ls-remote error" >&2
+  exit 128
+fi
+exec "$real_git" "\$@"
+SH
+  chmod +x "$case_dir/fakebin/git"
+
+  rc=0
+  FM_TEST_STACK_VIEW_HOOK="$case_dir/tr-view-hook.sh" \
+    stack_run_merge "$case_dir" task-p92 https://github.com/example/repo/pull/92 --squash \
+    > "$case_dir/tr-out1" 2> "$case_dir/tr-err1" || rc=$?
+  expect_code 1 "$rc" "transient child pr view / ls-remote failure after parent squash must exit 1"
+  assert_present "$case_dir/state/.stacked-restack-example-repo-92.json" \
+    "transient child lookup failure must retain restack journal"
+  assert_no_grep 'actionable: stacked-child-restack:' "$case_dir/tr-err1" \
+    "transient child lookup failure must never mark children manual"
+
+  rm -f "$case_dir/fakebin/git"
+  rc=0
+  stack_run_merge "$case_dir" task-p92 https://github.com/example/repo/pull/92 --squash \
+    > "$case_dir/tr-out2" 2> "$case_dir/tr-err2" || rc=$?
+  expect_code 0 "$rc" "retry after transient child view/ls-remote failures failed: $(cat "$case_dir/tr-err2")"
+  c93_new=$(git -C "$origin" rev-parse refs/heads/fm/tr-c1)
+  c94_new=$(git -C "$origin" rev-parse refs/heads/fm/tr-c2)
+  [ "$c93_new" != "$c93_tip" ] && [ "$c94_new" != "$c94_tip" ] || fail "retry must restack both children"
+  assert_equals "$c93_new" "$(sed -n 's/^pr_head=//p' "$case_dir/state/task-c93.meta" | tail -n 1)" "retry must converge task-c93.meta"
+  assert_equals "$c94_new" "$(sed -n 's/^pr_head=//p' "$case_dir/state/task-c94.meta" | tail -n 1)" "retry must converge task-c94.meta"
+  assert_absent "$case_dir/state/.stacked-restack-example-repo-92.json" "retry must unlink journal after converging both children"
+  pass "fork-parent isolation, fork-child retarget retry, and transient child read/ls-remote recovery work cleanly"
 }
 
 test_stacked_pushurl_and_global_insteadof_rewrite_refused() {
