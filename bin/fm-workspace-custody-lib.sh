@@ -123,6 +123,7 @@ fm_custody_cow_root() {  # [<config-dir>]
 # can carry a token; it identifies no repository and every copy of it is a leak, so
 # neither a store's name nor its own origin ever contains one. The name in an ssh or
 # scp address is part of the route, so those forms are returned as they are.
+# bin/fm_workspace_custody_sign_in.py lets the store still sign in as the project does.
 fm_custody_origin_url() {  # <project-dir>
   local url rest authority
   url=$(GIT_TERMINAL_PROMPT=0 git -C "$1" remote get-url origin </dev/null 2>/dev/null) || return 0
@@ -195,6 +196,9 @@ fm_custody_spawn_acquire() {
   repo_id=$(fm_custody_repo_id "$proj") || return 1
   upstream=$(fm_custody_origin_url "$proj")
   def_branch=$(fm_custody_default_branch "$proj" "$base_branch")
+  if [ -n "$upstream" ] && [ "$(git -C "$proj" remote get-url origin 2>/dev/null)" != "$upstream" ]; then
+    python3 "$FM_CUSTODY_LIB_DIR/fm_workspace_custody_sign_in.py" "$root" "$repo_id" "$proj" "$upstream" "$def_branch" || return 1
+  fi
   json_args=(
     acquire
     --root "$root"

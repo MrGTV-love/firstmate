@@ -87,4 +87,5 @@ fm-trace-context-lib.test.sh
 fm-transition-lib.test.sh
 fm-vendor-auth-probe.test.sh
 fm-workspace-custody-origin.test.sh
+fm-workspace-custody-sign-in.test.sh
 fm-workspace-custody.test.sh
