@@ -196,7 +196,8 @@
     "merge-attended-override-context",
     "pr-gate-merge-group-cumulative-identity",
     "captain-ask-check",
-    "mechanical-file-size-ratchet"
+    "mechanical-file-size-ratchet",
+    "omp-antigravity-model-refusal"
   ],
   "guards": [
     {
