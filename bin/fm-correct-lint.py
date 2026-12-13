@@ -31,11 +31,15 @@ from __future__ import annotations
 import argparse
 import ast
 import datetime
-import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+from fm_correct_merge_lint import check_no_direct_gh_pr_merge as _check_no_direct_gh_pr_merge_impl
 
 try:
     import yaml
@@ -377,6 +381,14 @@ def check_no_heavy_pr_matrix_workflow(root: Path, today: datetime.date) -> list[
     return findings
 
 
+def check_no_direct_gh_pr_merge(
+    root: Path,
+    changed_shell: dict[str, set[int]],
+    changed_py: dict[str, set[int]],
+) -> list[str]:
+    return _check_no_direct_gh_pr_merge_impl(root, changed_shell, changed_py)
+
+
 def resolve_base(root: Path, explicit_base: str | None) -> str:
     if explicit_base:
         base_ref = explicit_base
@@ -435,6 +447,7 @@ def main(argv: list[str] | None = None) -> int:
     findings.extend(check_protected_classes_alignment(root))
     findings.extend(check_review_runner_no_shell_tools(root))
     findings.extend(check_no_heavy_pr_matrix_workflow(root, today))
+    findings.extend(check_no_direct_gh_pr_merge(root, changed_shell, changed_py))
 
     if findings:
         for item in findings:

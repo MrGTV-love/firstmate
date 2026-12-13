@@ -1063,6 +1063,8 @@
 #   Local spawns never pass it and resolve their own carrier exactly as before.
 set -eu
 
+FM_SPAWN_IMPLICIT_HOME=0; [ -n "${FM_HOME:-}${FM_STATE_OVERRIDE:-}" ] || FM_SPAWN_IMPLICIT_HOME=1
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 usage() {
@@ -1080,6 +1082,19 @@ case "${1:-}" in
 esac
 
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+
+if [ -r "$SCRIPT_DIR/fm-spawn-lease-lib.sh" ]; then
+  # shellcheck source=bin/fm-spawn-lease-lib.sh
+  . "$SCRIPT_DIR/fm-spawn-lease-lib.sh"
+elif [ -r "$FM_ROOT/bin/fm-spawn-lease-lib.sh" ]; then
+  # shellcheck disable=SC1091
+  . "$FM_ROOT/bin/fm-spawn-lease-lib.sh"
+fi
+# shellcheck disable=SC2120 # Wrapper forwards optional arguments verbatim.
+spawn_guard_implicit_home() { ! declare -F _fm_spawn_guard_implicit_home_impl >/dev/null 2>&1 || _fm_spawn_guard_implicit_home_impl "$@"; }
+# shellcheck disable=SC2119 # Wrapper accepts zero arguments here.
+spawn_guard_implicit_home
+
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 
 # shellcheck source=bin/fm-tasks-axi-lib.sh
@@ -1322,6 +1337,8 @@ CAPTAIN_MODEL_PIN_SET=0
 TRACEPARENT_SET=0
 RELAUNCH=0
 RECONCILE_ONLY=0
+LEASE_ONLY=0
+BATCH_FLAG_SET=0
 CLAUDE_DEBUG=0
 FIXED_FAMILY=0
 OMP_NO_HELPERS=0
@@ -1435,6 +1452,8 @@ for a in "$@"; do
     ;;
   --relaunch) RELAUNCH=1 ;;
   --reconcile-only) RECONCILE_ONLY=1 ;;
+  --lease-only) LEASE_ONLY=1 ;;
+  --batch) BATCH_FLAG_SET=1 ;;
   --fixed-family) FIXED_FAMILY=1 ;;
   --omp-no-helpers) OMP_NO_HELPERS=1 ;;
   --allow-api-key) ALLOW_API_KEY=1 ;;
@@ -1627,6 +1646,7 @@ fi
 
 # --relaunch preserves the recorded task rather than accepting fresh-spawn
 # identity overrides. The header owns the flags; docs/agent-control.md owns
+spawn_validate_lease_only_flags
 # the proven-gone endpoint replacement policy.
 if [ "$RECONCILE_ONLY" = 1 ] && [ "$RELAUNCH" != 1 ]; then
   echo "error: --reconcile-only applies only to --relaunch of an existing exited owner" >&2
@@ -1816,7 +1836,7 @@ fi
 # creation, or worktree allocation. Recheck the authoritative resolved launch
 # below, after locked adoption of a relaunch record.
 SESSION_LAUNCH_POLICY=$(fm_session_launch_policy_enabled "$CONFIG") || exit 1
-if [ "$SESSION_LAUNCH_POLICY" = 1 ]; then
+if [ "$SESSION_LAUNCH_POLICY" = 1 ] && [ "$LEASE_ONLY" != 1 ]; then
   policy_harness=$HARNESS_ARG
   policy_kind=$KIND
   if [ "$RELAUNCH" = 1 ]; then
@@ -2895,7 +2915,9 @@ spawn_require_spawn_capable_backend() { # <backend>
   echo "error: repair: relaunch on a spawn-capable backend (spawn-capable: $FM_BACKEND_SPAWN): bin/fm-spawn.sh <task> <project> --mode <mode> --yolo <on|off> --backend <name>" >&2
   return 1
 }
-if [ "$RELAUNCH" -eq 0 ]; then
+if [ "$LEASE_ONLY" = 1 ]; then
+  BACKEND=headless
+elif [ "$RELAUNCH" -eq 0 ]; then
   if [ "$BACKEND_SET" -eq 1 ]; then
     BACKEND=$BACKEND_ARG
   else
@@ -3525,6 +3547,9 @@ launch_template() {
 }
 
 RAW_FUNCTION_HOOKS_SET=0
+if [ "$LEASE_ONLY" = 1 ]; then
+  spawn_init_lease_only_launch_vars
+else
 case "$ARG3" in
 *' '*) # raw launch command (unverified-adapter escape hatch)
   RAW_LAUNCH=1
@@ -4113,6 +4138,7 @@ case "$LAUNCH" in
   LAUNCH=${LAUNCH//__ROVOBIN__/$(shell_quote "$ROVO_BIN")}
   ;;
 esac
+fi
 
 
 if [ "$KIND" = secondmate ]; then
@@ -4622,10 +4648,12 @@ if [ "$RELAUNCH_RELOCATING" = 1 ]; then
     [ "$FM_TREEHOUSE_SLOT_OWNER" != absent ] || SPAWN_SLOT_CLAIMED=1
   fi
 fi
-[ -f "$BRIEF" ] || {
-  echo "error: task $ID has no brief at inaccessible data path $BRIEF" >&2
-  exit 1
-}
+if [ "$LEASE_ONLY" != 1 ]; then
+  [ -f "$BRIEF" ] || {
+    echo "error: task $ID has no brief at inaccessible data path $BRIEF" >&2
+    exit 1
+  }
+fi
 # Print the single refusal a dispatch verdict produces: the brief path, every
 # problem in one list, and the repair that clears all of them.
 print_brief_dispatch_refusal() { # <brief> <problem-lines>
@@ -4775,7 +4803,9 @@ spawn_register_dod_contract() {  # <contract-file> <repo-root>
   return 0
 }
 
-if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
+if [ "$LEASE_ONLY" = 1 ]; then
+  spawn_resolve_lease_only_contract
+elif [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   # One verdict, one refusal: the helper lists every unfinished Task body and
   # input problem, so a half-finished brief costs one round trip. Each guard
   # decides only on its own problem lines. A relaunch re-checks only the Task
@@ -4972,6 +5002,7 @@ if [ "$KIND" = ship ]; then
   fi
   [ -n "$STANDING_FORGE" ] || STANDING_FORGE=none
   STANDING_MODE=$("$FM_ROOT/bin/fm-project-mode.sh" --raw "$PROJ_NAME" 2>/dev/null | cut -d' ' -f1) || STANDING_MODE=
+  if [ "$LEASE_ONLY" != 1 ]; then
   BRIEF_MODE=$(sed -n 's/^Delivery contract: mode=\([^ ]*\).*$/\1/p' "$BRIEF" | head -n 1)
   case "$BRIEF_MODE" in pr | no-mistakes) BRIEF_MODE=direct-PR ;; esac
   BRIEF_FORGE=$(sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]forge=\([^ ]*\).*$/\1/p' "$BRIEF" | head -n 1)
@@ -5035,6 +5066,7 @@ if [ "$KIND" = ship ]; then
     echo "error: forge mismatch for $ID: $PROJ_NAME is registered forge=$STANDING_FORGE but $SOURCE_BRIEF records forge=$BRIEF_FORGE; keep the filled ## Captain's intent and ## Firstmate spec bodies, remove $SOURCE_BRIEF, re-scaffold it with $forge_scaffold, then re-fill those two subsections, so the worker's publication matches the project's forge" >&2
     exit 1
   fi
+  fi
   # Merge authority on a Gerrit forge is refused rather than quietly dropped, on
   # the captain's decision of 2026-09-15: a Code-Review+2 is a positive
   # attributed claim that a named human approved, and firstmate must not
@@ -5061,24 +5093,7 @@ if [ "$KIND" = ship ]; then
       ;;
     esac
   fi
-  # The registry holds the captain's standing posture, so dropping below it is
-  # allowed (a current explicit captain instruction wins) but never silent. An
-  # unregistered project resolves to the same direct-PR standing default, which
-  # is why the notice names the standing posture rather than the registry line. A
-  # conditional policy is excluded: both of its legs are legitimate classifications.
-  if [ -n "$STANDING_MODE" ] &&
-    [ "$(delivery_rigor_rank "$MODE")" -lt "$(delivery_rigor_rank "$STANDING_MODE")" ]; then
-    echo "notice: $ID ships mode=$MODE while the standing posture for $PROJ_NAME is $STANDING_MODE - less rigor than the captain's standing posture; proceed only on a current explicit captain instruction or an intake judgment you can state" >&2
-  fi
-  # The registered ship-branch prefix (bin/fm-project-mode.sh) is the captain's
-  # answer to "should this project's branches read as firstmate-authored", so a
-  # spawn that ships the legacy fm/ prefix past a registered override is
-  # announced, not refused: the brief-vs-spawn agreement above already
-  # guarantees the worker's instructions match the branch this spawn selected.
-  STANDING_BRANCH=$("$FM_ROOT/bin/fm-project-mode.sh" --branch-prefix "$PROJ_NAME" 2>/dev/null) || STANDING_BRANCH=
-  if [ "$BRANCH" != "$STANDING_BRANCH$ID" ]; then
-    echo "notice: $ID ships branch=$BRANCH while $PROJ_NAME registers the ship-branch prefix '$STANDING_BRANCH' (branch $STANDING_BRANCH$ID) - the task's branch and PR will read as firstmate-authored; proceed only on a current explicit captain instruction or an intake judgment you can state" >&2
-  fi
+  spawn_emit_standing_posture_notices
 fi
 
 enforce_ship_design_gate_intake() {
@@ -5149,10 +5164,11 @@ PY
   fi
 }
 
-enforce_ship_design_gate_intake || exit 1
-
-BRIEF_DIR_REAL=$(cd "$(dirname "$BRIEF")" && pwd -P)
-BRIEF_REAL="$BRIEF_DIR_REAL/$(basename "$BRIEF")"
+if [ "$LEASE_ONLY" != 1 ]; then
+  enforce_ship_design_gate_intake || exit 1
+  BRIEF_DIR_REAL=$(cd "$(dirname "$BRIEF")" && pwd -P)
+  BRIEF_REAL="$BRIEF_DIR_REAL/$(basename "$BRIEF")"
+fi
 
 
 real_path_or_raw() { # <path>
@@ -5561,7 +5577,10 @@ if [ -e "$STATE/$ID.backlog-close" ] || [ -L "$STATE/$ID.backlog-close" ]; then
 fi
 
 W="fm-$ID"
-if [ "$RELAUNCH" -eq 1 ]; then
+if [ "$LEASE_ONLY" = 1 ]; then
+  T="headless:$ID"
+  WT_TARGET="$T"
+elif [ "$RELAUNCH" -eq 1 ]; then
   # A secondmate's home already resolved WT above through the same validation a
   # fresh secondmate spawn uses; every other kind takes the recorded worktree.
   # Either way the worktree is REUSED, never re-created: its branch, commits and
@@ -6549,6 +6568,11 @@ spawn_try_skip() { # <rc of the failed slot step>
   spawn_skip_copy || return 1
   spawn_acquire_pool_slot
 }
+# shellcheck disable=SC2120 # Wrapper forwards optional arguments verbatim.
+spawn_complete_lease_only() { _fm_spawn_complete_lease_only_impl "$@"; }
+# shellcheck disable=SC2119 # Wrapper accepts zero arguments here.
+if [ "$LEASE_ONLY" = 1 ]; then spawn_complete_lease_only; exit 0; fi
+
 if [ "$RELAUNCH" -eq 1 ] && [ "$BACKEND" = orca ]; then
   [ "$KIND" = secondmate ] || validate_spawn_worktree "relaunch" "$T"
   fm_custody_spawn_relaunch_verify "$SPAWN_PROVIDER" "$RELAUNCH_META" "$STATE" "$ID" || exit 1

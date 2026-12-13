@@ -7,6 +7,8 @@ set -u
 # shellcheck source=tests/fixtures.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
 
+unset FM_HOME FM_ROOT_OVERRIDE FM_DATA_OVERRIDE FM_STATE_OVERRIDE FM_CONFIG_OVERRIDE FM_PROJECTS_OVERRIDE
+
 command -v tmux >/dev/null 2>&1 || { echo "skip: tmux not found"; exit 0; }
 command -v jq >/dev/null 2>&1 || { echo "skip: jq not found"; exit 0; }
 
@@ -14,8 +16,7 @@ TMP_ROOT=$(fm_test_tmproot fm-spawn-leased-copy)
 export HISTFILE="$TMP_ROOT/terminal-history"
 LAB_HOME_HELPER="$ROOT/bin/fm-lab-home.sh"
 REAL_TMUX=$(command -v tmux)
-LAB_TMUX_DIR="$TMP_ROOT/tmux-sock"
-mkdir -p "$LAB_TMUX_DIR"
+LAB_TMUX_DIR=$(mktemp -d /tmp/fm-slc-tmux.XXXXXX)
 PIDS_TO_KILL=()
 HOMES_TO_TEARDOWN=()
 
@@ -32,6 +33,7 @@ cleanup() {
     lab_server=$(TMUX_TMPDIR="$LAB_TMUX_DIR" "$REAL_TMUX" display-message -p '#{pid}' 2>/dev/null) || lab_server=
     TMUX_TMPDIR="$LAB_TMUX_DIR" "$REAL_TMUX" kill-server 2>/dev/null || true
     [ -z "$lab_server" ] || fm_test_wait_until --while-alive "$lab_server" -- pid_gone "$lab_server" || rc=1
+    rm -rf "$LAB_TMUX_DIR" 2>/dev/null || true
   fi
   for h in ${HOMES_TO_TEARDOWN[@]+"${HOMES_TO_TEARDOWN[@]}"}; do
     "$LAB_HOME_HELPER" teardown "$h" >/dev/null 2>&1 || rc=1
@@ -312,7 +314,271 @@ SH
   pass "fm_mp_pane_agent_gone rejects a treehouse get process"
 }
 
+test_spawn_lease_only_refuses_unset_fm_home_in_dev_checkout_and_linked_wt() {
+  local case_dir="$TMP_ROOT/case-lease-implicit-home"
+  local fakebin="$case_dir/bin"
+  local th_log="$case_dir/treehouse.log"
+  local returned="$case_dir/slot.returned"
+  local dev_root="$case_dir/dev-checkout"
+  local info proj pool slot base_sha id out rc
+  mkdir -p "$case_dir" "$fakebin" "$dev_root/bin" "$dev_root/state" "$dev_root/data" "$dev_root/config"
+  printf '# agents\n' > "$dev_root/AGENTS.md"
+  : > "$dev_root/.fm-dev-checkout"
+
+  info=$(setup_project_and_pool "$case_dir/repo")
+  IFS=$'\t' read -r proj pool slot base_sha <<< "$info"
+  make_fake_treehouse "$fakebin" "$pool" "$slot" "$th_log" "$returned" "$base_sha" 1
+  cat > "$fakebin/tmux" <<'SH'
+#!/usr/bin/env bash
+echo "unexpected tmux call under --lease-only: $*" >&2
+exit 99
+SH
+  chmod +x "$fakebin/tmux"
+
+  id="lease-refuse-$$"
+  out=$(cd "$dev_root" && env -u FM_HOME -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE \
+    FM_ROOT_OVERRIDE="$dev_root" FM_SPAWN_NO_GUARD=1 PATH="$fakebin:$PATH" \
+    bash "$ROOT/bin/fm-spawn.sh" "$id" "$proj" --lease-only --mode local-only --yolo off 2>&1); rc=$?
+  expect_code 1 "$rc" "fm-spawn.sh with unset FM_HOME in .fm-dev-checkout must refuse (got: $out)"
+  assert_contains "$out" "FM_HOME" "fm-spawn.sh dev-checkout refusal must name FM_HOME"
+
+  git -C "$case_dir/repo/proj" worktree add -q -b linked-fm-wt "$case_dir/linked-fm-wt"
+  mkdir -p "$case_dir/linked-fm-wt/bin" "$case_dir/linked-fm-wt/state" "$case_dir/linked-fm-wt/data" "$case_dir/linked-fm-wt/config"
+  printf '# agents\n' > "$case_dir/linked-fm-wt/AGENTS.md"
+  out=$(cd "$case_dir/linked-fm-wt" && env -u FM_HOME -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE \
+    FM_ROOT_OVERRIDE="$case_dir/linked-fm-wt" FM_SPAWN_NO_GUARD=1 PATH="$fakebin:$PATH" \
+    bash "$ROOT/bin/fm-spawn.sh" "$id" "$proj" --lease-only --mode local-only --yolo off 2>&1); rc=$?
+  expect_code 1 "$rc" "fm-spawn.sh with unset FM_HOME in linked worktree must refuse (got: $out)"
+  assert_contains "$out" "FM_HOME" "fm-spawn.sh linked-worktree refusal must name FM_HOME"
+  pass "fm-spawn.sh --lease-only refuses unset FM_HOME in .fm-dev-checkout and linked worktrees"
+}
+
+test_spawn_lease_only_rollback_on_failed_tasks_axi_start() {
+  local case_dir="$TMP_ROOT/case-lease-rollback"
+  local home="$case_dir/home"
+  local fakebin="$case_dir/bin"
+  local th_log="$case_dir/treehouse.log"
+  local returned="$case_dir/slot.returned"
+  local info proj pool slot base_sha real_tasks_axi id_rb out rc leased
+  mkdir -p "$case_dir" "$fakebin"
+  info=$(setup_project_and_pool "$case_dir/repo")
+  IFS=$'\t' read -r proj pool slot base_sha <<< "$info"
+  make_fake_treehouse "$fakebin" "$pool" "$slot" "$th_log" "$returned" "$base_sha" 1
+  cat > "$fakebin/tmux" <<'SH'
+#!/usr/bin/env bash
+echo "unexpected tmux call under --lease-only: $*" >&2
+exit 99
+SH
+  chmod +x "$fakebin/tmux"
+
+  "$LAB_HOME_HELPER" create "$home" >/dev/null || fail "cannot create lab home"
+  HOMES_TO_TEARDOWN+=("$home")
+  fm_test_tasks_toml "$home/.tasks.toml"
+  printf '## In flight\n\n## Queued\n\n## Done\n' > "$home/data/backlog.md"
+
+  real_tasks_axi=$(command -v tasks-axi) || fail "tasks-axi binary not found for rollback case"
+  cat > "$case_dir/fail-start-tasks-axi" <<SH
+#!/usr/bin/env bash
+for arg in "\$@"; do
+  case "\$arg" in
+    start)
+      echo "simulated tasks-axi start failure" >&2
+      exit 1
+      ;;
+  esac
+done
+exec "$real_tasks_axi" "\$@"
+SH
+  chmod +x "$case_dir/fail-start-tasks-axi"
+
+  id_rb="lease-rb-$$"
+  FM_HOME="$home" FM_CONFIG_OVERRIDE="$home/config" FM_ROOT_OVERRIDE="$ROOT" "$ROOT/bin/fm-tasks-axi.sh" \
+    add "$id_rb" "headless lease-only rollback" --kind ship --repo proj >/dev/null \
+    || fail "could not add queued ship row for rollback"
+
+  rc=0
+  out=$(FM_HOME="$home" FM_CONFIG_OVERRIDE="$home/config" FM_ROOT_OVERRIDE="$ROOT" \
+    FM_SPAWN_NO_GUARD=1 FM_TASKS_AXI_BIN="$case_dir/fail-start-tasks-axi" PATH="$fakebin:$PATH" \
+    bash "$ROOT/bin/fm-spawn.sh" "$id_rb" "$proj" \
+    --lease-only --mode local-only --yolo off 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "fm-spawn.sh --lease-only must fail when raw tasks-axi start fails"
+  assert_absent "$home/state/$id_rb.meta" "failed --lease-only start must roll back state/$id_rb.meta"
+  leased=$(jq -r '.worktrees[0].leased' "$pool/treehouse-state.json")
+  assert_equals "false" "$leased" "failed --lease-only start must return the leased pool slot"
+  out=$(FM_HOME="$home" FM_CONFIG_OVERRIDE="$home/config" FM_ROOT_OVERRIDE="$ROOT" "$ROOT/bin/fm-tasks-axi.sh" show "$id_rb" --full)
+  grep -Eq '^[[:space:]]*state:[[:space:]]*queued$' <<< "$out" \
+    || fail "failed --lease-only start must leave backlog row $id_rb queued"
+  pass "fm-spawn.sh --lease-only rolls back state/<id>.meta and worktree lease on failed raw tasks-axi start"
+}
+
+test_spawn_lease_only_and_windowless_teardown_e2e() {
+  local case_dir="$TMP_ROOT/case-lease-e2e"
+  local home="$case_dir/home"
+  local fakebin="$case_dir/bin"
+  local th_log="$case_dir/treehouse.log"
+  local returned="$case_dir/slot.returned"
+  local info proj pool slot base_sha id out rc wt leased
+  mkdir -p "$case_dir" "$fakebin"
+  info=$(setup_project_and_pool "$case_dir/repo")
+  IFS=$'\t' read -r proj pool slot base_sha <<< "$info"
+  make_fake_treehouse "$fakebin" "$pool" "$slot" "$th_log" "$returned" "$base_sha" 1
+  cat > "$fakebin/tmux" <<'SH'
+#!/usr/bin/env bash
+echo "unexpected tmux call under --lease-only: $*" >&2
+exit 99
+SH
+  chmod +x "$fakebin/tmux"
+
+  "$LAB_HOME_HELPER" create "$home" >/dev/null || fail "cannot create lab home"
+  HOMES_TO_TEARDOWN+=("$home")
+  fm_test_tasks_toml "$home/.tasks.toml"
+  printf '## In flight\n\n## Queued\n\n## Done\n' > "$home/data/backlog.md"
+
+  id="lease-e2e-$$"
+  FM_HOME="$home" FM_CONFIG_OVERRIDE="$home/config" FM_ROOT_OVERRIDE="$ROOT" "$ROOT/bin/fm-tasks-axi.sh" \
+    add "$id" "headless lease-only e2e" --kind ship --repo proj >/dev/null \
+    || fail "could not add queued ship row"
+
+  out=$(FM_HOME="$home" FM_CONFIG_OVERRIDE="$home/config" FM_ROOT_OVERRIDE="$ROOT" FM_SPAWN_NO_GUARD=1 PATH="$fakebin:$PATH" \
+    bash "$ROOT/bin/fm-spawn.sh" "$id" "$proj" \
+    --lease-only --mode local-only --yolo off 2>&1); rc=$?
+  expect_code 0 "$rc" "fm-spawn.sh --lease-only failed: $out"
+
+  assert_present "$home/state/$id.meta" "lease-only spawn must write state/$id.meta"
+  [ ! -L "$home/state/$id.meta" ] || fail "state/$id.meta must be a regular non-symlink file"
+  assert_grep 'harness=headless' "$home/state/$id.meta" "meta must record harness=headless"
+  assert_grep 'spawn_gen=s' "$home/state/$id.meta" "meta must record spawn_gen=s..."
+  assert_no_grep 'window=' "$home/state/$id.meta" "lease-only meta must omit window="
+
+  wt=$(sed -n 's/^worktree=//p' "$home/state/$id.meta" | head -n 1)
+  [ -n "$wt" ] && [ -d "$wt" ] || fail "lease-only spawn did not record an existing worktree: $wt"
+  [ "$(cd "$wt" && pwd -P)" != "$(cd "$proj" && pwd -P)" ] \
+    || fail "lease-only worktree must be distinct from project checkout"
+  assert_contains "$(cat "$th_log")" "--lease" "lease-only spawn must invoke treehouse get --lease"
+
+  out=$(FM_HOME="$home" FM_CONFIG_OVERRIDE="$home/config" FM_ROOT_OVERRIDE="$ROOT" "$ROOT/bin/fm-tasks-axi.sh" show "$id" --full)
+  grep -Eq '^[[:space:]]*state:[[:space:]]*in_flight$' <<< "$out" \
+    || fail "lease-only spawn must move backlog row $id to in_flight"
+
+  printf 'landed via lease-only\n' > "$wt/lease-work.txt"
+  git -C "$wt" add lease-work.txt
+  git -C "$wt" -c user.name=Test -c user.email=test@example.com commit -qm "lease-only work" \
+    || fail "could not commit inside leased worktree"
+  if ! git -C "$proj" fetch -q "$wt" HEAD || ! git -C "$proj" merge -q --ff-only FETCH_HEAD; then
+    fail "could not fast-forward project main to leased worktree HEAD"
+  fi
+  git -C "$proj" push -q origin main || fail "could not push landed main to origin"
+
+  out=$(FM_HOME="$home" FM_CONFIG_OVERRIDE="$home/config" FM_ROOT_OVERRIDE="$ROOT" FM_TEARDOWN_GUARD_DONE=1 PATH="$fakebin:$PATH" \
+    bash "$ROOT/bin/fm-teardown.sh" "$id" 2>&1); rc=$?
+  expect_code 0 "$rc" "windowless fm-teardown.sh failed: $out"
+
+  assert_absent "$home/state/$id.meta" "windowless teardown must remove state/$id.meta"
+  assert_absent "$home/state/$id.backlog-close" "windowless teardown must remove state/$id.backlog-close"
+  leased=$(jq -r '.worktrees[0].leased' "$pool/treehouse-state.json")
+  assert_equals "false" "$leased" "windowless teardown must return the leased pool slot"
+  out=$(FM_HOME="$home" FM_CONFIG_OVERRIDE="$home/config" FM_ROOT_OVERRIDE="$ROOT" "$ROOT/bin/fm-tasks-axi.sh" show "$id" --full)
+  grep -Eq '^[[:space:]]*state:[[:space:]]*done$' <<< "$out" \
+    || fail "windowless teardown must close backlog row $id to done"
+  pass "spawn --lease-only acquires isolated headless worktree and windowless teardown closes it cleanly"
+}
+
+test_spawn_lease_only_concurrent_bootstrap_and_teardown_no_deadlock() {
+  local case_dir="$TMP_ROOT/case-lease-concurrent"
+  local home="$case_dir/home"
+  local fakebin="$case_dir/bin"
+  local th_log="$case_dir/treehouse.log"
+  local returned="$case_dir/slot.returned"
+  local info proj pool slot base_sha id1 id2 wt out rc
+  local td_pid bs_pid td_rc=0 bs_rc=0
+  mkdir -p "$case_dir" "$fakebin"
+  info=$(setup_project_and_pool "$case_dir/repo")
+  IFS=$'\t' read -r proj pool slot base_sha <<< "$info"
+  make_fake_treehouse "$fakebin" "$pool" "$slot" "$th_log" "$returned" "$base_sha" 1
+  cat > "$fakebin/tmux" <<'SH'
+#!/usr/bin/env bash
+echo "unexpected tmux call under --lease-only: $*" >&2
+exit 99
+SH
+  chmod +x "$fakebin/tmux"
+
+  "$LAB_HOME_HELPER" create "$home" >/dev/null || fail "cannot create lab home"
+  HOMES_TO_TEARDOWN+=("$home")
+  fm_test_tasks_toml "$home/.tasks.toml"
+  printf '## In flight\n\n## Queued\n\n## Done\n' > "$home/data/backlog.md"
+
+  id1="lease-conc-1-$$"
+  id2="lease-conc-2-$$"
+  FM_HOME="$home" FM_CONFIG_OVERRIDE="$home/config" FM_ROOT_OVERRIDE="$ROOT" "$ROOT/bin/fm-tasks-axi.sh" \
+    add "$id1" "concurrent lease teardown" --kind ship --repo proj >/dev/null \
+    || fail "could not add $id1"
+  FM_HOME="$home" FM_CONFIG_OVERRIDE="$home/config" FM_ROOT_OVERRIDE="$ROOT" "$ROOT/bin/fm-tasks-axi.sh" \
+    add "$id2" "concurrent pre-start replay" --kind ship --repo proj >/dev/null \
+    || fail "could not add $id2"
+
+  out=$(FM_HOME="$home" FM_CONFIG_OVERRIDE="$home/config" FM_ROOT_OVERRIDE="$ROOT" FM_SPAWN_NO_GUARD=1 PATH="$fakebin:$PATH" \
+    bash "$ROOT/bin/fm-spawn.sh" "$id1" "$proj" \
+    --lease-only --mode local-only --yolo off 2>&1); rc=$?
+  expect_code 0 "$rc" "fm-spawn.sh --lease-only for concurrent test failed: $out"
+
+  wt=$(sed -n 's/^worktree=//p' "$home/state/$id1.meta" | head -n 1)
+  printf 'concurrent landed work\n' > "$wt/conc.txt"
+  git -C "$wt" add conc.txt
+  git -C "$wt" -c user.name=Test -c user.email=test@example.com commit -qm "concurrent work" \
+    || fail "could not commit in $wt"
+  if ! git -C "$proj" fetch -q "$wt" HEAD || ! git -C "$proj" merge -q --ff-only FETCH_HEAD; then
+    fail "could not fast-forward project main"
+  fi
+  git -C "$proj" push -q origin main || fail "could not push landed main"
+
+  # Stage pre-start valid .meta for id2 so fm-bootstrap.sh acquires control_lock -> meta_lock concurrently.
+  mkdir -p "$case_dir/wt2"
+  printf 'kind=ship\nharness=headless\nproject=%s\nworktree=%s\nspawn_gen=s1.9.2\n' \
+    "$proj" "$case_dir/wt2" > "$home/state/$id2.meta"
+
+  FM_HOME="$home" FM_CONFIG_OVERRIDE="$home/config" FM_ROOT_OVERRIDE="$ROOT" FM_TEARDOWN_GUARD_DONE=1 PATH="$fakebin:$PATH" \
+    bash "$ROOT/bin/fm-teardown.sh" "$id1" >"$case_dir/td.out" 2>"$case_dir/td.err" &
+  td_pid=$!
+  PIDS_TO_KILL+=("$td_pid")
+
+  FM_HOME="$home" FM_CONFIG_OVERRIDE="$home/config" FM_ROOT_OVERRIDE="$ROOT" \
+    FM_BOOTSTRAP_NETWORK=skip FM_BOOTSTRAP_DETECT_ONLY=0 PATH="$fakebin:$PATH" \
+    bash "$ROOT/bin/fm-bootstrap.sh" >"$case_dir/bs.out" 2>"$case_dir/bs.err" &
+  bs_pid=$!
+  PIDS_TO_KILL+=("$bs_pid")
+
+  fm_test_wait_until --while-alive "$td_pid" -- pid_gone "$td_pid" \
+    || fail "concurrent fm-teardown.sh deadlocked or timed out: $(cat "$case_dir/td.err")"
+  fm_test_wait_until --while-alive "$bs_pid" -- pid_gone "$bs_pid" \
+    || fail "concurrent fm-bootstrap.sh deadlocked or timed out: $(cat "$case_dir/bs.err")"
+  wait "$td_pid" || td_rc=$?
+  wait "$bs_pid" || bs_rc=$?
+  expect_code 0 "$bs_rc" "concurrent fm-bootstrap.sh failed: $(cat "$case_dir/bs.err")"
+  if [ "$td_rc" -ne 0 ]; then
+    assert_contains "$(cat "$case_dir/td.err")" "another lifecycle action is already running" \
+      "concurrent fm-teardown.sh failed unexpectedly: $(cat "$case_dir/td.err")"
+    td_rc=0
+    FM_HOME="$home" FM_CONFIG_OVERRIDE="$home/config" FM_ROOT_OVERRIDE="$ROOT" FM_TEARDOWN_GUARD_DONE=1 PATH="$fakebin:$PATH" \
+      bash "$ROOT/bin/fm-teardown.sh" "$id1" >"$case_dir/td.out" 2>"$case_dir/td.err" || td_rc=$?
+  fi
+  expect_code 0 "$td_rc" "concurrent fm-teardown.sh failed: $(cat "$case_dir/td.err")"
+
+  assert_absent "$home/state/$id1.meta" "concurrent teardown must remove state/$id1.meta"
+  assert_absent "$home/state/$id1.backlog-close" "concurrent teardown must remove state/$id1.backlog-close"
+  out=$(FM_HOME="$home" FM_CONFIG_OVERRIDE="$home/config" FM_ROOT_OVERRIDE="$ROOT" "$ROOT/bin/fm-tasks-axi.sh" show "$id1" --full)
+  grep -Eq '^[[:space:]]*state:[[:space:]]*done$' <<< "$out" \
+    || fail "concurrent teardown must finish $id1 in done state"
+  out=$(FM_HOME="$home" FM_CONFIG_OVERRIDE="$home/config" FM_ROOT_OVERRIDE="$ROOT" "$ROOT/bin/fm-tasks-axi.sh" show "$id2" --full)
+  grep -Eq '^[[:space:]]*state:[[:space:]]*in_flight$' <<< "$out" \
+    || fail "concurrent bootstrap must promote pre-start $id2 to in_flight without deadlock"
+  pass "concurrent fm-bootstrap.sh and fm-teardown.sh complete without deadlock"
+}
+
 test_detached_head_commit_survives_pane_kill
 test_v2_lease_without_json
 test_pane_agent_gone_rejects_treehouse_get
+test_spawn_lease_only_refuses_unset_fm_home_in_dev_checkout_and_linked_wt
+test_spawn_lease_only_rollback_on_failed_tasks_axi_start
+test_spawn_lease_only_and_windowless_teardown_e2e
+test_spawn_lease_only_concurrent_bootstrap_and_teardown_no_deadlock
 echo "PASS: all fm-spawn-leased-copy tests passed"

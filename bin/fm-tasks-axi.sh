@@ -96,6 +96,10 @@
 # in that case the decoder's nonzero status is returned.
 set -u
 
+FM_TASKS_AXI_IMPLICIT_HOME=0
+if [ -z "${FM_HOME:-}" ] && [ -z "${FM_DATA_OVERRIDE:-}" ]; then
+  FM_TASKS_AXI_IMPLICIT_HOME=1
+fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
@@ -127,6 +131,27 @@ case "${1:-}" in
     ;;
 esac
 
+guard_implicit_home() {
+  [ "$FM_TASKS_AXI_IMPLICIT_HOME" = 1 ] || return 0
+  # shellcheck source=bin/fm-primary-scope-lib.sh disable=SC1091
+  . "$SCRIPT_DIR/fm-primary-scope-lib.sh"
+  if fm_root_is_dev_checkout "$FM_ROOT"; then
+    fail "refusing implicit FM_HOME inside dev checkout $FM_ROOT; set FM_HOME explicitly to target an operational home"
+  fi
+  if ! fm_root_is_primary_home "$FM_ROOT" && ! fm_root_is_secondmate_home "$FM_ROOT"; then
+    local git_dirs="" git_dir="" git_common_dir=""
+    if git_dirs=$(git -C "$FM_ROOT" rev-parse --path-format=absolute --git-dir --git-common-dir 2>/dev/null); then
+      git_dir=$(printf '%s\n' "$git_dirs" | sed -n '1p')
+      git_common_dir=$(printf '%s\n' "$git_dirs" | sed -n '2p')
+      if [ -n "$git_dir" ] && [ -n "$git_common_dir" ] && [ "$git_dir" != "$git_common_dir" ]; then
+        fail "refusing implicit FM_HOME inside linked git worktree $FM_ROOT; set FM_HOME explicitly to target an operational home"
+      fi
+    fi
+  fi
+}
+
+guard_implicit_home
+
 CALLER_DIR=$(pwd)
 # These directories are used again after entering the backlog root. Preserve
 # their caller-relative meaning for ledger configuration and state writes too.
@@ -154,8 +179,8 @@ for arg in "$@"; do
       fail "this command always addresses this home's backlog at $DATA; drop --file, or run tasks-axi directly for another backlog"
       ;;
     --start)
-      case "${1:-}" in
-        add|create)
+      case "${1:-}:${2:-}" in
+        add:*|create:*|task:add|task:create)
           fail "add --start would place a row In flight with no dispatch record; add it Queued and let bin/fm-spawn.sh start it"
           ;;
       esac
@@ -186,6 +211,9 @@ parse_task_mutation() {
   TASK_REPORT=
   TASK_DROP=
   TASK_NOTE=0
+  TASK_KIND_SET=0
+  TASK_KIND=
+  TASK_STATE_OPT=0
   [ "${tokens[0]:-}" != task ] || i=1
   TASK_COMMAND=${tokens[i]:-}
   case "$TASK_COMMAND" in
@@ -207,6 +235,7 @@ parse_task_mutation() {
       case "$expect" in
         --pr) TASK_PR=$token ;; --report) TASK_REPORT=$token ;;
         --drop-file) TASK_DROP=$token ;; --note) TASK_NOTE=1 ;;
+        --kind) TASK_KIND_SET=1; TASK_KIND=$token ;;
       esac
       expect=''
       continue
@@ -240,9 +269,12 @@ parse_task_mutation() {
     fi
     case "$token" in
       -h|--help) TASK_HELP=1 ;;
+      --state|--status) TASK_STATE_OPT=1; expect=$token ;;
+      --state=*|--status=*) TASK_STATE_OPT=1 ;;
       --pr|--report|--drop-file|--note|--keep|--backend|--reason|--until|--kind|--title|--body|--body-file|--repo|--priority) expect=$token ;;
       --pr=*) TASK_PR=${token#*=} ;; --report=*) TASK_REPORT=${token#*=} ;;
       --drop-file=*) TASK_DROP=${token#*=} ;; --note=*) TASK_NOTE=1 ;;
+      --kind=*) TASK_KIND_SET=1; TASK_KIND=${token#*=} ;;
       -*) ;;
       *) [ -n "$TASK_ID" ] || TASK_ID=$token ;;
     esac
@@ -251,6 +283,77 @@ parse_task_mutation() {
     [ -z "$expect" ] || fail "$expect requires a value; run tasks-axi directly for other grammar"
     [ "$TASK_HELP" = 1 ] || [ -n "$TASK_ID" ] || fail "$TASK_COMMAND requires exactly one id; run tasks-axi directly for other grammar"
   fi
+}
+
+guard_start() {
+  local id=$TASK_ID meta close_marker row_state existing_kind target_kind
+  [ "$TASK_HELP" = 0 ] || return 0
+  case "$TASK_COMMAND" in
+    update|edit)
+      if [ "$TASK_STATE_OPT" = 1 ]; then
+        fail "$TASK_COMMAND refuses --state/--status; use bin/fm-spawn.sh, bin/fm-teardown.sh, or start/reopen/done transitions"
+      fi
+      [ "$TASK_KIND_SET" = 1 ] || return 0
+      [ "$TASK_CONTROL_LOCK_HELD" = 1 ] || return 0
+      fm_backlog_row_probe "$DATA" "$id" || {
+        [ "$FM_BACKLOG_ROW_RESULT" = not_found ] && return 0
+        fail "cannot identify the task being updated: ${FM_BACKLOG_ROW_ERROR:-unreadable backlog}"
+      }
+      row_state=${FM_BACKLOG_ROW_STATE%% *}
+      existing_kind=$FM_BACKLOG_ROW_KIND
+      target_kind=$TASK_KIND
+      case "$target_kind:$existing_kind" in
+        ship:*|scout:*|*:ship|*:scout) ;;
+        *) return 0 ;;
+      esac
+      meta="$task_state/$id.meta"
+      close_marker="$task_state/$id.backlog-close"
+      if [ "$row_state" = in_flight ]; then
+        if [ -e "$close_marker" ] || [ -L "$close_marker" ] \
+          || ! fm_backlog_worker_meta_valid "$meta" "$target_kind" "$task_state"; then
+          fail "$id is in_flight and lacks a valid '$target_kind' worker record (${FM_BACKLOG_TRANSITION_ERROR:-pending close marker present}); refusing $TASK_COMMAND --kind $target_kind"
+        fi
+      elif [ "$row_state" = "done" ]; then
+
+        if [ -e "$meta" ] || [ -L "$meta" ] || [ -e "$close_marker" ] || [ -L "$close_marker" ]; then
+          fail "$id is done while a worker record or pending close marker still exists; refusing $TASK_COMMAND --kind $target_kind"
+        fi
+      fi
+      return 0
+      ;;
+    start)
+      [ "$TASK_CONTROL_LOCK_HELD" = 1 ] || return 0
+      fm_backlog_row_probe "$DATA" "$id" || {
+        [ "$FM_BACKLOG_ROW_RESULT" = not_found ] && return 0
+        fail "cannot identify the task being started: ${FM_BACKLOG_ROW_ERROR:-unreadable backlog}"
+      }
+      case "$FM_BACKLOG_ROW_KIND" in ship|scout) ;; *) return 0 ;; esac
+      meta="$task_state/$id.meta"
+      close_marker="$task_state/$id.backlog-close"
+      if [ -e "$close_marker" ] || [ -L "$close_marker" ]; then
+        fail "$id ($FM_BACKLOG_ROW_KIND) has a pending close marker at $close_marker; wait for cleanup before starting via bin/fm-spawn.sh $id <project> --lease-only ... or bin/fm-spawn.sh"
+      fi
+      if ! fm_backlog_worker_meta_valid "$meta" "$FM_BACKLOG_ROW_KIND" "$task_state"; then
+        fail "$id ($FM_BACKLOG_ROW_KIND) cannot start without a valid worker record ($FM_BACKLOG_TRANSITION_ERROR); launch with bin/fm-spawn.sh or acquire a headless lease with bin/fm-spawn.sh $id <project> --lease-only ..."
+      fi
+      return 0
+      ;;
+    reopen)
+      [ "$TASK_CONTROL_LOCK_HELD" = 1 ] || return 0
+      fm_backlog_row_probe "$DATA" "$id" || {
+        [ "$FM_BACKLOG_ROW_RESULT" = not_found ] && return 0
+        fail "cannot identify the task being reopened: ${FM_BACKLOG_ROW_ERROR:-unreadable backlog}"
+      }
+      case "$FM_BACKLOG_ROW_KIND" in ship|scout) ;; *) return 0 ;; esac
+      meta="$task_state/$id.meta"
+      close_marker="$task_state/$id.backlog-close"
+      if [ -e "$meta" ] || [ -L "$meta" ] || [ -e "$close_marker" ] || [ -L "$close_marker" ]; then
+        fail "$id ($FM_BACKLOG_ROW_KIND) has a live worker record or pending close marker; tear it down with bin/fm-teardown.sh $id before reopening"
+      fi
+      return 0
+      ;;
+  esac
+  return 0
 }
 
 TASK_CONTROL_LOCK_HELD=0
@@ -282,7 +385,7 @@ guard_completion() {
     fail "$id is an open owner call (a captain hold); resolve it with bin/fm-captain-hold.sh before completing it"
   fi
   case "$FM_BACKLOG_ROW_KIND" in ship|scout) ;; *) return 0 ;; esac
-  [ ! -e "${FM_STATE_OVERRIDE:-$FM_HOME/state}/$id.meta" ] \
+  { [ ! -e "${FM_STATE_OVERRIDE:-$FM_HOME/state}/$id.meta" ] && [ ! -L "${FM_STATE_OVERRIDE:-$FM_HOME/state}/$id.meta" ]; } \
     || fail "$id has a live task record; complete it with bin/fm-teardown.sh $id, which owns the landing proof"
   if [ "${FM_BACKLOG_ROW_STATE%% *}" != "done" ] && [ "$FM_BACKLOG_ROW_HOLD_KIND" = captain ]; then
     fail "$id is an open captain call; resolve it with bin/fm-captain-hold.sh answer or reconcile close before completing the deliverable"
@@ -349,6 +452,7 @@ if [ "$TASK_HELP" = 0 ] && [[ "$TASK_ID" =~ ^[A-Za-z0-9._-]+$ ]]; then
   fm_lock_acquire_wait "$TASK_META_LOCK" || exit 1
   TASK_META_LOCK_HELD=1
 fi
+guard_start
 guard_completion
 if [ "$GUARD_STRIP_DROP" = 1 ]; then
   # The drop words stay in the retained file; tasks-axi receives only the fixed note.
