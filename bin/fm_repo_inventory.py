@@ -256,13 +256,41 @@ def find_consumers(root: Path, target_rel: str) -> tuple[list[str], list[str], b
     return sorted(direct_tests), sorted(transitive_bins), complete
 
 
+def scan_health(root: Path) -> bool:
+    """Return True when every bin/ source is readable and every .py parses.
+
+    This is the Stage 1 health probe for a curated change: a curated rule owns
+    an exact blast radius, so a >4-edge frontier is irrelevant to it, but a
+    scanner or parse fault would make any inventory-based safety net unusable.
+    """
+    ok = True
+    for rel in _iter_bin_files(root):
+        fp = root / rel
+        try:
+            raw = fp.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            ok = False
+            continue
+        if fp.suffix == ".py":
+            try:
+                ast.parse(raw, filename=str(fp))
+            except SyntaxError:
+                ok = False
+    return ok
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="fm_repo_inventory.py")
     sub = parser.add_subparsers(dest="cmd", required=True)
     p_con = sub.add_parser("consumers")
     p_con.add_argument("--root", required=True)
     p_con.add_argument("--path", required=True)
+    p_health = sub.add_parser("check-health")
+    p_health.add_argument("--root", required=True)
     args = parser.parse_args(argv)
+
+    if args.cmd == "check-health":
+        return 0 if scan_health(Path(args.root).resolve()) else 1
 
     if args.cmd == "consumers":
         tests, bins, complete = find_consumers(Path(args.root).resolve(), args.path)

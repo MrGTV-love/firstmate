@@ -345,6 +345,14 @@ test_inventory_edge_boundaries_and_degraded_scans() {
   expect_full_suite_fallback "a five-edge chain" "tests/fm-chain5.test.sh"
   git -C "$repo" checkout -q -- bin/chain5-b0.sh
 
+  # An uncurated five-edge chain with no .paths row also fails safe.
+  make_chain chain6 5
+  git -C "$repo" add -A
+  git -C "$repo" commit -q -m chain6
+  printf '\nexit 0\n' >>"$repo/bin/chain6-b0.sh"
+  expect_full_suite_fallback "an uncurated five-edge chain" "tests/fm-chain6.test.sh"
+  git -C "$repo" checkout -q -- bin/chain6-b0.sh
+
   # A cycle terminates and stays complete.
   printf '#!/usr/bin/env bash\nsource bin/cycle-b.sh\nexit 0\n' >"$repo/bin/cycle-a.sh"
   printf '#!/usr/bin/env bash\nsource bin/cycle-a.sh\nexit 0\n' >"$repo/bin/cycle-b.sh"
@@ -504,6 +512,139 @@ SH
   pass "a .mjs to .ts to .sh chain selects the shell caller's suite alongside the competing .mjs consumer"
 }
 
+test_curated_bin_scan_health_without_paths() {
+  local tmp repo out rc nopy tool tool_path
+  tmp=$(mktemp -d "${TMP_BASE}/fm-curated-scan.XXXXXX")
+  # shellcheck disable=SC2064
+  trap "chmod -R u+rwX '$tmp' 2>/dev/null; rm -rf '$tmp'" RETURN
+  repo="$tmp/repo"
+  mkdir -p "$repo/bin" "$repo/tests"
+  cp "$RUNNER" "$ROOT/bin/fm_repo_inventory.py" "$ROOT/bin/fm-duration.py" \
+    "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
+  cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
+  cp -R "$ROOT/tests/manifests" "$repo/tests/"
+  chmod +x "$repo/bin/fm-test-run.sh" "$repo/bin/fm_repo_inventory.py"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-tier1-reap.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-tier1-reap.test.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-unrelated.test.sh"
+  chmod +x "$repo/bin/fm-tier1-reap.sh" "$repo/tests/fm-tier1-reap.test.sh" "$repo/tests/fm-unrelated.test.sh"
+  # No families/*.paths file exists: only the curated rule maps this path.
+  git -C "$repo" init -q
+  git -C "$repo" config user.name test
+  git -C "$repo" config user.email test@example.invalid
+  git -C "$repo" add -A
+  git -C "$repo" commit -q -m init
+
+  select_changed() { (cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --base HEAD --list 2>"$tmp/err"); }
+  select_changed_mapped() { (cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --changed-mapped-only --base HEAD --list 2>"$tmp/err"); }
+
+  healthy_only_curated() {
+    printf '\nexit 0\n' >>"$repo/bin/fm-tier1-reap.sh"
+    rc=0
+    out=$(select_changed) || rc=$?
+    [ "$rc" -eq 0 ] || fail "a healthy curated bin scan must select cleanly, got exit $rc"
+    [ "$out" = "tests/fm-tier1-reap.test.sh" ] \
+      || fail "a healthy curated bin scan must select only its curated suite: $out"
+    if grep -Fq 'incomplete dependency scan' "$tmp/err"; then
+      fail "a healthy curated bin scan must not report an incomplete scan"
+    fi
+    rc=0
+    out=$(select_changed_mapped) || rc=$?
+    [ "$rc" -eq 0 ] || fail "a healthy curated bin scan must stay mapped, got exit $rc"
+    [ "$out" = "tests/fm-tier1-reap.test.sh" ] \
+      || fail "mapped-only must keep only the curated suite for a healthy scan: $out"
+    git -C "$repo" checkout -q -- bin/fm-tier1-reap.sh
+  }
+
+  degraded_scan_fails_closed() {  # <label>
+    local label=$1
+    printf '\nexit 0\n' >>"$repo/bin/fm-tier1-reap.sh"
+    rc=0
+    out=$(select_changed) || rc=$?
+    [ "$rc" -eq 0 ] || fail "$label must select the complete suite under --changed, got exit $rc"
+    assert_contains "$out" "tests/fm-unrelated.test.sh" "$label must fall back to the complete suite"
+    assert_contains "$out" "tests/fm-tier1-reap.test.sh" "$label must keep the curated suite"
+    assert_contains "$(cat "$tmp/err")" "incomplete dependency scan" "$label must report the incomplete scan"
+    rc=0
+    out=$(select_changed_mapped) || rc=$?
+    [ "$rc" -ne 0 ] || fail "$label must fail closed under --changed-mapped-only"
+    assert_contains "$(cat "$tmp/err")" "incomplete dependency scan" "$label must name the degraded scan"
+    git -C "$repo" checkout -q -- bin/fm-tier1-reap.sh
+  }
+
+  healthy_only_curated
+
+  cp "$ROOT/bin/fm_repo_inventory.py" "$tmp/inventory.py"
+  printf '#!/usr/bin/env python3\nraise SystemExit(3)\n' >"$repo/bin/fm_repo_inventory.py"
+  git -C "$repo" add bin/fm_repo_inventory.py
+  git -C "$repo" commit -q -m inventory-failure
+  degraded_scan_fails_closed "a nonzero inventory exit on a curated bin path"
+  cp "$tmp/inventory.py" "$repo/bin/fm_repo_inventory.py"
+  git -C "$repo" add bin/fm_repo_inventory.py
+  git -C "$repo" commit -q -m restore-inventory
+
+  printf 'def broken(:\n' >"$repo/bin/fm_bad_syntax.py"
+  git -C "$repo" add bin/fm_bad_syntax.py
+  git -C "$repo" commit -q -m syntax-error
+  degraded_scan_fails_closed "a SyntaxError on a curated bin path"
+  git -C "$repo" rm -q bin/fm_bad_syntax.py
+  git -C "$repo" commit -q -m remove-syntax-error
+
+  # A PATH without python3 must degrade the curated scan too.
+  nopy="$tmp/no-python3"
+  mkdir -p "$nopy"
+  for tool in bash sh git awk sed grep cut tr sort uniq wc mktemp rm mkdir cp mv cat ls \
+    find head tail chmod date basename dirname readlink xargs env tee uname xcrun perl; do
+    tool_path=$(command -v "$tool") || continue
+    ln -sf "$tool_path" "$nopy/$tool"
+  done
+  printf '\nexit 0\n' >>"$repo/bin/fm-tier1-reap.sh"
+  rc=0
+  out=$(cd "$repo" && PATH="$nopy" /bin/bash bin/fm-test-run.sh --changed --base HEAD --list 2>"$tmp/err") || rc=$?
+  [ "$rc" -eq 0 ] || fail "a missing python3 on a curated bin path must select the complete suite, got exit $rc"
+  assert_contains "$out" "tests/fm-unrelated.test.sh" "a missing python3 must fall back for a curated bin path"
+  assert_contains "$(cat "$tmp/err")" "incomplete dependency scan" "a missing python3 must report the curated-path scan failure"
+  rc=0
+  out=$(cd "$repo" && PATH="$nopy" /bin/bash bin/fm-test-run.sh --changed --changed-mapped-only --base HEAD --list 2>"$tmp/err") || rc=$?
+  [ "$rc" -ne 0 ] || fail "a missing python3 on a curated bin path must fail closed under --changed-mapped-only"
+  git -C "$repo" checkout -q -- bin/fm-tier1-reap.sh
+
+  # An unreadable bin/ source is an OSError the health probe must catch.
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-bad-unreadable.sh"
+  git -C "$repo" add bin/fm-bad-unreadable.sh
+  git -C "$repo" commit -q -m unreadable-source
+  chmod 000 "$repo/bin/fm-bad-unreadable.sh"
+  degraded_scan_fails_closed "an unreadable bin/ source on a curated bin path"
+  chmod 644 "$repo/bin/fm-bad-unreadable.sh"
+  git -C "$repo" rm -q bin/fm-bad-unreadable.sh
+  git -C "$repo" commit -q -m remove-unreadable-source
+
+  # A healthy tree still selects only the curated suite even when the
+  # uncurated fanout of that path would overflow four edges: curated Stage 1
+  # ownership is authoritative, and only a hard fault may widen it.
+  printf '#!/usr/bin/env bash\nsource bin/fm-tier1-reap.sh\nexit 0\n' >"$repo/bin/fm-tier1-hop1.sh"
+  printf '#!/usr/bin/env bash\nsource bin/fm-tier1-hop1.sh\nexit 0\n' >"$repo/bin/fm-tier1-hop2.sh"
+  printf '#!/usr/bin/env bash\nsource bin/fm-tier1-hop2.sh\nexit 0\n' >"$repo/bin/fm-tier1-hop3.sh"
+  printf '#!/usr/bin/env bash\nsource bin/fm-tier1-hop3.sh\nexit 0\n' >"$repo/bin/fm-tier1-hop4.sh"
+  printf '#!/usr/bin/env bash\nsource bin/fm-tier1-hop4.sh\nexit 0\n' >"$repo/bin/fm-tier1-hop5.sh"
+  printf '#!/usr/bin/env bash\necho bin/fm-tier1-hop5.sh\nexit 0\n' >"$repo/tests/fm-tier1-chain.test.sh"
+  chmod +x "$repo/bin/fm-tier1-hop"*.sh "$repo/tests/fm-tier1-chain.test.sh"
+  git -C "$repo" add -A
+  git -C "$repo" commit -q -m curated-hub-fanout
+  printf '\nexit 0\n' >>"$repo/bin/fm-tier1-reap.sh"
+  rc=0
+  out=$(select_changed) || rc=$?
+  [ "$rc" -eq 0 ] || fail "a healthy curated hub scan must select cleanly, got exit $rc"
+  [ "$out" = "tests/fm-tier1-reap.test.sh" ] \
+    || fail "a healthy curated hub change must keep only its curated suite: $out"
+  if grep -Fq 'incomplete dependency scan' "$tmp/err"; then
+    fail "a >4-edge fanout must not widen an authoritative curated Stage 1 rule"
+  fi
+  git -C "$repo" checkout -q -- bin/fm-tier1-reap.sh
+
+  pass "a curated bin path checks hard scanner health without a .paths row: healthy keeps its exact suite even at >4-edge fanout, and each hard fault falls back"
+}
+
 test_lint_partition_hints_fall_back_without_losing_roots() {
   local tmp repo part selected all hints union
   tmp=$(mktemp -d "${TMP_BASE}/fm-lint-hint-faults.XXXXXX")
@@ -582,4 +723,5 @@ test_manifest_faults_fail_closed_in_both_modes
 test_python_import_forms_and_deleted_module_selection
 test_inventory_edge_boundaries_and_degraded_scans
 test_esm_typescript_chain_selects_dispatch_resolve
+test_curated_bin_scan_health_without_paths
 test_lint_partition_hints_fall_back_without_losing_roots

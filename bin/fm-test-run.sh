@@ -2153,20 +2153,21 @@ families_for_unmapped_bin() {
   [ "$found" -eq 1 ]
 }
 
-# bin_scan_incomplete <path>: succeed and print __incomplete_scan__ when
-# bin/fm_repo_inventory.py cannot complete a scan for <path> (missing
-# interpreter, nonzero exit, or an incomplete report). Curated rules own the
-# selection for their paths, but they must not hide a scanner that cannot
-# finish, so a matching families/*.paths row still carries the degraded signal.
+# bin_scan_incomplete <path>: succeed and print __incomplete_scan__ when a hard
+# scanner or repository fault makes an inventory-based safety net unusable
+# (missing interpreter, a nonzero scanner exit, an unreadable bin/ source, or a
+# bin/ Python file that does not parse). A curated Stage 1 rule owns an exact
+# blast radius, so a healthy tree emits nothing here even when the uncurated
+# >4-edge fanout of a hub would overflow find_consumers.
 bin_scan_incomplete() {
-  local path=$1 inv_helper="$ROOT/bin/fm_repo_inventory.py" inv_out='' inv_rc=0
+  local path=$1 inv_helper="$ROOT/bin/fm_repo_inventory.py" inv_rc=0
   [ -f "$inv_helper" ] || return 1
   if command -v python3 >/dev/null 2>&1; then
-    inv_out=$(python3 "$inv_helper" consumers --root "$ROOT" --path "$path" 2>/dev/null) || inv_rc=$?
+    python3 "$inv_helper" check-health --root "$ROOT" >/dev/null 2>&1 || inv_rc=$?
   else
     inv_rc=127
   fi
-  if [ "$inv_rc" -ne 0 ] || grep -qx $'incomplete\t1' <<<"$inv_out"; then
+  if [ "$inv_rc" -ne 0 ]; then
     printf '__incomplete_scan__:%s\n' "$path"
     return 0
   fi
@@ -2441,14 +2442,14 @@ families_for_changed_path() {
       ;;
   esac
   if curated_path_rules "$path"; then
-    # A families/*.paths row is additive with the curated mapping. When it can
-    # map a bin/ source, keep the degraded-scan signal too so curated ownership
-    # never turns an unfinished scanner into a partial mapped-only selection.
-    if families_for_manifest_paths "$path"; then
-      case "$path" in
-        bin/*) bin_scan_incomplete "$path" || true ;;
-      esac
-    fi
+    # A families/*.paths row is additive with the curated mapping. A curated
+    # bin/ path also keeps the hard-fault signal on its own: a family or
+    # script rule owns an exact Stage 1 selection, but a scanner that cannot
+    # parse or read the tree must still fail safe.
+    families_for_manifest_paths "$path" || true
+    case "$path" in
+      bin/*) bin_scan_incomplete "$path" || true ;;
+    esac
     return 0
   fi
   case "$path" in
