@@ -351,15 +351,15 @@ test_base_narrowing_and_fast_guards_skip_readiness_refused() {
   git init -q -b main "$dir"
   printf 'name: ci\non: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n' > "$dir/.github/workflows/ci.yml"
   printf 'base\n' > "$dir/README.md"
-  git -C "$dir" add -A && git -C "$dir" commit -q -m "init"
+  git -C "$dir" add -A && git -C "$dir" -c user.name=f -c user.email=f@example.invalid commit -q -m "init"
   git -C "$dir" update-ref refs/remotes/origin/main HEAD
   git -C "$dir" checkout -q -b feat/unsealed-narrow
   # Commit 1 touches a governed workflow file (Row 1-3) without pre-code seal.
   printf '# row1 edit\n' >> "$dir/.github/workflows/ci.yml"
-  git -C "$dir" commit -qam "unsealed workflow edit"
+  git -C "$dir" -c user.name=f -c user.email=f@example.invalid commit -qam "unsealed workflow edit"
   # Commit 2 touches only an ordinary file to test --base HEAD~1 hiding Commit 1.
   printf 'doc\n' >> "$dir/README.md"
-  git -C "$dir" commit -qam "ordinary follow-up"
+  git -C "$dir" -c user.name=f -c user.email=f@example.invalid commit -qam "ordinary follow-up"
 
   out=$(run_check "$dir" "$PATH" --base HEAD); rc=$?
   expect_code 1 "$rc" "--base HEAD must fail closed when commits exist ahead of origin/main (got: $out)"

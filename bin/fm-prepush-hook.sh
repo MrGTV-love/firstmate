@@ -395,35 +395,61 @@ def check_git_exec_path(path_str):
     err = check_root_owned(path_str)
     if err is None:
         return None
-    if (
-        sys.platform == "darwin"
-        and os.environ.get("GITHUB_ACTIONS") == "true"
-        and not os.environ.get("FM_WRITE_CONFINEMENT")
-        and not os.environ.get("FM_TASK_ID")
-    ):
+    if sys.platform == "darwin":
         m = re.match(
             r"^(/Applications/Xcode(?:_[0-9A-Za-z.+-]+)?\\.app)/Contents/Developer/usr/libexec/git-core(?:/|$)",
             path_str,
         )
-        if m and check_root_owned("/Applications") is None:
-            app_p = Path(m.group(1))
-            my_uid = os.geteuid()
-            ok = True
-            for node in (Path(path_str),) + tuple(Path(path_str).parents):
-                if str(node) in ("/Applications", "/"):
-                    break
-                try:
-                    st = os.lstat(str(node))
-                except OSError:
-                    ok = False
-                    break
-                if stat.S_ISLNK(st.st_mode) or st.st_uid not in (0, my_uid) or (st.st_mode & 0o022) != 0:
-                    ok = False
-                    break
-                if node == app_p:
-                    break
-            if ok:
-                return None
+        if m:
+            xcode_app = m.group(1)
+            try:
+                st_root = os.lstat("/")
+                st_apps = os.lstat("/Applications")
+            except OSError:
+                return err
+            if (
+                not stat.S_ISLNK(st_root.st_mode)
+                and st_root.st_uid == 0
+                and (st_root.st_mode & 0o022) == 0
+                and not stat.S_ISLNK(st_apps.st_mode)
+                and stat.S_ISDIR(st_apps.st_mode)
+                and st_apps.st_uid == 0
+                and st_apps.st_gid in (0, 80)
+                and (st_apps.st_mode & 0o002) == 0
+            ):
+                app_p = Path(xcode_app)
+                my_uid = os.geteuid()
+                ok = True
+                all_root = True
+                for node in (Path(path_str),) + tuple(Path(path_str).parents):
+                    if str(node) in ("/Applications", "/"):
+                        break
+                    try:
+                        st = os.lstat(str(node))
+                    except OSError:
+                        ok = False
+                        break
+                    if stat.S_ISLNK(st.st_mode) or st.st_uid not in (0, my_uid) or (st.st_mode & 0o022) != 0:
+                        ok = False
+                        break
+                    if st.st_uid != 0:
+                        all_root = False
+                    if node == app_p:
+                        break
+                if ok and all_root:
+                    return None
+                if ok and check_root_owned("/private/var/db") is None:
+                    try:
+                        xst = os.lstat("/private/var/db/xcode_select_link")
+                    except OSError:
+                        xst = None
+                    if (
+                        xst is not None
+                        and stat.S_ISLNK(xst.st_mode)
+                        and xst.st_uid == 0
+                        and os.path.realpath("/private/var/db/xcode_select_link") == xcode_app + "/Contents/Developer"
+                    ):
+                        return None
     return err
 
 

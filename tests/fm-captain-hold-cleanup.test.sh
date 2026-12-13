@@ -1545,7 +1545,7 @@ test_pr_merge_entrypoint_separates_an_unreadable_record_from_an_absent_one() {
   fm_git_worktree "$repo" "$wt" "fm/$id"
   base_sha=$(git -C "$wt" rev-parse main)
   printf 'ordinary pr delivery\n' > "$wt/ordinary.txt"
-  git -C "$wt" add ordinary.txt && git -C "$wt" commit -q -m "ordinary"
+  git -C "$wt" add ordinary.txt && git -C "$wt" -c user.name=f -c user.email=f@example.invalid commit -q -m "ordinary"
   head_sha=$(git -C "$wt" rev-parse HEAD)
   configure_merged_github "$home" "$head_sha" "$base_sha"
   write_origin_meta "$home" "$id" ship

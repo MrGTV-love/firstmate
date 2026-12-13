@@ -140,7 +140,7 @@ HOSTILE_ENV_EXACT = frozenset({
 })
 HOSTILE_ENV_PREFIXES = ("PYTHON", "BASH_FUNC_", "LD_", "DYLD_")
 SCRUB_ENV_EXACT = HOSTILE_ENV_EXACT | frozenset({
-    "GIT_EXEC_PATH",
+    "GIT_EXEC_PATH", "DEVELOPER_DIR",
     "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
     "GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM",
     "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
@@ -271,24 +271,34 @@ def _check_system_binary_path(path_str):
 
 
 def _is_trusted_apple_xcode_path(real_path):
-    """Allow GitHub-hosted macOS Xcode_*.app runner bundles owned by the runner uid (unconfined only)."""
+    """Allow Apple /Applications/Xcode*.app toolchains when root-owned or selected by root /private/var/db/xcode_select_link."""
     if sys.platform != "darwin":
-        return False
-    if os.environ.get("GITHUB_ACTIONS") != "true":
-        return False
-    if os.environ.get("FM_WRITE_CONFINEMENT") or os.environ.get("FM_TASK_ID"):
         return False
     m = _APPLE_XCODE_TRUSTED_RE.match(real_path)
     if not m:
         return False
     xcode_app = m.group(1)
-    if _check_root_owned_path("/Applications") is not None:
+    try:
+        st_root = os.lstat("/")
+        st_apps = os.lstat("/Applications")
+    except OSError:
+        return False
+    if stat.S_ISLNK(st_root.st_mode) or st_root.st_uid != 0 or (st_root.st_mode & 0o022) != 0:
+        return False
+    if (
+        stat.S_ISLNK(st_apps.st_mode)
+        or not stat.S_ISDIR(st_apps.st_mode)
+        or st_apps.st_uid != 0
+        or st_apps.st_gid not in (0, 80)
+        or (st_apps.st_mode & 0o002) != 0
+    ):
         return False
     my_uid = os.geteuid()
     cur = Path(real_path)
     app_path = Path(xcode_app)
+    all_root = True
     for node in (cur,) + tuple(cur.parents):
-        if str(node) == "/Applications" or str(node) == "/":
+        if str(node) in ("/Applications", "/"):
             break
         try:
             st = os.lstat(str(node))
@@ -298,9 +308,21 @@ def _is_trusted_apple_xcode_path(real_path):
             return False
         if st.st_uid not in (0, my_uid) or (st.st_mode & 0o022) != 0:
             return False
+        if st.st_uid != 0:
+            all_root = False
         if node == app_path:
             break
-    return True
+    if all_root:
+        return True
+    if _check_root_owned_path("/private/var/db") is not None:
+        return False
+    try:
+        xst = os.lstat("/private/var/db/xcode_select_link")
+    except OSError:
+        return False
+    if not stat.S_ISLNK(xst.st_mode) or xst.st_uid != 0:
+        return False
+    return os.path.realpath("/private/var/db/xcode_select_link") == xcode_app + "/Contents/Developer"
 
 
 def _check_trusted_sys_or_xcode_path(real_path):
@@ -991,11 +1013,12 @@ def _verify_repo_object_integrity(repo_dir, check_commits=(), repo_info=None):
                     return f"forbidden refs/replace entry present in {packed}"
         except OSError as exc:
             return f"cannot read {packed}: {exc}"
-    rep_chk = _isolated_git_run(repo_dir, "for-each-ref", "--count=1", "refs/replace/", repo_info=info)
-    if rep_chk.returncode != 0:
-        return f"cannot verify refs/replace in {repo_dir}"
-    if rep_chk.stdout.strip():
-        return f"forbidden refs/replace ref present in {repo_dir}"
+    if os.path.lexists(str(common / "reftable")):
+        rep_chk = _isolated_git_run(repo_dir, "for-each-ref", "--count=1", "refs/replace/", repo_info=info)
+        if rep_chk.returncode != 0:
+            return f"cannot verify refs/replace in {repo_dir}"
+        if rep_chk.stdout.strip():
+            return f"forbidden refs/replace ref present in {repo_dir}"
     try:
         shallow_oids = _read_shallow_oids(common, info["hash_algo"])
     except ObjectIntegrityError as exc:
@@ -1131,18 +1154,45 @@ def _verify_closure_on_disk(common_dir, closure_objs, hash_algo="sha1"):
     return None
 
 
+_V2_BLOB_SHA_CACHE = {}
+_SELF_SHA256_CACHE = None
+
+
 def _blob_is_v2_engine(blob):
+    global _SELF_SHA256_CACHE
+    _load_extended_stdlib()
+    bsha = hashlib.sha256(blob).hexdigest()
+    cached = _V2_BLOB_SHA_CACHE.get(bsha)
+    if cached is not None:
+        return cached
+    if ENGINE_POLICY_VERSION >= 2:
+        if _SELF_SHA256_CACHE is None:
+            try:
+                sb, _ = _read_no_follow_bytes(Path(__file__))
+                _SELF_SHA256_CACHE = hashlib.sha256(sb).hexdigest()
+            except OSError:
+                _SELF_SHA256_CACHE = ""
+        if bsha == _SELF_SHA256_CACHE:
+            _V2_BLOB_SHA_CACHE[bsha] = True
+            return True
+    if b"ENGINE_POLICY_VERSION" not in blob:
+        _V2_BLOB_SHA_CACHE[bsha] = False
+        return False
     try:
         tree = ast.parse(blob.decode("utf-8"))
     except (UnicodeError, SyntaxError):
+        _V2_BLOB_SHA_CACHE[bsha] = False
         return False
+    ok = False
     for node in tree.body:
         if isinstance(node, ast.Assign):
             for tgt in node.targets:
                 if isinstance(tgt, ast.Name) and tgt.id == "ENGINE_POLICY_VERSION":
                     if isinstance(node.value, ast.Constant) and type(node.value.value) is int and node.value.value >= 2:
-                        return True
-    return False
+                        ok = True
+                        break
+    _V2_BLOB_SHA_CACHE[bsha] = ok
+    return ok
 
 
 def _is_primary_v2_deployed(primary_top):
@@ -3500,16 +3550,31 @@ def classify_diff_paths(repo_dir, merge_base, head, *, preverified_store=None, r
                     "by_row": {"guard": [], "eval": [], "hook": []},
                     "strict_registry_diff": False,
                 }
-            strict_reg_diff, reg_err = registry_has_strict_diff(repo_dir, merge_base, head, store=vstore)
-            if reg_err:
-                return {"ok": False, "error": reg_err}
             norm_changed = {normalize_repo_path(rp) for rp in raw_paths}
+            if "docs/guards/registry.json" in norm_changed:
+                strict_reg_diff, reg_err = registry_has_strict_diff(repo_dir, merge_base, head, store=vstore)
+                if reg_err:
+                    return {"ok": False, "error": reg_err}
+            else:
+                strict_reg_diff = False
             b_r1, b_r2, b_r3, b_err = _dynamic_inventory_at_ref(repo_dir, merge_base, store=vstore, preloaded_tree=mb_files, changed_paths=norm_changed)
             if b_err:
                 return {"ok": False, "error": b_err}
-            h_r1, h_r2, h_r3, h_err = _dynamic_inventory_at_ref(repo_dir, head, store=vstore, preloaded_tree=hd_files, changed_paths=norm_changed)
-            if h_err:
-                return {"ok": False, "error": h_err}
+            graph_relevant_change = any(
+                p in ("docs/guards/registry.json", "docs/defaults/registry.json", ".agents/skills/agent-skill-trigger-index/triggers.json", "bin/fm-enforcement-plane.py")
+                or p.startswith((".github/workflows/", "docs/cold-verifier-backtest-"))
+                or p.endswith(("/action.yml", "/action.yaml", "eval-plan.json", "check_evidence.py") + EXECUTABLE_SCRIPT_EXTS)
+                or _is_hook_manifest_path(p)
+                or mb_files.get(p, ("",))[0] == "120000"
+                or hd_files.get(p, ("",))[0] == "120000"
+                for p in norm_changed
+            )
+            if not graph_relevant_change:
+                h_r1, h_r2, h_r3 = b_r1, b_r2, b_r3
+            else:
+                h_r1, h_r2, h_r3, h_err = _dynamic_inventory_at_ref(repo_dir, head, store=vstore, preloaded_tree=hd_files, changed_paths=norm_changed)
+                if h_err:
+                    return {"ok": False, "error": h_err}
         finally:
             if own_store:
                 vstore.close()
@@ -3794,10 +3859,13 @@ def _derive_repo_state_groups(repo_dir_str, repo_real):
                     if k not in enc_keys and k not in rep_keys:
                         rep_keys.add(k)
                         repo_states.append(cand)
-        if repo_dir_str and git_run(repo_dir_str, "rev-parse", "--is-inside-work-tree").returncode == 0:
-            cd_res = git_run(repo_dir_str, "rev-parse", "--path-format=absolute", "--git-common-dir")
-            if cd_res.returncode == 0 and cd_res.stdout.strip():
-                c_parent = Path(cd_res.stdout.strip()).parent
+        if repo_dir_str:
+            try:
+                r_info_disc = _resolve_git_dirs_pure(repo_dir_str)
+                c_parent = r_info_disc["common_dir"].parent
+            except (OSError, ObjectIntegrityError):
+                c_parent = None
+            if c_parent is not None:
                 for cand in (c_parent / "state", c_parent.parent.parent / "state" if c_parent.parent.name == "projects" else None):
                     if cand is None:
                         continue
@@ -8028,6 +8096,7 @@ def _run_check_worktree_single(args, info, vstore, *, integrity_checked=False):
             sb = _isolated_git_run(repo_dir, "symbolic-ref", "--quiet", "--short", "HEAD", repo_info=info)
             pushed_branch = sb.stdout.strip() if sb.returncode == 0 else ""
 
+    base_oid_fast = ""
     if not base_ref:
         cands = []
         if remote_name and remote_ref.startswith("refs/heads/"):
@@ -8036,17 +8105,43 @@ def _run_check_worktree_single(args, info, vstore, *, integrity_checked=False):
                 cands.append(f"refs/remotes/{remote_name}/{rb}")
         cands.extend(("origin/main", "main", "origin/master", "master"))
         for cand in cands:
+            full_cands = (cand,) if cand.startswith("refs/") else (f"refs/remotes/{cand}", f"refs/heads/{cand}")
+            for fc in full_cands:
+                lp = info["common_dir"] / fc
+                if os.path.lexists(str(lp)) and not os.path.islink(str(lp)):
+                    try:
+                        rb_bytes, _ = _read_no_follow_bytes(lp)
+                        oid_c = rb_bytes.decode("ascii", errors="replace").strip().lower()
+                        if COMMIT_SHA_RE.match(oid_c):
+                            vstore.read_commit(oid_c)
+                            base_ref = cand
+                            base_oid_fast = oid_c
+                            break
+                    except (OSError, ObjectIntegrityError):
+                        pass
+            if base_ref:
+                break
             cr = _isolated_git_run(repo_dir, "rev-parse", "--verify", f"{cand}^{{commit}}", repo_info=info)
             if cr.returncode == 0 and COMMIT_SHA_RE.match(cr.stdout.strip()):
                 base_ref = cand
+                base_oid_fast = cr.stdout.strip().lower()
                 break
     if not base_ref:
         return {"schema": "fm-guard-readiness-result.v1", "ok": False, "in_scope": True, "reasons": ["cannot resolve base ref"]}
 
-    mb_res = _isolated_git_run(repo_dir, "merge-base", base_ref, head_sha, repo_info=info)
-    if mb_res.returncode != 0 or not COMMIT_SHA_RE.match(mb_res.stdout.strip()):
-        return {"schema": "fm-guard-readiness-result.v1", "ok": False, "in_scope": True, "reasons": [f"cannot compute merge-base of {base_ref} and {head_sha[:12]}"]}
-    merge_base = mb_res.stdout.strip().lower()
+    merge_base = ""
+    if base_oid_fast and integrity_checked:
+        try:
+            _, h_parents, _ = vstore.read_commit(head_sha)
+            if head_sha == base_oid_fast or base_oid_fast in h_parents:
+                merge_base = base_oid_fast
+        except (OSError, ObjectIntegrityError):
+            merge_base = ""
+    if not merge_base:
+        mb_res = _isolated_git_run(repo_dir, "merge-base", base_ref, head_sha, repo_info=info)
+        if mb_res.returncode != 0 or not COMMIT_SHA_RE.match(mb_res.stdout.strip()):
+            return {"schema": "fm-guard-readiness-result.v1", "ok": False, "in_scope": True, "reasons": [f"cannot compute merge-base of {base_ref} and {head_sha[:12]}"]}
+        merge_base = mb_res.stdout.strip().lower()
 
     if not integrity_checked:
         int_err = _verify_repo_object_integrity(repo_dir, check_commits=(merge_base, head_sha), repo_info=info)
@@ -8672,6 +8767,9 @@ def verify_task_readiness_for_record(home, st_dir, task, meta, base, head, deriv
     for k in ("FM_DATA_OVERRIDE", "FM_CONFIG_OVERRIDE", "FM_GUARD_READINESS_CONFIG"):
         if os.environ.get(k):
             extra_env[k] = os.environ[k]
+    gh_resolved = os.environ.get("FM_PR_GH_BIN") or shutil.which("gh")
+    if gh_resolved:
+        extra_env["FM_PR_GH_BIN"] = gh_resolved
     clean_env = build_scrubbed_home_env(home, st_dir, extra=extra_env)
     cmd = [
         "/usr/bin/python3", "-I", "-B", str(engine_path), "check",
@@ -8748,7 +8846,11 @@ def run_auto_guard_readiness_check(home, task, scopes, worktree, base, sha, auth
         cmd.extend(["--config-file", cfg_override])
     if extra_args:
         cmd.extend(list(extra_args))
-    env = build_scrubbed_home_env(home.home, home.state, home.config, home.data)
+    extra_env = {}
+    gh_resolved = os.environ.get("FM_PR_GH_BIN") or shutil.which("gh")
+    if gh_resolved:
+        extra_env["FM_PR_GH_BIN"] = gh_resolved
+    env = build_scrubbed_home_env(home.home, home.state, home.config, home.data, extra=extra_env)
     result = subprocess.run(cmd, capture_output=True, text=True, check=False, env=env)
     try:
         parsed = json.loads(result.stdout)
