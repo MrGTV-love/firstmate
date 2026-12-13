@@ -995,4 +995,12 @@ ADJ_IDS=$(site_ids "$ADJ_PY")
 printf '%s\n' "$ADJ_IDS" | grep -q '^site:bin/adj.py:' || fail "adjacent Python string literal writer must still be discovered: $ADJ_IDS"
 pass "Python adjacent string literal fm-guard-event.sh calls remain discovered"
 
+# Absolute host paths in owner or test must not bypass root-relative R7 checks.
+ABS_R7=$(fixture abs_path_r7)
+mutate "$ABS_R7" '.guards[0].owner = "/bin/sh" | .guards[0].test = "/bin/sh"'
+out=$("$LINT" --root "$ABS_R7" --mode enforce 2>&1) && fail "absolute host paths must fail R7: $out"
+printf '%s\n' "$out" | grep -q '^VIOLATION R7 gguard.*nonexistent owner file /bin/sh' || fail "expected R7 for absolute owner path, got: $out"
+printf '%s\n' "$out" | grep -q '^VIOLATION R7 gguard.*nonexistent test file /bin/sh' || fail "expected R7 for absolute test path, got: $out"
+pass "R7 rejects absolute host paths instead of discarding the repository root"
+
 printf 'ok - fm-guard-lint\n'

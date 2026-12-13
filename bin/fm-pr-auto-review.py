@@ -1927,12 +1927,14 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
         ]) + "\n\n" + contract
     (review_dir / "pr.diff").write_text(diff.stdout, encoding="utf-8")
     (review_dir / "contract.md").write_text(contract, encoding="utf-8")
-    (review_dir / "ci-evidence.md").write_text(ci_text(sha, view), encoding="utf-8")
     (review_dir / "dod-items.txt").write_text(
         "".join(f"{item['tier']} {item['stage']} {ident}\n" for ident, item in dod_ids.items()), encoding="utf-8")
     again = gh_view(url)
     if not again or again["headRefOid"] != sha or again.get("baseRefOid") != base:
         return "the head or base moved while the review pack was built"
+    if again_reason := review_ready_reason(url, again):
+        return again_reason
+    (review_dir / "ci-evidence.md").write_text(ci_text(sha, again), encoding="utf-8")
     (review_dir / "target.md").write_text(target_text(url, sha, again), encoding="utf-8")
     copy_records(home, task, review_dir)
     if prior_fail is None:

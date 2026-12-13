@@ -240,7 +240,7 @@ def has_exec_token(text):
 def file_has_writer(rel, cache):
     if rel in cache:
         return cache[rel]
-    full = os.path.join(root, rel)
+    full = f"{root}/{rel}"
     found = False
     if os.path.isfile(full):
         try:
@@ -319,7 +319,7 @@ for entry in guards:
             tok = tok.rstrip(".,;:")
             if tok.startswith(("config/", "state/", "projects/")):
                 continue
-            if not os.path.exists(os.path.join(root, tok)):
+            if not os.path.exists(f"{root}/{tok}"):
                 add_v("R2", gid, f"remedy names '{tok}', which does not exist")
 
     if proxy and not proxy_reason:
@@ -362,7 +362,7 @@ for entry in guards:
             f = part.replace(" ", "").replace("\t", "")
             if not f:
                 continue
-            if not os.path.exists(os.path.join(root, f)):
+            if not os.path.exists(f"{root}/{f}"):
                 add_v("R7", gid, f"nonexistent owner file {f}")
 
     # Mirrors bin/fm-guard-registry-lib.sh fm_guard_registry_test_items.
@@ -376,7 +376,7 @@ for entry in guards:
         for item in test_items:
             if any(ord(ch) < 32 or ord(ch) == 127 for ch in item):
                 add_v("R7", gid, f"test path {json.dumps(item)} holds a control character")
-            elif not os.path.exists(os.path.join(root, item)):
+            elif not os.path.exists(f"{root}/{item}"):
                 add_v("R7", gid, f"nonexistent test file {item}")
 
     if not telemetry:
@@ -428,7 +428,7 @@ if retired_path and os.path.isfile(retired_path):
                 add_v("R1", rid, "retired entry has no reason")
             if not rtest:
                 add_v("R1", rid, "retired entry has no retirement test")
-            if not os.path.exists(os.path.join(root, rtest)):
+            if not os.path.exists(f"{root}/{rtest}"):
                 add_v("R7", rid, f"retirement test {rtest} does not exist")
             if rid in active_ids:
                 add_v("R1", rid, "retired guard is still registered")
