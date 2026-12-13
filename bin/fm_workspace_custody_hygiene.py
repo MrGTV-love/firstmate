@@ -228,8 +228,26 @@ def _classify_ignored_entry(
 
     name = rel.rsplit("/", 1)[-1]
     if is_scratch_basename(name):
+        if rel.startswith((".claude/", ".opencode/", "data/", "state/")) and full.is_dir():
+            bad_sub = _first_symlink_or_err_under(full, copy_root)
+            if bad_sub is not None:
+                return False, bad_sub
         return True, ""
     return False, f"{copy_root} holds an ignored file that is neither scratch nor on the preserve list: {rel}"
+
+
+def _first_symlink_or_err_under(directory: Path, copy_root: Path) -> str | None:
+    walk_err: list[OSError] = []
+    for root_s, dirs, files in os.walk(directory, topdown=True, onerror=walk_err.append, followlinks=False):
+        root_p = Path(root_s)
+        for entry_name in sorted([*dirs, *files]):
+            cand = root_p / entry_name
+            if os.path.islink(str(cand)):
+                rel_cand = cand.relative_to(copy_root).as_posix()
+                return f"{copy_root} holds a symlink that is neither scratch nor on the preserve list: {rel_cand}"
+    if walk_err:
+        return f"cannot list {directory.relative_to(copy_root).as_posix()} in {copy_root}"
+    return None
 
 
 def audit_copy_hygiene(copy_path: str | Path, *, task_branch: str = "") -> HygieneAudit:
@@ -483,6 +501,8 @@ def find_nested_copies(copy_path: str | Path) -> tuple[str, str, list[str]]:
     if walk_errors:
         failed = getattr(walk_errors[0], "filename", "") or str(copy_root)
         return "keep", f"cannot search {failed} for nested copies", []
+    if any("\n" in p or "\r" in p for p in nested):
+        return "keep", f"nested copy path in {copy_root} contains a control newline", []
     return "ok", "", nested
 
 

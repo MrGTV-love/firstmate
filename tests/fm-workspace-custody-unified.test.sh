@@ -37,6 +37,29 @@ from fm_core import (
 assert is_strict_int(7) is True
 assert is_strict_int(True) is False
 assert is_strict_int(False) is False
+from fm_core.task_meta import parse_strict_meta_int
+meta_int_file = tmp / "ints.meta"
+meta_int_file.write_text("attempt_gen=3\nbad_bool=true\nbad_float=1.5\n", encoding="utf-8")
+tm_ints = read_task_meta(meta_int_file)
+assert tm_ints.get_int("attempt_gen") == 3
+assert tm_ints.get_int("missing_key", 0) == 0
+for bad_val in (True, False, "true", "false", "1.5"):
+    try:
+        parse_strict_meta_int(bad_val)
+        raise AssertionError(f"expected ValueError for {bad_val!r}")
+    except ValueError:
+        pass
+for bad_key in ("bad_bool", "bad_float"):
+    try:
+        tm_ints.get_int(bad_key)
+        raise AssertionError(f"expected ValueError for {bad_key}")
+    except ValueError:
+        pass
+try:
+    tm_ints.get_int("missing_key", True)  # type: ignore[arg-type]
+    raise AssertionError("boolean default must fail")
+except ValueError:
+    pass
 
 reg = tmp / "task.meta"
 atomic_write_bytes(
@@ -287,6 +310,39 @@ ok, err = archive_preserved_entries(src, [".claude/bug-evidence"], sym_dest / "n
 assert not ok and "symlink" in err, (ok, err)
 assert (ext_target / ".claude" / "bug-evidence" / "proof.txt").read_text(encoding="utf-8") == "external-untouched\n"
 
+# Finding 1: newline-bearing nested copy pathname fails closed without substituting space-named sibling
+import shutil
+from fm_workspace_custody_hygiene import audit_copy_hygiene, find_nested_copies
+nl_root = tmp / "nl_outer"
+subprocess.run(["git", "init", "-q", str(nl_root)], check=True)
+(nl_root / ".gitignore").write_text(".tac/\n", encoding="utf-8")
+space_clone = nl_root / ".tac" / "tmp" / "a b"
+nl_clone = nl_root / ".tac" / "tmp" / "a\nb"
+subprocess.run(["git", "init", "-q", str(space_clone)], check=True)
+subprocess.run(["git", "init", "-q", str(nl_clone)], check=True)
+(nl_clone / "unlanded.txt").write_text("precious\n", encoding="utf-8")
+nv, nreason, nlist = find_nested_copies(nl_root)
+assert nv == "keep" and "newline" in nreason and nlist == [], (nv, nreason, nlist)
+# Legitimate nested copy without newline succeeds and preserves exact path identity
+shutil.rmtree(nl_clone)
+nv_ok, nreason_ok, nlist_ok = find_nested_copies(nl_root)
+assert nv_ok == "ok" and nreason_ok == "" and len(nlist_ok) == 1 and nlist_ok[0].endswith("/.tac/tmp/a b"), (nv_ok, nlist_ok)
+
+# Finding 3: symlink inside a scratch directory under .claude/.opencode/data/state keeps the copy,
+# while a symlink at .claude/commit-intent.json remains allowed disposable scratch
+scr_sym_repo = tmp / "scr_sym_repo"
+subprocess.run(["git", "init", "-q", str(scr_sym_repo)], check=True)
+(scr_sym_repo / ".gitignore").write_text(".claude/\n", encoding="utf-8")
+(scr_sym_repo / ".claude" / "node_modules").mkdir(parents=True)
+(scr_sym_repo / "target.txt").write_text("t\n", encoding="utf-8")
+os.symlink(str(scr_sym_repo / "target.txt"), str(scr_sym_repo / ".claude" / "node_modules" / "link"))
+hy_bad = audit_copy_hygiene(scr_sym_repo)
+assert hy_bad.verdict == "keep" and ".claude/node_modules/link" in hy_bad.reason, hy_bad
+os.unlink(str(scr_sym_repo / ".claude" / "node_modules" / "link"))
+os.symlink(str(scr_sym_repo / "target.txt"), str(scr_sym_repo / ".claude" / "commit-intent.json"))
+hy_ok = audit_copy_hygiene(scr_sym_repo)
+assert hy_ok.verdict == "ok", hy_ok
+
 # Wrong destination content vs expected source SHA-256 fails closed
 from fm_workspace_custody_hygiene import _write_regular_nofollow
 bad_dst = tmp / "checksum_bad" / "file.txt"
@@ -513,9 +569,41 @@ PY
       kill -0 "$live_pid" 2>/dev/null || fail "live process received unexpected signal during $mode fault on $subcmd"
     done
   done
+  # Finding 2: preserve_all maps colliding nested relative paths a/b vs a__b injectively
+  local inj_root="$cdir/inj_root" inj_dest="$cdir/inj_dest"
+  mkdir -p "$inj_root/a/b/.claude/bug-evidence" "$inj_root/a__b/.claude/bug-evidence"
+  git -C "$inj_root" init -q
+  printf '.claude/\n' > "$inj_root/.gitignore"
+  git -C "$inj_root/a/b" init -q
+  git -C "$inj_root/a__b" init -q
+  printf '.claude/\n' > "$inj_root/a/b/.gitignore"
+  printf '.claude/\n' > "$inj_root/a__b/.gitignore"
+  printf 'payload-slash\n' > "$inj_root/a/b/.claude/bug-evidence/proof.txt"
+  printf 'payload-dunder\n' > "$inj_root/a__b/.claude/bug-evidence/proof.txt"
+  cp "$ROOT/bin/fm_workspace_custody.py" "$stub_bin/fm_workspace_custody.py"
+  chmod +x "$stub_bin/fm_workspace_custody.py"
+  local real_inj
+  real_inj=$(cd "$inj_root" && pwd -P)
+  (
+    set -u
+    export CUSTODY_PY="$stub_bin/fm_workspace_custody.py"
+    # shellcheck disable=SC1090
+    source "$mp_funcs"
+    export CUSTODY_PY="$stub_bin/fm_workspace_custody.py"
+    FM_MP_NESTED=("$real_inj/a/b" "$real_inj/a__b")
+    preserve_all "$real_inj" "$inj_dest"
+  ) || fail "preserve_all failed on sibling a/b and a__b nested copies"
+  [ "$(cat "$inj_dest/nested-a_sb/.claude/bug-evidence/proof.txt")" = "payload-slash" ] \
+    || fail "a/b preserved payload missing or overwritten"
+  [ "$(cat "$inj_dest/nested-a_u_ub/.claude/bug-evidence/proof.txt")" = "payload-dunder" ] \
+    || fail "a__b preserved payload missing or overwritten"
+  grep -q "  .claude/bug-evidence/proof.txt$" "$inj_dest/nested-a_sb/SHA256SUMS" \
+    && grep -q "  .claude/bug-evidence/proof.txt$" "$inj_dest/nested-a_u_ub/SHA256SUMS" \
+    || fail "independent SHA256SUMS manifests missing for nested-a_sb and nested-a_u_ub"
+
   kill "$live_pid" 2>/dev/null || true
   wait "$live_pid" 2>/dev/null || true
-  pass "all nine gating subcommands fail closed through real shell callers on truncated and broken helpers with zero destroy or signals"
+  pass "all nine gating subcommands fail closed on truncated/broken helpers and preserve_all maps nested paths injectively"
 }
 
 test_fm_core_primitives_and_project_hooks

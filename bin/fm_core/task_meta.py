@@ -5,8 +5,24 @@ from __future__ import annotations
 import dataclasses
 from pathlib import Path
 import re
+from typing import Any
 
-from fm_core.safe_io import read_regular_text
+from fm_core.safe_io import is_strict_int, read_regular_text
+
+_STRICT_INT_RE = re.compile(r"^[+-]?[0-9]+$")
+
+
+def parse_strict_meta_int(raw: Any) -> int:
+    """Parse an integer metadata value strictly, rejecting bools and boolean strings."""
+    if isinstance(raw, bool):
+        raise ValueError("boolean value rejected where int is required")
+    if is_strict_int(raw):
+        return int(raw)
+    if isinstance(raw, str):
+        s = raw.strip()
+        if _STRICT_INT_RE.fullmatch(s):
+            return int(s)
+    raise ValueError(f"invalid integer metadata value: {raw!r}")
 
 _PR_URL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("github", re.compile(r"^https://github\.com/([^/]+/[^/]+)/pull/([1-9][0-9]*)/?$")),
@@ -51,6 +67,13 @@ class TaskMeta:
 
     def get_all(self, key: str) -> tuple[str, ...]:
         return self.multi_fields.get(key, ())
+
+    def get_int(self, key: str, default: int | None = None) -> int | None:
+        if key not in self.fields:
+            if default is not None and not is_strict_int(default):
+                raise ValueError("boolean default rejected where int is required")
+            return default
+        return parse_strict_meta_int(self.fields[key])
 
     @property
     def backend(self) -> str:

@@ -578,9 +578,9 @@ fallback_remove() {  # <real-copy> <pr-number>
 preserve_all() {  # <real-copy> <dest>
   local real=$1 dest=$2 n label copies=("$1") tags=(root) i
   for n in ${FM_MP_NESTED[@]+"${FM_MP_NESTED[@]}"}; do
-    label=${n#"$real"/}
+    label=${n#"$real"/}; label=${label//_/_u}
     copies+=("$n")
-    tags+=("nested-${label//\//__}")
+    tags+=("nested-${label//\//_s}")
   done
   for i in "${!copies[@]}"; do
     fm_mp_prove_ignored "${copies[$i]}" || { record_verdict "$real"; return 1; }
