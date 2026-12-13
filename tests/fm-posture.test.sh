@@ -26,6 +26,34 @@ make_checkout() {  # <dir> [with_state]
   : > "$dir/AGENTS.md"
 }
 
+setup_mock_pi_node_modules() {  # <dir>
+  local dir=$1
+  mkdir -p "$dir/node_modules/@earendil-works/pi-coding-agent" \
+    "$dir/node_modules/@earendil-works/pi-tui" \
+    "$dir/node_modules/typebox"
+  printf '{"type":"module"}\n' > "$dir/package.json"
+  printf '{"name":"@earendil-works/pi-coding-agent","type":"module","exports":"./index.js"}\n' \
+    > "$dir/node_modules/@earendil-works/pi-coding-agent/package.json"
+  cat > "$dir/node_modules/@earendil-works/pi-coding-agent/index.js" <<'JS'
+export function getMarkdownTheme() { return {}; }
+export class UserMessageComponent { render() { return []; } invalidate() {} }
+JS
+  printf '{"name":"@earendil-works/pi-tui","type":"module","exports":"./index.js"}\n' \
+    > "$dir/node_modules/@earendil-works/pi-tui/index.js"
+  printf '{"name":"@earendil-works/pi-tui","type":"module","exports":"./index.js"}\n' \
+    > "$dir/node_modules/@earendil-works/pi-tui/package.json"
+  cat > "$dir/node_modules/@earendil-works/pi-tui/index.js" <<'JS'
+export class Box { addChild() {} clear() {} setBgFn() {} }
+export class Container {}
+export class Text {}
+JS
+  printf '{"name":"typebox","type":"module","exports":"./index.js"}\n' \
+    > "$dir/node_modules/typebox/package.json"
+  cat > "$dir/node_modules/typebox/index.js" <<'JS'
+export const Type = { Object(properties) { return { type: "object", properties, additionalProperties: false }; } };
+JS
+}
+
 clean_posture_env() {
   env -u FM_HOME -u FM_ROOT_OVERRIDE -u FM_STATE_OVERRIDE -u FM_CONFIG_OVERRIDE \
     -u FM_POSTURE -u FM_SUPERVISOR -u FM_NON_SUPERVISOR -u CLAUDE_BG_SESSION_CREDENTIAL \
@@ -335,12 +363,20 @@ test_claude_agy_cursor_hooks_across_modes_and_session_bypasses() {
     expect_code 0 "$rc" "Claude Stop autoarm stands down in $mode"
     [ -z "$out" ] || fail "Claude Stop autoarm in $mode must be silent, got: $out"
 
+    # PreToolUse watcher-arm check denies watcher arming with explicit non-supervisor diagnostic while allowing ordinary commands.
     rc=0
-    out=$(printf '{"tool_name":"Bash","tool_input":{"command":"bin/fm-watch-arm.sh &"},"session_id":"c-1"}' \
+    out=$(printf '{"tool_name":"Bash","tool_input":{"command":"bin/fm-watch-arm.sh"},"session_id":"c-1"}' \
       | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$home" \
         "$ROOT/bin/fm-arm-pretool-check.sh" --claude 2>&1) || rc=$?
-    expect_code 0 "$rc" "PreToolUse arm check stands down in $mode"
-    [ -z "$out" ] || fail "PreToolUse arm check in $mode must be silent, got: $out"
+    expect_code 2 "$rc" "Claude PreToolUse arm check denies watcher arming in $mode"
+    assert_contains "$out" "watcher-non-supervisor" "Claude PreToolUse arm check emits non-supervisor diagnostic in $mode"
+
+    rc=0
+    out=$(printf '{"tool_name":"Bash","tool_input":{"command":"git status"},"session_id":"c-1"}' \
+      | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$home" \
+        "$ROOT/bin/fm-arm-pretool-check.sh" --claude 2>&1) || rc=$?
+    expect_code 0 "$rc" "Claude PreToolUse arm check allows ordinary commands in $mode"
+    [ -z "$out" ] || fail "Claude PreToolUse arm check must stay silent on ordinary commands in $mode, got: $out"
 
     rc=0
     out=$(clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$home" \
@@ -349,7 +385,7 @@ test_claude_agy_cursor_hooks_across_modes_and_session_bypasses() {
     assert_contains "$out" "stood down" "fm-watch-arm.sh reports posture stand-down in $mode"
     assert_absent "$home/state/.watch.lock" "fm-watch-arm.sh must not touch .watch.lock in $mode"
 
-    # agy Stop and PreToolUse stand down cleanly.
+    # agy Stop stands down cleanly with {} and PreToolUse denies watcher arming with non-supervisor diagnostic.
     rc=0
     out=$(printf '{"terminationReason":"NO_TOOL_CALL","executionNum":1}' \
       | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$main_home" \
@@ -358,11 +394,20 @@ test_claude_agy_cursor_hooks_across_modes_and_session_bypasses() {
     assert_equals "{}" "$out" "agy Stop hook returns {} in $mode"
 
     rc=0
-    out=$(printf '{"toolCall":{"args":{"command":"bin/fm-watch-arm.sh &"}}}' \
+    out=$(printf '{"toolCall":{"args":{"command":"bin/fm-watch-arm.sh"}}}' \
       | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$home" \
         "$ROOT/bin/fm-arm-pretool-check.sh" --agy 2>&1) || rc=$?
-    expect_code 0 "$rc" "agy PreToolUse arm check stands down in $mode"
-    [ -z "$out" ] || fail "agy PreToolUse arm check in $mode must be silent, got: $out"
+    expect_code 0 "$rc" "agy PreToolUse arm check exits 0 with JSON deny in $mode"
+    assert_contains "$out" '"decision":"deny"' "agy PreToolUse arm check denies watcher arming in $mode"
+    assert_contains "$out" "watcher-non-supervisor" "agy PreToolUse arm check names watcher-non-supervisor in $mode"
+
+    rc=0
+    out=$(printf '{"tool_input":{"command":"bin/fm-watch-arm.sh"},"session_id":"cur-1"}' \
+      | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$home" \
+        "$ROOT/bin/fm-arm-pretool-check.sh" --cursor 2>&1) || rc=$?
+    expect_code 0 "$rc" "Cursor PreToolUse arm check exits 0 with JSON deny in $mode"
+    assert_contains "$out" '"permission":"deny"' "Cursor PreToolUse arm check denies watcher arming in $mode"
+    assert_contains "$out" "watcher-non-supervisor" "Cursor PreToolUse arm check names watcher-non-supervisor in $mode"
 
     # Cursor Stop hook stands down cleanly.
     rc=0
@@ -449,28 +494,7 @@ SH
   : > "$repo/config/supervision-host-off"
   cp -RL "$ROOT/.omp" "$repo/.omp"
   cp -RL "$ROOT/.pi" "$repo/.pi"
-  mkdir -p "$repo/node_modules/@earendil-works/pi-coding-agent" \
-    "$repo/node_modules/@earendil-works/pi-tui" \
-    "$repo/node_modules/typebox"
-  printf '{"type":"module"}\n' > "$repo/package.json"
-  printf '{"name":"@earendil-works/pi-coding-agent","type":"module","exports":"./index.js"}\n' \
-    > "$repo/node_modules/@earendil-works/pi-coding-agent/package.json"
-  cat > "$repo/node_modules/@earendil-works/pi-coding-agent/index.js" <<'JS'
-export function getMarkdownTheme() { return {}; }
-export class UserMessageComponent { render() { return []; } invalidate() {} }
-JS
-  printf '{"name":"@earendil-works/pi-tui","type":"module","exports":"./index.js"}\n' \
-    > "$repo/node_modules/@earendil-works/pi-tui/package.json"
-  cat > "$repo/node_modules/@earendil-works/pi-tui/index.js" <<'JS'
-export class Box { addChild() {} clear() {} setBgFn() {} }
-export class Container {}
-export class Text {}
-JS
-  printf '{"name":"typebox","type":"module","exports":"./index.js"}\n' \
-    > "$repo/node_modules/typebox/package.json"
-  cat > "$repo/node_modules/typebox/index.js" <<'JS'
-export const Type = { Object(properties) { return { type: "object", properties, additionalProperties: false }; } };
-JS
+  setup_mock_pi_node_modules "$repo"
 
   clean_posture_env "$POSTURE_CLI" set repair-slot --root "$repo" >/dev/null
 
@@ -534,10 +558,16 @@ if (existsSync(`${repo}/state/.lock`)) {
   throw new Error("omp acquired state/.lock in repair-slot mode");
 }
 
-// PreToolUse tool_call and session_stop stand down in repair-slot mode:
+// PreToolUse tool_call denies watcher arming with non-supervisor diagnostic while allowing ordinary commands:
+let blockedNonSupWatch = false;
 for (const h of handlers.get("tool_call") ?? []) {
-  const res = await h({ type: "tool_call", toolName: "bash", input: { command: "bin/fm-watch-arm.sh &" } }, ctx);
-  if (res?.block) throw new Error(`omp tool_call blocked in repair-slot mode: ${JSON.stringify(res)}`);
+  const res = await h({ type: "tool_call", toolName: "bash", input: { command: "bin/fm-watch-arm.sh" } }, ctx);
+  if (res?.block && String(res.reason).includes("watcher-non-supervisor")) blockedNonSupWatch = true;
+}
+if (!blockedNonSupWatch) throw new Error("omp tool_call did not deny fm-watch-arm.sh in repair-slot mode");
+for (const h of handlers.get("tool_call") ?? []) {
+  const res = await h({ type: "tool_call", toolName: "bash", input: { command: "git status" } }, ctx);
+  if (res?.block) throw new Error(`omp tool_call blocked ordinary command in repair-slot mode: ${JSON.stringify(res)}`);
 }
 for (const h of handlers.get("session_stop") ?? []) {
   const res = await h({ type: "session_stop", stop_hook_active: false }, ctx);
@@ -786,14 +816,120 @@ PY
   assert_contains "$shell_json" '"posture":"direct-dev"' "PID override parity holds across shell and TS resolvers"
   clean_posture_env "$POSTURE_CLI" session clear --root "$repo" --pid "$$" --session-id "conv-tz-1" >/dev/null
 
-  # 6. Malformed JSON on hook stdin fails safe without blocking or crashing.
+  # 6. Malformed JSON on hook stdin fails safe without blocking or crashing (Claude and Cursor).
   clean_posture_env "$POSTURE_CLI" set repair-slot --root "$repo" >/dev/null
   rc=0
   out=$(clean_posture_env FM_ROOT_OVERRIDE="$repo" FM_HOME="$repo" "$ROOT/bin/fm-turnend-guard.sh" <<< '{malformed json') || rc=$?
   expect_code 0 "$rc" "turnend-guard stands down cleanly on malformed hook JSON in repair-slot"
   assert_equals "" "$out" "turnend-guard emits empty output on malformed hook JSON in repair-slot"
+  rc=0
+  out=$(clean_posture_env CURSOR_AGENT=1 FM_ROOT_OVERRIDE="$repo" FM_HOME="$repo" "$ROOT/bin/fm-turnend-guard-cursor.sh" <<< '{malformed json') || rc=$?
+  expect_code 0 "$rc" "fm-turnend-guard-cursor stands down cleanly on malformed hook JSON in repair-slot"
+  assert_equals "" "$out" "fm-turnend-guard-cursor emits empty output on malformed hook JSON in repair-slot"
 
-  pass "malformed inputs, symlinks, TZ changes, and shell-vs-TS resolver parity hold"
+  # 7. Colliding conversation IDs 'a:b' vs 'a_b' stay isolated across shell and TS, and dead unrelated PID records are pruned on read.
+  clean_posture_env "$POSTURE_CLI" session direct-dev --root "$repo" --session-id "a:b" >/dev/null
+  # Remove the pid-*.env written by session direct-dev so only conv-* distinguishes 'a:b' vs 'a_b':
+  rm -f "$repo/state/posture-sessions"/pid-*.env
+  mkdir -p "$repo/state/posture-sessions"
+  printf 'posture=direct-dev\nanchor_pid=999991\npid_identity=Thu Jan 1 00:00:00 1970\n' > "$repo/state/posture-sessions/pid-999991.env"
+  parity_check "colliding-id-colon" "a:b"
+  assert_contains "$shell_json" '"posture":"direct-dev"' "session a:b resolves direct-dev"
+  assert_absent "$repo/state/posture-sessions/pid-999991.env" "dead non-ancestor pid-999991.env unlinked on read"
+  printf 'posture=direct-dev\nanchor_pid=999992\npid_identity=Thu Jan 1 00:00:00 1970\n' > "$repo/state/posture-sessions/pid-999992.env"
+  parity_check "colliding-id-underscore" "a_b"
+  assert_contains "$shell_json" '"posture":"repair-slot"' "distinct session a_b stays isolated in repair-slot"
+  assert_absent "$repo/state/posture-sessions/pid-999992.env" "dead non-ancestor pid-999992.env unlinked on TS/shell read"
+  clean_posture_env "$POSTURE_CLI" session clear --root "$repo" --session-id "a:b" >/dev/null
+
+  # 8. Live recovery from FM_NON_SUPERVISOR=1 launch env in both omp and Pi, plus FM_POSTURE=repair-slot + FM_NON_SUPERVISOR=1 header delivery.
+  local omp_recovery_repo="$TMP_ROOT/omp-inert-recovery"
+  make_checkout "$omp_recovery_repo" 1
+  cp -RL "$ROOT/bin/." "$omp_recovery_repo/bin/"
+  ln -s "$ROOT/docs" "$omp_recovery_repo/docs"
+  : > "$omp_recovery_repo/state/task1.meta"
+  : > "$omp_recovery_repo/config/supervision-host-off"
+  cp -RL "$ROOT/.omp" "$omp_recovery_repo/.omp"
+  cp -RL "$ROOT/.pi" "$omp_recovery_repo/.pi"
+  setup_mock_pi_node_modules "$omp_recovery_repo"
+
+  rc=0
+  out=$(clean_posture_env \
+    NODE_NO_WARNINGS=1 \
+    FM_NON_SUPERVISOR=1 \
+    FM_POSTURE=repair-slot \
+    REPO="$omp_recovery_repo" \
+    node --input-type=module 2>&1 <<'JS'
+import { spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+const repo = process.env.REPO;
+for (const kind of ["omp", "pi"]) {
+  const handlers = new Map();
+  const pi = {
+    on(event, h) { handlers.set(event, [...(handlers.get(event) ?? []), h]); },
+    registerCommand() {}, registerTool() {}, sendMessage() {}, sendUserMessage: async () => {},
+    events: { on() {}, emit() {} },
+  };
+  const guardPath = kind === "omp" ? `${repo}/.omp/extensions/fm-primary-turnend-guard.ts` : `${repo}/.pi/extensions/fm-primary-turnend-guard.ts`;
+  const mod = await import(pathToFileURL(guardPath).href + `?case=hdr_${kind}`);
+  mod.default(pi);
+  const ctx = { sessionManager: { getSessionId: () => `hdr-${kind}`, getSessionFile: () => `${repo}/s.jsonl` } };
+  for (const h of handlers.get("session_start") ?? []) await h({ type: "session_start", reason: "startup" }, ctx);
+  let injected = "";
+  for (const h of handlers.get("before_agent_start") ?? []) {
+    const res = await h({ type: "before_agent_start", prompt: "hi" }, ctx);
+    if (res?.message?.content) injected = String(res.message.content);
+  }
+  if (!injected.includes("FIRSTMATE POSTURE: repair-slot")) {
+    throw new Error(`${kind} suppressed FM_POSTURE=repair-slot header when FM_NON_SUPERVISOR=1 was inherited: ${injected}`);
+  }
+}
+
+// Launch with FM_NON_SUPERVISOR=1 alone (no FM_POSTURE), then toggle mid-session to supervisor and verify live recovery:
+delete process.env.FM_POSTURE;
+for (const kind of ["omp", "pi"]) {
+  const handlers = new Map();
+  const tools = new Map();
+  const followUps = [];
+  const pi = {
+    on(event, h) { handlers.set(event, [...(handlers.get(event) ?? []), h]); },
+    registerCommand() {}, registerTool(t) { tools.set(t.name, t); }, sendMessage() {},
+    sendUserMessage: async (msg) => { followUps.push(msg); },
+    events: { on() {}, emit() {} },
+  };
+  const guardPath = kind === "omp" ? `${repo}/.omp/extensions/fm-primary-turnend-guard.ts` : `${repo}/.pi/extensions/fm-primary-turnend-guard.ts`;
+  const watchPath = kind === "omp" ? `${repo}/.omp/extensions/fm-primary-omp-watch.ts` : `${repo}/.pi/extensions/fm-primary-pi-watch.ts`;
+  const gMod = await import(pathToFileURL(guardPath).href + `?case=rec_${kind}`);
+  const wMod = await import(pathToFileURL(watchPath).href + `?case=rec_${kind}`);
+  gMod.default(pi);
+  wMod.default(pi);
+  const sid = `rec-${kind}`;
+  const ctx = { sessionManager: { getSessionId: () => sid, getSessionFile: () => `${repo}/s.jsonl` } };
+  const setSup = spawnSync(`${repo}/bin/fm-posture.sh`, ["session", "supervisor", "--root", repo, "--session-id", sid], { encoding: "utf8" });
+  if (setSup.status !== 0) throw new Error(`${kind} session supervisor failed: ${setSup.stderr}`);
+  for (const h of handlers.get("before_agent_start") ?? []) await h({ type: "before_agent_start", prompt: "recover" }, ctx);
+  const armName = kind === "omp" ? "fm_watch_arm_omp" : "fm_watch_arm_pi";
+  if (!tools.has(armName)) throw new Error(`${armName} was not lazily registered on supervisor recovery after FM_NON_SUPERVISOR=1`);
+  if (kind === "omp") {
+    let blocked = false;
+    for (const h of handlers.get("session_stop") ?? []) {
+      const res = await h({ type: "session_stop", stop_hook_active: false }, ctx);
+      if (res?.continue && String(res.additionalContext).includes("TURN WOULD END BLIND")) blocked = true;
+    }
+    if (!blocked) throw new Error("omp did not recover supervisor session_stop after FM_NON_SUPERVISOR=1 launch");
+  } else {
+    for (const h of handlers.get("agent_settled") ?? []) await h({ type: "agent_settled" }, ctx);
+    if (!followUps.some((m) => String(m).includes("TURN WOULD END BLIND"))) {
+      throw new Error(`Pi did not recover supervisor agent_settled after FM_NON_SUPERVISOR=1 launch: ${followUps}`);
+    }
+  }
+}
+process.exit(0);
+JS
+  ) || rc=$?
+  expect_code 0 "$rc" "omp and Pi recover live from FM_NON_SUPERVISOR=1 launch markers: $out"
+
+  pass "malformed inputs, symlinks, TZ changes, colliding IDs, inert-launch recovery, and shell-vs-TS resolver parity hold"
 }
 
 fm_test_run_cases \

@@ -112,8 +112,18 @@ function readPostureConfigFile(
 
 function safeSessionKey(rawId: string | undefined): string | undefined {
   if (!rawId || rawId.length > 128) return undefined;
-  const safe = rawId.replace(/:/g, "_");
-  return /^[A-Za-z0-9._-]+$/.test(safe) ? safe : undefined;
+  if (!/^[A-Za-z0-9._:-]+$/.test(rawId)) return undefined;
+  return rawId.replace(/_/g, "__").replace(/:/g, "_c");
+}
+
+function isPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 1) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err: unknown) {
+    return (err as { code?: string } | undefined)?.code === "EPERM";
+  }
 }
 
 function readPidBirth(pid: number): string {
@@ -183,6 +193,25 @@ function matchSessionOverride(
     return undefined;
   }
 
+  let entries: string[];
+  try {
+    entries = readdirSync(sessionsDir);
+  } catch {
+    return undefined;
+  }
+  const livePidEntries = new Set<string>();
+  for (const name of entries) {
+    if (!name.startsWith("pid-") || !name.endsWith(".env")) continue;
+    const full = join(sessionsDir, name);
+    const numStr = name.slice(4, -4);
+    const pidNum = /^\d+$/.test(numStr) ? Number.parseInt(numStr, 10) : NaN;
+    if (!isRegularNonSymlinkFile(full) || !Number.isInteger(pidNum) || !isPidAlive(pidNum)) {
+      try { unlinkSync(full); } catch {}
+      continue;
+    }
+    livePidEntries.add(name);
+  }
+
   const candidateIds: string[] = [];
   if (sessionId) candidateIds.push(sessionId);
   const envPiSid = process.env.PI_SESSION_ID;
@@ -197,13 +226,7 @@ function matchSessionOverride(
     if (rec?.posture) return rec.posture;
   }
 
-  let entries: string[];
-  try {
-    entries = readdirSync(sessionsDir);
-  } catch {
-    return undefined;
-  }
-  if (!entries.some((e) => e.startsWith("pid-") && e.endsWith(".env"))) return undefined;
+  if (livePidEntries.size === 0) return undefined;
 
   const candidatePids: number[] = [];
   let walkPid = process.pid;
@@ -230,7 +253,7 @@ function matchSessionOverride(
   }
   for (const pid of candidatePids) {
     const recPath = join(sessionsDir, `pid-${pid}.env`);
-    if (!entries.includes(`pid-${pid}.env`)) continue;
+    if (!livePidEntries.has(`pid-${pid}.env`)) continue;
     const rec = parseOverrideEnvFile(recPath);
     if (!rec?.posture || !rec.pidIdentity) {
       try { unlinkSync(recPath); } catch {}

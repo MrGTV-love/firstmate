@@ -36,9 +36,9 @@ import { fileURLToPath } from "node:url";
 import {
   classifyFirstmateCurrentOperationalText,
   encodeFirstmateOperationalInput,
-  isInertNonSupervisorSession,
   isSupervisorPosture,
   resolveFirstmateEffectivePaths,
+  resolveFirstmatePosture,
 } from "../../.pi/extensions/lib/fm-operational-input.ts";
 import { installLiveModelPublisher } from "../../bin/fm-omp-live-model.ts";
 import { taskWorkerSession } from "./lib/fm-task-worker.ts";
@@ -540,9 +540,9 @@ export default function (pi: ExtensionAPI) {
     const sid = sessionIdFromContext(ctx);
     if (sid) latestSessionId = sid;
     if (!event || event.type !== "tool_call" || event.toolName !== "bash") return {};
-    if (!taskWorkerSession() && !isSupervisorPosture(root, fmHome, state, latestSessionId)) return {};
     const command = String((event.input as { command?: unknown })?.command ?? "");
     if (!command) return {};
+    if (!taskWorkerSession() && !isSupervisorPosture(root, fmHome, state, latestSessionId) && !command.includes("fm-watch")) return {};
     const result = await runPretoolCheck(command);
     if (result.code !== 2) return {};
     return { block: true, reason: result.stderr.trim() || "denied by the watcher-arm PreToolUse seatbelt" };
@@ -575,8 +575,8 @@ export default function (pi: ExtensionAPI) {
     return { continue: true, additionalContext: content };
   });
 
-  // A task worker or explicit inert background job publishes no home state and gets no home digest.
-  if (taskWorkerSession() || isInertNonSupervisorSession()) return;
+  // A task worker publishes no home state and gets no home digest.
+  if (taskWorkerSession()) return;
   let sessionstartGeneration: SessionstartGeneration | null = null;
   let sessionstartExitListenerRegistered = false;
   let sessionStarts = 0;
@@ -624,6 +624,10 @@ export default function (pi: ExtensionAPI) {
     const sid = sessionIdFromContext(ctx);
     if (sid) latestSessionId = sid;
     sessionStarts += 1;
+    if (resolveFirstmatePosture(root, fmHome, state, latestSessionId).posture === "inert") {
+      sessionstartGeneration = null;
+      return;
+    }
     const source: SessionstartSource = sessionStarts === 1
       ? (launchResumeSource() ?? "startup")
       : "clear";

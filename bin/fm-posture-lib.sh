@@ -46,14 +46,17 @@ fm_posture_canon_dir_to() {  # <out-var> <dir>
   printf -v "$1" '%s' "$resolved"
 }
 
+# Injective filename encoding over [A-Za-z0-9._:-] ('_' -> '__', ':' -> '_c')
+# so distinct conversation IDs such as 'a:b' and 'a_b' never collide.
 fm_posture_safe_id_to() {  # <out-var> <raw-id>
   local raw=${2:-} safe
   [ -n "$raw" ] || return 1
   [ "${#raw}" -le 128 ] || return 1
-  safe=${raw//:/_}
-  case "$safe" in
-    *[!A-Za-z0-9._-]*) return 1 ;;
+  case "$raw" in
+    *[!A-Za-z0-9._:-]*) return 1 ;;
   esac
+  safe=${raw//_/__}
+  safe=${safe//:/_c}
   printf -v "$1" '%s' "$safe"
 }
 
@@ -226,6 +229,32 @@ _fm_posture_match_session_override() {  # <sessions-dir> [<payload-session-id>]
   local ancestry='' trusted_sid='' cpid live_id
   [ -d "$sess_dir" ] && [ ! -L "$sess_dir" ] || return 1
 
+  # Sweep stale/dead/symlinked pid-*.env records (including non-ancestor dead PIDs) on every read.
+  local has_pid_rec=0 has_conv_rec=0 entry entry_base entry_pid
+  for entry in "$sess_dir"/pid-*.env; do
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    if [ -L "$entry" ]; then
+      rm -f "$entry" 2>/dev/null || true
+      continue
+    fi
+    entry_base=${entry##*/pid-}
+    entry_pid=${entry_base%.env}
+    case "$entry_pid" in
+      ''|*[!0-9]*|0|1)
+        rm -f "$entry" 2>/dev/null || true
+        continue
+        ;;
+    esac
+    if ! kill -0 "$entry_pid" 2>/dev/null; then
+      _fm_posture_ensure_lock_lib
+      if ! fm_session_pid_alive "$entry_pid"; then
+        rm -f "$entry" 2>/dev/null || true
+        continue
+      fi
+    fi
+    has_pid_rec=1
+  done
+
   # 1. Direct hook payload session_id (0 forks).
   if [ -n "$payload_sid" ] && fm_posture_safe_id_to safe_id "$payload_sid"; then
     rec_file="$sess_dir/conv-$safe_id.env"
@@ -239,41 +268,34 @@ _fm_posture_match_session_override() {  # <sessions-dir> [<payload-session-id>]
     fi
   fi
 
-  # Check whether any override record exists before walking process ancestry.
-  local has_any=0 entry
-  for entry in "$sess_dir"/conv-*.env "$sess_dir"/pid-*.env; do
+  for entry in "$sess_dir"/conv-*.env; do
     if [ -e "$entry" ] || [ -L "$entry" ]; then
-      has_any=1
+      has_conv_rec=1
       break
     fi
   done
-  [ "$has_any" -eq 1 ] || return 1
+  [ "$has_pid_rec" -eq 1 ] || [ "$has_conv_rec" -eq 1 ] || return 1
 
   _fm_posture_ensure_lock_lib
   ancestry=$(_fm_posture_harness_pids 2>/dev/null || true)
 
   # 2. Trusted conversation ID from active harness environment.
-  trusted_sid=$(_fm_posture_trusted_env_session_id "$ancestry" 2>/dev/null || true)
-  if [ -n "$trusted_sid" ] && fm_posture_safe_id_to safe_id "$trusted_sid"; then
-    rec_file="$sess_dir/conv-$safe_id.env"
-    if _fm_posture_read_env_record "$rec_file"; then
-      FM_RESOLVED_POSTURE="$_FM_REC_POSTURE"
-      # shellcheck disable=SC2034
-      FM_POSTURE_SOURCE="session-override"
-      # shellcheck disable=SC2034
-      FM_POSTURE_KEY="conv-$safe_id"
-      return 0
+  if [ "$has_conv_rec" -eq 1 ]; then
+    trusted_sid=$(_fm_posture_trusted_env_session_id "$ancestry" 2>/dev/null || true)
+    if [ -n "$trusted_sid" ] && fm_posture_safe_id_to safe_id "$trusted_sid"; then
+      rec_file="$sess_dir/conv-$safe_id.env"
+      if _fm_posture_read_env_record "$rec_file"; then
+        FM_RESOLVED_POSTURE="$_FM_REC_POSTURE"
+        # shellcheck disable=SC2034
+        FM_POSTURE_SOURCE="session-override"
+        # shellcheck disable=SC2034
+        FM_POSTURE_KEY="conv-$safe_id"
+        return 0
+      fi
     fi
   fi
 
-  # 3. PID + lstart override across current process, harness ancestry, and up to 16 ancestor hops.
-  local has_pid_rec=0
-  for entry in "$sess_dir"/pid-*.env; do
-    if [ -e "$entry" ] || [ -L "$entry" ]; then
-      has_pid_rec=1
-      break
-    fi
-  done
+  # 3. Match live PID + UTC lstart across current process, harness ancestry, and up to 16 ancestor hops.
   [ "$has_pid_rec" -eq 1 ] || return 1
 
   local candidates="$$" walk_pid="${PPID:-}" hops=0 next_ppid

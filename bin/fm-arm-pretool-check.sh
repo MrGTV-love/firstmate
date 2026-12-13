@@ -185,6 +185,7 @@ ACTIVE_HOME=${FM_HOME:-$ROOT}
 POLICY="$SCRIPT_DIR/fm-arm-command-policy.mjs"
 [ -f "$POLICY" ] || POLICY="$ROOT/bin/fm-arm-command-policy.mjs"
 
+NON_SUPERVISOR_POSTURE=""
 if [ -r "$SCRIPT_DIR/fm-posture-lib.sh" ]; then
   # shellcheck source=bin/fm-posture-lib.sh
   . "$SCRIPT_DIR/fm-posture-lib.sh"
@@ -192,18 +193,28 @@ if [ -r "$SCRIPT_DIR/fm-posture-lib.sh" ]; then
   fm_posture_payload_session_id_to PAYLOAD_SID "${PAYLOAD:-}"
   fm_resolve_posture "$ROOT" "$ACTIVE_HOME" "${FM_STATE_OVERRIDE:-}" "$PAYLOAD_SID"
   case "$FM_RESOLVED_POSTURE" in
-    repair-slot|direct-dev) exit 0 ;;
+    repair-slot|direct-dev) NON_SUPERVISOR_POSTURE=$FM_RESOLVED_POSTURE ;;
   esac
   ACTIVE_HOME=${FM_POSTURE_EFFECTIVE_HOME:-$ACTIVE_HOME}
 fi
 
-command -v node >/dev/null 2>&1 || exit 0
-[ -f "$POLICY" ] || exit 0
-
-POLICY_OUTPUT=$(node "$POLICY" --command "$CMD" --root "$ROOT" --home "$ACTIVE_HOME" 2>/dev/null) || exit 0
-[ -n "$POLICY_OUTPUT" ] || exit 0
-
 TAB=$(printf '\t')
+POLICY_OUTPUT=""
+if [ -n "$NON_SUPERVISOR_POSTURE" ]; then
+  case "${PREFILTER:-$CMD}" in
+    *fm-watch*)
+      POLICY_OUTPUT="deny${TAB}watcher-non-supervisor${TAB}watcher arming is disabled while session posture is $NON_SUPERVISOR_POSTURE (no supervision)"
+      ;;
+    *)
+      exit 0
+      ;;
+  esac
+else
+  command -v node >/dev/null 2>&1 || exit 0
+  [ -f "$POLICY" ] || exit 0
+  POLICY_OUTPUT=$(node "$POLICY" --command "$CMD" --root "$ROOT" --home "$ACTIVE_HOME" 2>/dev/null) || exit 0
+  [ -n "$POLICY_OUTPUT" ] || exit 0
+fi
 DECISION=${POLICY_OUTPUT%%"$TAB"*}
 [ "$DECISION" = "deny" ] || exit 0
 REST=${POLICY_OUTPUT#*"$TAB"}

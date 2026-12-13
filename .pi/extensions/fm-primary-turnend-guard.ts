@@ -8,9 +8,9 @@ import {
   classifyFirstmateCurrentOperationalText,
   encodeFirstmateOperationalInput,
   firstmateShellInvocation,
-  isInertNonSupervisorSession,
   isSupervisorPosture,
   resolveFirstmateEffectivePaths,
+  resolveFirstmatePosture,
 } from "./lib/fm-operational-input.ts";
 
 let guardFollowupActive = false;
@@ -591,7 +591,10 @@ export default function (pi: ExtensionAPI) {
       ? startupRebuildSource(ctx) ?? "startup"
       : { new: "clear", resume: "resume", fork: "fork" }[reason];
     markLoaded();
-    if (!source || Boolean(process.env.FM_TASK_ID) || isInertNonSupervisorSession()) return;
+    if (!source || Boolean(process.env.FM_TASK_ID) || resolveFirstmatePosture(root, fmHome, state, latestSessionId).posture === "inert") {
+      sessionstartGeneration = null;
+      return;
+    }
     registerSessionstartExitListener();
     sessionstartGeneration = createSessionstartGeneration(
       source as SessionstartSource,
@@ -612,7 +615,7 @@ export default function (pi: ExtensionAPI) {
   pi.on?.("session_compact", async (_event, ctx) => {
     const sid = sessionIdFromContext(ctx);
     if (sid) latestSessionId = sid;
-    if (Boolean(process.env.FM_TASK_ID) || isInertNonSupervisorSession()) return;
+    if (Boolean(process.env.FM_TASK_ID) || resolveFirstmatePosture(root, fmHome, state, latestSessionId).posture === "inert") return;
     registerSessionstartExitListener();
     const generation = createSessionstartGeneration("compact", sid);
     sessionstartGeneration = generation;
@@ -637,9 +640,9 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("tool_call", async (event) => {
     if (event.type !== "tool_call" || event.toolName !== "bash") return {};
-    if (!process.env.FM_TASK_ID && !isSupervisorPosture(root, fmHome, state, latestSessionId)) return {};
     const command = String((event.input as { command?: unknown })?.command ?? "");
     if (!command) return {};
+    if (!process.env.FM_TASK_ID && !isSupervisorPosture(root, fmHome, state, latestSessionId) && !command.includes("fm-watch")) return {};
     const result = await runPretoolCheck(command);
     if (result.code !== 2) return {};
     return { block: true, reason: result.stderr.trim() || "denied by the watcher-arm PreToolUse seatbelt" };

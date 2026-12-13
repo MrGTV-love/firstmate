@@ -111,7 +111,6 @@ import { Type } from "typebox";
 // the same repository root this file lives in.
 import {
   encodeFirstmateOperationalInput,
-  isInertNonSupervisorSession,
   isSupervisorPosture,
   resolveFirstmateEffectivePaths,
   resolveFirstmatePosture,
@@ -839,7 +838,27 @@ export default function (pi: ExtensionAPI) {
       on: (event, handler) => pi.on?.(event, (payload, ctx) => lockHeldByAncestor() ? undefined : handler(payload, ctx)),
     }, parentTask.state, parentTask.id);
   }
-  if (isInertNonSupervisorSession()) return;
+  let watchSurfaceBound = false;
+  function bindPrimaryOmpWatch(): void {
+    if (watchSurfaceBound) return;
+    watchSurfaceBound = true;
+    bindPrimaryOmpWatchInner();
+  }
+  const loadPosture = resolveFirstmatePosture(fmRoot, fmHome, state, latestSessionId);
+  if (loadPosture.posture === "inert" && (loadPosture.source === "env" || loadPosture.source === "invalid-env" || loadPosture.source === "task-worker")) {
+    const maybeUpgrade = (_event: unknown, ctx: unknown): void => {
+      const sid = (ctx as { sessionManager?: { getSessionId?: () => unknown } } | undefined)?.sessionManager?.getSessionId?.();
+      if (typeof sid === "string" && sid.trim()) latestSessionId = sid.trim();
+      const now = resolveFirstmatePosture(fmRoot, fmHome, state, latestSessionId);
+      if (now.posture !== "inert") bindPrimaryOmpWatch();
+    };
+    pi.on?.("session_start", maybeUpgrade);
+    pi.on?.("before_agent_start", maybeUpgrade);
+    return;
+  }
+  bindPrimaryOmpWatch();
+
+  function bindPrimaryOmpWatchInner(): void {
   // A bind while the primary session already runs waits for proof; see the header.
   let awaitingPrimaryProof = primarySessionRunning(pi);
   const instance = bindWatchInstance<OmpWatchInstanceApi>("__firstmateOmpWatchInstances", state, { claim: !awaitingPrimaryProof });
@@ -2148,4 +2167,5 @@ export default function (pi: ExtensionAPI) {
   });
 
   markLoaded();
+  }
 }

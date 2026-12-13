@@ -67,7 +67,6 @@ import {
 } from "./lib/fm-calm-visibility.ts";
 import {
   encodeFirstmateOperationalInput,
-  isInertNonSupervisorSession,
   isSupervisorPosture,
   resolveFirstmateEffectivePaths,
   resolveFirstmatePosture,
@@ -668,7 +667,27 @@ type PiWatchInstanceApi = {
 
 export default function (pi: ExtensionAPI) {
   if (process.env.FM_TASK_ID) return;
-  if (isInertNonSupervisorSession()) return;
+  let watchSurfaceBound = false;
+  function bindPrimaryPiWatch(): void {
+    if (watchSurfaceBound) return;
+    watchSurfaceBound = true;
+    bindPrimaryPiWatchInner();
+  }
+  const loadPosture = resolveFirstmatePosture(fmRoot, fmHome, state, latestSessionId);
+  if (loadPosture.posture === "inert" && (loadPosture.source === "env" || loadPosture.source === "invalid-env" || loadPosture.source === "task-worker")) {
+    const maybeUpgrade = (_event: unknown, ctx: unknown): void => {
+      const sid = (ctx as { sessionManager?: { getSessionId?: () => unknown } } | undefined)?.sessionManager?.getSessionId?.();
+      if (typeof sid === "string" && sid.trim()) latestSessionId = sid.trim();
+      const now = resolveFirstmatePosture(fmRoot, fmHome, state, latestSessionId);
+      if (now.posture !== "inert") bindPrimaryPiWatch();
+    };
+    pi.on?.("session_start", maybeUpgrade);
+    pi.on?.("before_agent_start", maybeUpgrade);
+    return;
+  }
+  bindPrimaryPiWatch();
+
+  function bindPrimaryPiWatchInner(): void {
   // Pi rejects duplicate tools before session_start. Discover an existing
   // factory through the loader-owned bus before claiming its process slot or
   // registering anything. Pi removes this subscription on reload, so a fresh
@@ -1529,4 +1548,5 @@ export default function (pi: ExtensionAPI) {
   // that command can distinguish a loaded extension from a missing one; a
   // foreign live lock still suppresses publication.
   if (!generation.stopping) publishGenerationOwner(generation, "active");
+  }
 }

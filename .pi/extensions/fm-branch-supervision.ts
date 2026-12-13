@@ -131,9 +131,9 @@ import {
 import {
   classifyFirstmateOperationalText,
   encodeFirstmateOperationalInputWith,
-  isInertNonSupervisorSession,
   isSupervisorPosture,
   resolveFirstmateEffectivePaths,
+  resolveFirstmatePosture,
 } from "./lib/fm-operational-input.ts";
 
 const extensionFile = fileURLToPath(import.meta.url);
@@ -617,7 +617,14 @@ export default function (pi: ExtensionAPI) {
     );
   });
 
-  if (isInertNonSupervisorSession()) return;
+  const branchLoadPosture = resolveFirstmatePosture(fmRoot, fmHome, state);
+  if (
+    branchLoadPosture.posture === "inert" &&
+    (branchLoadPosture.source === "env" || branchLoadPosture.source === "invalid-env" || branchLoadPosture.source === "task-worker")
+  ) {
+    return;
+  }
+
   type BranchSession = {
     session: AgentSession;
     sessionManager: SessionManager;
