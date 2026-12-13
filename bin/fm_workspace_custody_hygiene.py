@@ -207,8 +207,12 @@ def _classify_ignored_entry(
     if rel in (".tac/tmp", ".tac/uv-cache") or rel.startswith((".tac/tmp/", ".tac/uv-cache/")):
         return True, ""
     if rel == "scripts/hooks/_conformance_manifest.json":
+        if full.is_dir():
+            return False, f"{copy_root} holds a directory at regular-file scratch path: {rel}"
         return True, ""
     if rel in (".claude/settings.local.json", ".opencode/plugins/fm-busy-state.js"):
+        if full.is_dir():
+            return False, f"{copy_root} holds a directory at regular-file scratch path: {rel}"
         return True, ""
     if rel == ".claude/commit-intent.json":
         spent, why = check_commit_intent_spent(full, task_branch)
@@ -222,6 +226,10 @@ def _classify_ignored_entry(
             return True, ""
     if rel.startswith(("data/", "state/")):
         if is_tooling_scratch_path(copy_root, rel):
+            if full.is_dir():
+                bad_sub = _first_symlink_or_err_under(full, copy_root)
+                if bad_sub is not None:
+                    return False, bad_sub
             return True, ""
         if from_opened:
             return False, f"{copy_root} holds an ignored file that is neither scratch nor on the preserve list: {rel}"

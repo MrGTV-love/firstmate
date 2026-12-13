@@ -61,6 +61,23 @@ try:
 except ValueError:
     pass
 
+# Exercise fm-voice-relay.py Credentials lazy asyncio.Lock() init outside an active event loop (Python 3.9.6 + 3.11+)
+import asyncio
+import importlib.util
+vr_spec = importlib.util.spec_from_file_location("fm_voice_relay_mod", str(Path(sys.argv[1]) / "fm-voice-relay.py"))
+assert vr_spec and vr_spec.loader
+vr_mod = importlib.util.module_from_spec(vr_spec)
+vr_spec.loader.exec_module(vr_mod)
+creds_inst = vr_mod.Credentials(profile=None)
+assert creds_inst._lock is None
+creds_inst._creds = {"token": "stub"}
+creds_inst._expires = 9999999999.0
+async def _probe_voice_lock():
+    got = await creds_inst.get()
+    assert got == {"token": "stub"}
+    assert isinstance(creds_inst._lock, asyncio.Lock)
+asyncio.run(_probe_voice_lock())
+
 reg = tmp / "task.meta"
 atomic_write_bytes(
     reg,
@@ -343,6 +360,23 @@ os.symlink(str(scr_sym_repo / "target.txt"), str(scr_sym_repo / ".claude" / "com
 hy_ok = audit_copy_hygiene(scr_sym_repo)
 assert hy_ok.verdict == "ok", hy_ok
 
+# Nested symlink inside tooling scratch directory (state/extensions/omp-primary-watch/sub/link)
+tool_sym_repo = tmp / "tool_sym_repo"
+subprocess.run(["git", "init", "-q", str(tool_sym_repo)], check=True)
+(tool_sym_repo / ".gitignore").write_text("state/\n", encoding="utf-8")
+(tool_sym_repo / "state" / "extensions" / "omp-primary-watch" / "sub").mkdir(parents=True)
+(tool_sym_repo / "target.txt").write_text("t\n", encoding="utf-8")
+os.symlink(
+    str(tool_sym_repo / "target.txt"),
+    str(tool_sym_repo / "state" / "extensions" / "omp-primary-watch" / "sub" / "link"),
+)
+hy_tool_bad = audit_copy_hygiene(tool_sym_repo)
+assert hy_tool_bad.verdict == "keep" and "state/extensions/omp-primary-watch/sub/link" in hy_tool_bad.reason, hy_tool_bad
+os.unlink(str(tool_sym_repo / "state" / "extensions" / "omp-primary-watch" / "sub" / "link"))
+(tool_sym_repo / "state" / "extensions" / "omp-primary-watch" / "sub" / "index.js").write_text("// ok\n", encoding="utf-8")
+hy_tool_ok = audit_copy_hygiene(tool_sym_repo)
+assert hy_tool_ok.verdict == "ok", hy_tool_ok
+
 # Wrong destination content vs expected source SHA-256 fails closed
 from fm_workspace_custody_hygiene import _write_regular_nofollow
 bad_dst = tmp / "checksum_bad" / "file.txt"
@@ -603,9 +637,145 @@ PY
   grep -q "  .claude/bug-evidence/proof.txt$" "$inj_dest/nested-a_u_ub/SHA256SUMS" \
     || fail "SHA256SUMS manifest missing for nested-a_u_ub"
 
+  # Janitor (fm_janitor_pane_agent_gone & fm_janitor_tmux_pane_runs_launch) must reject
+  # zero-exit empty/truncated output, while a red-witness unframed check falsely accepts
+  cat > "$stub_bin/fm_workspace_custody.py" <<'PY'
+import sys
+cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+if cmd == "pane-agent-gone":
+    # Truncated exit 0 without END_FRAME:2
+    sys.stdout.write("gone\n")
+    sys.exit(0)
+if cmd == "pane-tree":
+    # Truncated exit 0 without END_FRAME
+    sys.stdout.write("123 1\n")
+    sys.exit(0)
+sys.exit(1)
+PY
+  chmod +x "$stub_bin/fm_workspace_custody.py"
+  (
+    set -u
+    # shellcheck disable=SC1091
+    source "$stub_bin/fm-session-janitor-lib.sh"
+    export FM_SESSION_JANITOR_LIB_DIR="$stub_bin"
+    ! fm_janitor_pane_agent_gone "$state/t1.meta" \
+      && ! fm_janitor_tmux_pane_runs_launch "$live_pid" "gen1" "$state/t1.meta"
+  ) || fail "session janitor failed to reject zero-exit truncated pane-agent-gone / pane-tree output"
+
+  # Red witness: an unframed caller trusting exit 0 alone falsely accepts the same stub
+  if ! python3 "$stub_bin/fm_workspace_custody.py" pane-agent-gone --meta "$state/t1.meta" >/dev/null 2>&1; then
+    fail "red witness stub did not exit 0"
+  fi
+
+  # End-to-end reclamation orchestration through real bin/fm-merge-prune.sh run:
+  #   (a) legitimate symlink-free state/extensions/omp-primary-watch/sub/file.js -> reaps copy (destroy_calls == 1)
+  #   (b) nested symlink state/extensions/omp-primary-watch/sub/link -> keeps copy (destroy_calls == 0)
+  #   (c) truncated helper on prove-git / audit-hygiene / prove-unused -> keeps copy (destroy_calls == 0, live process unsignaled)
+  (
+    set -eu
+    export FM_MERGE_PRUNE=1
+    # shellcheck disable=SC2034
+    NOW=$(date +%s)
+    # shellcheck disable=SC2034
+    OLD=$((NOW - 7200))
+    # shellcheck disable=SC2034
+    PR=https://github.com/acme/widget/pull/7
+    BIN_DIR="$ROOT/bin"
+    # shellcheck disable=SC2034
+    WN=0
+    # shellcheck disable=SC2034
+    SCN_WHY=
+    WORKER_PIDS=()
+    cleanup_workers() {
+      local pid kids
+      for pid in ${WORKER_PIDS[@]+"${WORKER_PIDS[@]}"}; do
+        kids=$(pgrep -P "$pid" 2>/dev/null || true)
+        kill "$pid" 2>/dev/null || true
+        # shellcheck disable=SC2086
+        [ -z "$kids" ] || kill $kids 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+      done
+      WORKER_PIDS=()
+    }
+    trap cleanup_workers EXIT
+    # shellcheck disable=SC1091
+    . "$ROOT/tests/fm-merge-prune-helpers.sh"
+    # (a) Healthy tooling scratch directory reaps cleanly end-to-end
+    make_world
+    printf '%s\n' '/data/' '/state/' >> "$(git -C "$COPY" rev-parse --git-path info/exclude)"
+    mkdir -p "$COPY/state/extensions/omp-primary-watch/sub"
+    printf '// clean\n' > "$COPY/state/extensions/omp-primary-watch/sub/ext.js"
+    printf 'task=t1\nhome=%s\n' "$HOME_DIR" > "$POOL/pool1/1/.fm-slot-owner"
+    EXIT_WAIT=1 go || exit 11
+    [ ! -e "$COPY" ] && [ "$(destroy_calls)" = 1 ] || exit 12
+
+    # (b) Nested symlink inside state/extensions/omp-primary-watch/sub/link refuses destroy end-to-end
+    make_world
+    printf '%s\n' '/data/' '/state/' >> "$(git -C "$COPY" rev-parse --git-path info/exclude)"
+    mkdir -p "$COPY/state/extensions/omp-primary-watch/sub"
+    ln -s /nonexistent "$COPY/state/extensions/omp-primary-watch/sub/link"
+    printf 'task=t1\nhome=%s\n' "$HOME_DIR" > "$POOL/pool1/1/.fm-slot-owner"
+    EXIT_WAIT=1 go || true
+    [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || exit 13
+
+    # (c) End-to-end fm-merge-prune.sh run against truncated zero-exit helper keeps copy and sends zero SIGHUPs
+    for fault_cmd in find-nested prove-git audit-hygiene prove-unused; do
+      make_world
+      use_pane_backend tmux
+      start_pane "$COPY" bash "$W/bin/pane-idle" "$W/hold"
+      printf 'task=t1\nhome=%s\n' "$HOME_DIR" > "$POOL/pool1/1/.fm-slot-owner"
+      local_bin="$W/fault-bin-$fault_cmd"
+      cp -R "$ROOT/bin" "$local_bin"
+      cat > "$local_bin/fm_workspace_custody.py" <<PY
+#!/usr/bin/env python3
+import os, subprocess, sys
+if len(sys.argv) > 1 and sys.argv[1] == "$fault_cmd":
+    sys.stdout.write("ok\\n\\n")
+    sys.exit(0)
+real = os.path.join("$ROOT/bin", "fm_workspace_custody.py")
+sys.exit(subprocess.call([sys.executable, real] + sys.argv[1:]))
+PY
+      chmod +x "$local_bin/fm_workspace_custody.py"
+      BIN_DIR="$local_bin"
+      EXIT_WAIT=1 go || true
+      BIN_DIR="$ROOT/bin"
+      [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || exit 14
+      kill -0 "$PANE_CHILD" 2>/dev/null || exit 15
+      cleanup_workers
+    done
+
+    # (d) Red witness: breaking fm_mp_read_frame's END_FRAME gate in fm-merge-prune.sh allows truncated output to destroy
+    make_world
+    printf 'task=t1\nhome=%s\n' "$HOME_DIR" > "$POOL/pool1/1/.fm-slot-owner"
+    red_bin="$W/red-witness-bin"
+    cp -R "$ROOT/bin" "$red_bin"
+    python3 - "$red_bin/fm-merge-prune.sh" <<'PYRED'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+s = p.read_text(encoding="utf-8")
+old = '[ "${FM_MP_FRAME[$((n - 1))]}" = "END_FRAME:$((n - 1))" ]'
+assert s.count(old) == 1
+p.write_text(s.replace(old, "true"), encoding="utf-8")
+PYRED
+    cat > "$red_bin/fm_workspace_custody.py" <<PYRED2
+#!/usr/bin/env python3
+import os, subprocess, sys
+if len(sys.argv) > 1 and sys.argv[1] == "audit-hygiene":
+    sys.stdout.write("ok\\n\\n\\nTRUNCATED_NO_END_FRAME\\n")
+    sys.exit(0)
+real = os.path.join("$ROOT/bin", "fm_workspace_custody.py")
+sys.exit(subprocess.call([sys.executable, real] + sys.argv[1:]))
+PYRED2
+    chmod +x "$red_bin/fm_workspace_custody.py"
+    BIN_DIR="$red_bin"
+    EXIT_WAIT=1 go || true
+    BIN_DIR="$ROOT/bin"
+    [ "$(destroy_calls)" = 1 ] || exit 16
+  ) || fail "end-to-end fm-merge-prune.sh reclamation tooling-symlink / caller-truncation checks failed (rc=$?)"
+
   kill "$live_pid" 2>/dev/null || true
   wait "$live_pid" 2>/dev/null || true
-  pass "all nine gating subcommands fail closed on truncated/broken helpers and preserve_all maps nested paths injectively"
+  pass "all nine gating subcommands, session-janitor framing, and end-to-end fm-merge-prune.sh reclamation fail closed on faults"
 }
 
 test_fm_core_primitives_and_project_hooks

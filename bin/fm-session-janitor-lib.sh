@@ -24,7 +24,11 @@ fm_janitor_pane_pid() {  # <meta-file>
 }
 
 fm_janitor_pane_agent_gone() {  # <meta-file>
-  python3 "$FM_SESSION_JANITOR_LIB_DIR/fm_workspace_custody.py" pane-agent-gone --meta "$1" >/dev/null 2>&1
+  local out
+  out=$(python3 "$FM_SESSION_JANITOR_LIB_DIR/fm_workspace_custody.py" pane-agent-gone --lines --meta "$1" 2>/dev/null) || return 1
+  [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 3 ] || return 1
+  [ "$(printf '%s\n' "$out" | sed -n 1p)" = gone ] || return 1
+  [ "$(printf '%s\n' "$out" | sed -n 3p)" = "END_FRAME:2" ]
 }
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$FM_SESSION_JANITOR_LIB_DIR/fm-timeout-lib.sh"
@@ -252,7 +256,12 @@ fm_janitor_tmux_pane_runs_launch() {  # <pane-pid> <spawn-gen> [meta]
     # shellcheck source=bin/fm-launch-proof-lib.sh
     . "$FM_SESSION_JANITOR_LIB_DIR/fm-launch-proof-lib.sh"
   fi
-  tree=$(python3 "$FM_SESSION_JANITOR_LIB_DIR/fm_workspace_custody.py" pane-tree --pane-pid "$1" 2>/dev/null) || return 1
+  local raw_tree frame_total
+  raw_tree=$(python3 "$FM_SESSION_JANITOR_LIB_DIR/fm_workspace_custody.py" pane-tree --lines --pane-pid "$1" 2>/dev/null) || return 1
+  frame_total=$(printf '%s\n' "$raw_tree" | wc -l | tr -d ' ')
+  [ "$frame_total" -ge 2 ] || return 1
+  [ "$(printf '%s\n' "$raw_tree" | sed -n "${frame_total}p")" = "END_FRAME:$((frame_total - 1))" ] || return 1
+  tree=$(printf '%s\n' "$raw_tree" | sed '$d')
   [ -n "$tree" ] || return 1
   while read -r p _; do
     [ -n "$p" ] || continue

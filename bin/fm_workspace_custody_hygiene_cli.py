@@ -84,6 +84,7 @@ def register_hygiene_and_treehouse_subparsers(sub: argparse._SubParsersAction) -
 
     p_pt = sub.add_parser("pane-tree")
     p_pt.add_argument("--pane-pid", type=int, required=True)
+    p_pt.add_argument("--lines", action="store_true")
 
     p_pag = sub.add_parser("pane-agent-gone")
     p_pag.add_argument("--meta", required=True)
@@ -212,6 +213,8 @@ def dispatch_treehouse_pane_cmd(args: argparse.Namespace, self_bin_dir: Path) ->
         tree = read_pane_process_tree(args.pane_pid)
         if tree is None:
             return 1
+        if args.lines:
+            return _emit_frame([f"{p} {pp}" for p, pp in tree])
         for p, pp in tree:
             print(f"{p} {pp}")
         return 0
