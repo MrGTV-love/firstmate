@@ -2203,9 +2203,11 @@ class TestMergeGroupCumulativeAndSharding(unittest.TestCase):
         wf_yml = REPO_ROOT / ".github/workflows/pr-gate.yml"
         if not (wf_sh.is_file() and wf_yml.is_file()):
             return
+        wf_env = {**os.environ, "FM_TEST_SKIP_ORPHAN_REAP": "1"}
         ok_proc = subprocess.run(
             ["bash", str(wf_sh), "test_pr_gate_workflow_contracts"],
             cwd=str(REPO_ROOT),
+            env=wf_env,
             capture_output=True,
             text=True,
             check=False,
@@ -2224,7 +2226,7 @@ class TestMergeGroupCumulativeAndSharding(unittest.TestCase):
             bad_proc = subprocess.run(
                 ["bash", str(wf_sh), "test_pr_gate_workflow_contracts"],
                 cwd=str(REPO_ROOT),
-                env={**os.environ, "FM_PR_GATE_WORKFLOW": str(broken_wf)},
+                env={**wf_env, "FM_PR_GATE_WORKFLOW": str(broken_wf)},
                 capture_output=True,
                 text=True,
                 check=False,
