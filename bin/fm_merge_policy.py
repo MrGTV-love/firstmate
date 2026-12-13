@@ -145,13 +145,13 @@ def _strict_json_loads(text: str, label: str) -> object:
 
 def _read_strict_json(path: Path) -> object:
     try:
-        fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0))
     except OSError as exc:
         raise MergePolicyError(f"merge policy unreadable or symlinked: {path} ({exc})") from exc
     try:
         st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            raise MergePolicyError(f"merge policy must be a regular file: {path}")
+        if not stat.S_ISREG(st.st_mode) or (st.st_mode & 0o444) == 0:
+            raise MergePolicyError(f"merge policy must be a readable regular file: {path}")
         if st.st_nlink != 1:
             raise MergePolicyError(f"merge policy must not be hard-linked (st_nlink={st.st_nlink}): {path}")
         with os.fdopen(fd, "rb") as stream:

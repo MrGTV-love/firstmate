@@ -247,14 +247,21 @@ sym_cfg_h.mkdir()
 os.symlink(neg_dir / "real-cfg", sym_cfg_h / "config")
 assert_fails("symlink-config-dir", lambda: mp.load_merge_policy(home_dir=sym_cfg_h))
 
-if uid != 0:
-    u_p = neg_dir / "unreadable.json"
-    u_p.write_text(json.dumps(ssot))
-    os.chmod(u_p, 0o000)
-    try:
-        assert_fails("chmod-000", lambda: mp.load_merge_policy(policy_path=u_p))
-    finally:
-        os.chmod(u_p, 0o600)
+u_p = neg_dir / "unreadable.json"
+u_p.write_text(json.dumps(ssot))
+pre_fd = os.open(str(u_p), os.O_RDONLY)
+os.chmod(u_p, 0o000)
+try:
+    assert_fails("chmod-000", lambda: mp.load_merge_policy(policy_path=u_p))
+    with __import__("unittest.mock").mock.patch("os.open", side_effect=lambda *a, **k: os.dup(pre_fd)):
+        assert_fails("chmod-000-privileged", lambda: mp.load_merge_policy(policy_path=u_p))
+finally:
+    os.close(pre_fd)
+    os.chmod(u_p, 0o600)
+
+fifo_p = neg_dir / "fifo.json"
+os.mkfifo(fifo_p)
+assert_fails("fifo-policy", lambda: mp.load_merge_policy(policy_path=fifo_p))
 PY
   pass "R1/C01: SSOT schema, populated/copied fallback, CLI, and fail-closed loader invariants verified"
 }
