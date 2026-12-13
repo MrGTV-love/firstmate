@@ -190,56 +190,225 @@ fm_posture_pid_birth() {  # <pid>
   printf '%s\n' "$raw"
 }
 
-# Classify <comm> + <args> into normalized harness family ("" when non-harness,
-# "__worker__" for omp daemon workers), recognizing untruncated argv0 and
-# npm/bun package script entrypoints (@earendil-works/pi-coding-agent,
-# @oh-my-pi/pi-coding-agent, @deepseek-ai/dsh, cursor-agent).
-_fm_posture_proc_harness_to() {  # <out-var> <comm> <args>
-  local _out=$1 _comm=$2 _args=$3 _argv0 _base _cand _name='' _w _skip_first=1 _largs
+_fm_posture_is_interp() {  # <argv0> <comm>
+  local _b
+  for _b in "$1" "$2"; do
+    [ -n "$_b" ] || continue
+    _b=${_b##*/}
+    _b=${_b#-}
+    _b=$(printf '%s' "$_b" | tr '[:upper:]' '[:lower:]')
+    case "$_b" in
+      node|nodejs|bun|python|python3|python3.*) return 0 ;;
+    esac
+  done
+  return 1
+}
+
+_fm_posture_classify_harness_path_to() {  # <out-var> <path>
+  local _pout=$1 _raw=$2 _lp _base _h _found=''
+  printf -v "$_pout" '%s' ""
+  [ -n "$_raw" ] || return 1
+  _lp=$(printf '%s' "$_raw" | tr '[:upper:]' '[:lower:]')
+  case "/$_lp/" in
+    */@oh-my-pi/pi-coding-agent/*) _found=omp ;;
+    */@earendil-works/pi-coding-agent/*|*/pi-coding-agent/*) _found=pi ;;
+    */@deepseek-ai/dsh/*) _found=dsh ;;
+    */cursor-agent/*) _found=cursor ;;
+  esac
+  if [ -z "$_found" ]; then
+    _base=${_lp##*/}
+    _base=${_base#-}
+    for _h in claude codex opencode grok kimi pi-signed pi omp dsh dsh-tui agy antigravity cursor cursor-agent; do
+      if [ "$_base" = "$_h" ]; then _found=$_h; break; fi
+    done
+  fi
+  if [ -z "$_found" ]; then
+    for _h in claude codex opencode grok kimi pi-signed pi omp dsh dsh-tui agy antigravity cursor cursor-agent; do
+      case "/$_lp/" in
+        */"$_h"/*) _found=$_h; break ;;
+      esac
+    done
+  fi
+  case "$_found" in
+    pi-signed) _found=pi ;;
+    dsh-tui) _found=dsh ;;
+    antigravity) _found=agy ;;
+    cursor-agent) _found=cursor ;;
+  esac
+  [ -n "$_found" ] || return 1
+  printf -v "$_pout" '%s' "$_found"
+}
+
+# Reconstruct space-containing file paths from whitespace-split ps words ($1..$#).
+# Sets _FM_SPAN_TOK and _FM_SPAN_NEXT (1-based next index).
+_fm_posture_consume_ps_span() {  # <start-idx> <word1> ...
+  local _start=$1
+  shift
+  local _n=$# _max=$((_start + 15)) _end _k _cand='' _tmp_fam='' _w_end=''
+  [ "$_max" -gt "$_n" ] && _max=$_n
+  _end=$_max
+  while [ "$_end" -ge "$_start" ]; do
+    _cand=${!_start}
+    _k=$((_start + 1))
+    while [ "$_k" -le "$_end" ]; do
+      _cand="$_cand ${!_k}"
+      _k=$((_k + 1))
+    done
+    if [ -f "$_cand" ]; then
+      _FM_SPAN_TOK=$_cand
+      _FM_SPAN_NEXT=$((_end + 1))
+      return 0
+    fi
+    _end=$((_end - 1))
+  done
+  _end=$_start
+  while [ "$_end" -le "$_max" ]; do
+    _w_end=${!_end}
+    if [ "$_end" -gt "$_start" ]; then
+      case "$_w_end" in -*) break ;; esac
+    fi
+    _cand=${!_start}
+    _k=$((_start + 1))
+    while [ "$_k" -le "$_end" ]; do
+      _cand="$_cand ${!_k}"
+      _k=$((_k + 1))
+    done
+    if _fm_posture_classify_harness_path_to _tmp_fam "$_cand"; then
+      _FM_SPAN_TOK=$_cand
+      _FM_SPAN_NEXT=$((_end + 1))
+      return 0
+    fi
+    case "$_w_end" in
+      *.js|*.mjs|*.cjs|*.ts|*.mts|*.cts|*.py|*.JS|*.MJS|*.CJS|*.TS|*.PY) break ;;
+    esac
+    _end=$((_end + 1))
+  done
+  _FM_SPAN_TOK=${!_start}
+  _FM_SPAN_NEXT=$((_start + 1))
+}
+
+_fm_posture_extract_ps_tokens() {  # <comm> <word1> ...
+  local _ecomm=$1
+  shift
+  _FM_PS_ARGV0=''
+  _FM_PS_ARG1=''
+  _FM_PS_SCRIPT=''
+  [ "$#" -ge 1 ] || return 0
+  if case "$1" in */*|.*) true ;; *) false ;; esac; then
+    _fm_posture_consume_ps_span 1 "$@"
+    _FM_PS_ARGV0=$_FM_SPAN_TOK
+    local _idx=$_FM_SPAN_NEXT
+  else
+    _FM_PS_ARGV0=$1
+    local _idx=2
+  fi
+  [ "$_idx" -le "$#" ] && _FM_PS_ARG1=${!_idx}
+  _fm_posture_is_interp "$_FM_PS_ARGV0" "$_ecomm" || return 0
+  local _end_opts=0 _tok='' _eq_val='' _end _k _cand
+  while [ "$_idx" -le "$#" ]; do
+    _tok=${!_idx}
+    if [ "$_end_opts" -eq 0 ]; then
+      case "$_tok" in
+        --) _end_opts=1; _idx=$((_idx + 1)); continue ;;
+        -e|--eval|-p|--print|-c) return 0 ;;
+        -r|--require|--import|--loader|--experimental-loader|-C|--conditions|--env-file|--env-file-if-exists|--watch-path|--title|--redirect-warnings|--diagnostic-dir|--heapsnapshot-signal|--icu-data-dir|--openssl-config|--tls-cipher-list|--cpu-prof-dir|--cpu-prof-name|--cpu-prof-interval|--heap-prof-dir|--heap-prof-name|--heap-prof-interval|--config|--cwd)
+          _idx=$((_idx + 1))
+          [ "$_idx" -le "$#" ] || return 0
+          _fm_posture_consume_ps_span "$_idx" "$@"
+          _idx=$_FM_SPAN_NEXT
+          continue ;;
+        --*=*)
+          _eq_val=${_tok#*=}
+          if case "$_eq_val" in */*|.*) [ ! -f "$_eq_val" ] ;; *) false ;; esac; then
+            _end=$((_idx + 15))
+            [ "$_end" -gt "$#" ] && _end=$#
+            while [ "$_end" -gt "$_idx" ]; do
+              _cand=$_eq_val
+              _k=$((_idx + 1))
+              while [ "$_k" -le "$_end" ]; do _cand="$_cand ${!_k}"; _k=$((_k + 1)); done
+              if [ -f "$_cand" ]; then _idx=$((_end + 1)); continue 2; fi
+              _end=$((_end - 1))
+            done
+          fi
+          _idx=$((_idx + 1))
+          continue ;;
+        -*) _idx=$((_idx + 1)); continue ;;
+      esac
+    fi
+    _fm_posture_consume_ps_span "$_idx" "$@"
+    _FM_PS_SCRIPT=$_FM_SPAN_TOK
+    return 0
+  done
+}
+
+# Classify <comm> + <args> [+ <pid>] into normalized harness family ("" when
+# non-harness, "__worker__" for omp daemon workers), preserving paths with
+# spaces via /proc/<pid>/cmdline when readable and file-span reconstruction on ps.
+_fm_posture_proc_harness_to() {  # <out-var> <comm> <args> [<pid>]
+  local _out=$1 _comm=$2 _args=$3 _pid=${4:-} _proc_root=${FM_PROC_ROOT_OVERRIDE:-/proc}
+  local _argv0='' _arg1='' _script='' _name='' _got_proc=0 _clean='' _noglob=0
   printf -v "$_out" '%s' ""
+  if [ -n "$_pid" ] && [ -r "$_proc_root/$_pid/cmdline" ]; then
+    local _idx=0 _tok='' _is_interp=0 _want_val=0 _end_opts=0
+    while IFS= read -r -d '' _tok || [ -n "$_tok" ]; do
+      _got_proc=1
+      if [ "$_idx" -eq 0 ]; then
+        _argv0=$_tok
+        _fm_posture_is_interp "$_argv0" "$_comm" && _is_interp=1
+        _idx=1
+        continue
+      fi
+      [ "$_idx" -eq 1 ] && _arg1=$_tok
+      _idx=$((_idx + 1))
+      [ "$_is_interp" -eq 1 ] || continue
+      if [ "$_want_val" -eq 1 ]; then _want_val=0; continue; fi
+      if [ "$_end_opts" -eq 0 ]; then
+        case "$_tok" in
+          --) _end_opts=1; continue ;;
+          -e|--eval|-p|--print|-c) break ;;
+          -r|--require|--import|--loader|--experimental-loader|-C|--conditions|--env-file|--env-file-if-exists|--watch-path|--title|--redirect-warnings|--diagnostic-dir|--heapsnapshot-signal|--icu-data-dir|--openssl-config|--tls-cipher-list|--cpu-prof-dir|--cpu-prof-name|--cpu-prof-interval|--heap-prof-dir|--heap-prof-name|--heap-prof-interval|--config|--cwd)
+            _want_val=1; continue ;;
+          -*) continue ;;
+        esac
+      fi
+      _script=$_tok
+      break
+    done < "$_proc_root/$_pid/cmdline"
+  fi
+  if [ "$_got_proc" -eq 0 ]; then
+    _clean=${_args//$'\t'/ }
+    _clean=${_clean//$'\r'/ }
+    _clean=${_clean//$'\n'/ }
+    case "$-" in *f*) _noglob=1 ;; *) set -f ;; esac
+    # shellcheck disable=SC2086
+    _fm_posture_extract_ps_tokens "$_comm" $_clean
+    [ "$_noglob" -eq 1 ] || set +f
+    _argv0=$_FM_PS_ARGV0
+    _arg1=$_FM_PS_ARG1
+    _script=$_FM_PS_SCRIPT
+  fi
+  if [ -n "$_arg1" ]; then
+    case "$_arg1" in
+      __omp_worker_*) printf -v "$_out" '%s' "__worker__"; return 0 ;;
+    esac
+  fi
   if fm_omp_daemon_worker "$_args"; then
     printf -v "$_out" '%s' "__worker__"
     return 0
   fi
-  _argv0=${_args%% *}
-  _base=$(basename -- "${_argv0:-$_comm}" | tr '[:upper:]' '[:lower:]')
-  case "$_base" in
-    node|nodejs|bun|python|python3|python3.*)
-      for _w in $_args; do
-        if [ "$_skip_first" -eq 1 ]; then _skip_first=0; continue; fi
-        case "$_w" in -*) continue ;; esac
-        _largs=$(printf '%s' "$_w" | tr '[:upper:]' '[:lower:]')
-        case "/$_largs/" in
-          */@oh-my-pi/pi-coding-agent/*|*/omp/) _name=omp ;;
-          */@earendil-works/pi-coding-agent/*|*/pi-coding-agent/*|*/pi/|*/pi-signed/) _name=pi ;;
-          */@deepseek-ai/dsh/*|*/dsh/|*/dsh-tui/) _name=dsh ;;
-          */cursor-agent/*) _name=cursor ;;
-          */claude/*) _name=claude ;;
-          */codex/*) _name=codex ;;
-          */opencode/*) _name=opencode ;;
-          */grok/*) _name=grok ;;
-          */kimi/*) _name=kimi ;;
-          */agy/*|*/antigravity/*) _name=agy ;;
-        esac
-        break
-      done
-      ;;
-  esac
+  if [ -n "$_script" ]; then
+    _fm_posture_classify_harness_path_to _name "$_script" || true
+  fi
+  if [ -z "$_name" ] && ! _fm_posture_is_interp "$_argv0" "$_comm"; then
+    _fm_posture_classify_harness_path_to _name "$_argv0" || _fm_posture_classify_harness_path_to _name "$_comm" || true
+  fi
   if [ -z "$_name" ] && fm_harness_process_matches "$_comm" "$_args"; then
     if [ "$FM_HARNESS_IS_CLAUDE" -eq 1 ]; then
       _name=claude
-    elif _cand=$(fm_harness_path_name "$_argv0" 2>/dev/null) || _cand=$(fm_harness_path_name "$_comm" 2>/dev/null); then
-      _name=$_cand
     else
-      _name=$_base
+      _fm_posture_classify_harness_path_to _name "$_comm" || _fm_posture_classify_harness_path_to _name "$_argv0" || true
     fi
   fi
-  case "$_name" in
-    pi-signed) _name=pi ;;
-    dsh-tui) _name=dsh ;;
-    antigravity) _name=agy ;;
-    cursor-agent) _name=cursor ;;
-  esac
   printf -v "$_out" '%s' "$_name"
 }
 
@@ -252,7 +421,7 @@ _fm_posture_harness_pids() {
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
     comm=$(fm_session_lock_proc comm "$pid") || break
     args=$(fm_session_lock_proc args "$pid")
-    _fm_posture_proc_harness_to fam "$comm" "$args"
+    _fm_posture_proc_harness_to fam "$comm" "$args" "$pid"
     [ "$fam" = "__worker__" ] && break
     if [ -n "$fam" ]; then
       if [ -z "$first_fam" ]; then

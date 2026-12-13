@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
+import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -204,36 +204,160 @@ export function resolveFirstmateEffectivePaths(
 }
 
 const HARNESS_NAMES = ["claude", "codex", "opencode", "grok", "kimi", "pi-signed", "pi", "omp", "dsh", "dsh-tui", "agy", "antigravity", "cursor", "cursor-agent"] as const;
+const INTERP_VALUE_FLAGS: Record<string, true> = {
+  "-r": true, "--require": true, "--import": true, "--loader": true, "--experimental-loader": true,
+  "-C": true, "--conditions": true, "--env-file": true, "--env-file-if-exists": true,
+  "--watch-path": true, "--title": true, "--redirect-warnings": true, "--diagnostic-dir": true,
+  "--heapsnapshot-signal": true, "--icu-data-dir": true, "--openssl-config": true,
+  "--tls-cipher-list": true, "--cpu-prof-dir": true, "--cpu-prof-name": true, "--cpu-prof-interval": true,
+  "--heap-prof-dir": true, "--heap-prof-name": true, "--heap-prof-interval": true, "--config": true, "--cwd": true,
+};
+const INTERP_INLINE_FLAGS: Record<string, true> = { "-e": true, "--eval": true, "-p": true, "--print": true, "-c": true };
 
-function classifyProcessHarness(comm: string, args: string): string {
-  if (/(?:^|\s)\S+\s+__omp_worker_/.test(args)) return "__worker__";
-  const normalizeFam = (n: string): string => (n === "pi-signed" ? "pi" : n === "dsh-tui" ? "dsh" : n === "antigravity" ? "agy" : n === "cursor-agent" ? "cursor" : n);
-  const words = args.trim().split(/\s+/).filter(Boolean);
-  const argv0 = (words[0] ?? "").toLowerCase();
-  const base = ((argv0 || comm.trim()).split("/").pop() ?? "").toLowerCase();
-  const commBase = (comm.trim().split("/").pop() ?? "").toLowerCase();
-  if (/^(?:node|nodejs|bun|python|python3(?:\.\d+)?)$/.test(base) || /^(?:node|nodejs|bun|python|python3(?:\.\d+)?)$/.test(commBase)) {
-    const scriptWord = words.slice(1).find((w) => !w.startsWith("-"))?.toLowerCase() ?? "";
-    if (scriptWord) {
-      const wrapped = `/${scriptWord}/`;
-      if (wrapped.includes("/@oh-my-pi/pi-coding-agent/") || wrapped.endsWith("/omp/")) return "omp";
-      if (wrapped.includes("/@earendil-works/pi-coding-agent/") || wrapped.includes("/pi-coding-agent/") || wrapped.endsWith("/pi/") || wrapped.endsWith("/pi-signed/")) return "pi";
-      if (wrapped.includes("/@deepseek-ai/dsh/") || wrapped.endsWith("/dsh/") || wrapped.endsWith("/dsh-tui/")) return "dsh";
-      if (wrapped.includes("/cursor-agent/")) return "cursor";
-      const segs = scriptWord.split("/");
-      for (const name of HARNESS_NAMES) {
-        if (segs.includes(name)) return normalizeFam(name);
+function normalizeHarnessFamily(n: string): string {
+  return n === "pi-signed" ? "pi" : n === "dsh-tui" ? "dsh" : n === "antigravity" ? "agy" : n === "cursor-agent" ? "cursor" : n;
+}
+
+function isInterpreterName(candidate: string): boolean {
+  const base = (candidate.trim().split("/").pop() ?? "").replace(/^-/, "").toLowerCase();
+  return /^(?:node|nodejs|bun|python|python3(?:\.\d+)?)$/.test(base);
+}
+
+function isRegularFileFollow(filePath: string): boolean {
+  try {
+    return statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function classifyHarnessPath(rawPath: string): string {
+  const lp = rawPath.trim().toLowerCase();
+  if (!lp) return "";
+  const wrapped = `/${lp}/`;
+  if (wrapped.includes("/@oh-my-pi/pi-coding-agent/")) return "omp";
+  if (wrapped.includes("/@earendil-works/pi-coding-agent/") || wrapped.includes("/pi-coding-agent/")) return "pi";
+  if (wrapped.includes("/@deepseek-ai/dsh/")) return "dsh";
+  if (wrapped.includes("/cursor-agent/")) return "cursor";
+  const base = (lp.split("/").pop() ?? "").replace(/^-/, "");
+  for (const name of HARNESS_NAMES) {
+    if (base === name) return normalizeHarnessFamily(name);
+  }
+  const segs = lp.split("/");
+  for (const name of HARNESS_NAMES) {
+    if (segs.includes(name)) return normalizeHarnessFamily(name);
+  }
+  return "";
+}
+
+function readProcCmdlineArgv(pid: number): string[] | undefined {
+  if (!Number.isInteger(pid) || pid <= 1) return undefined;
+  const procRoot = process.env.FM_PROC_ROOT_OVERRIDE || "/proc";
+  try {
+    const raw = readFileSync(join(procRoot, String(pid), "cmdline"), "utf8");
+    const trimmed = raw.replace(/\0+$/, "");
+    if (!trimmed) return undefined;
+    const parts = trimmed.split("\0");
+    return parts.length > 0 && parts[0] ? parts : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function consumePsPathSpan(words: readonly string[], start: number): { token: string; next: number } {
+  const maxEnd = Math.min(words.length - 1, start + 15);
+  for (let end = maxEnd; end >= start; end -= 1) {
+    const cand = words.slice(start, end + 1).join(" ");
+    if (isRegularFileFollow(cand)) return { token: cand, next: end + 1 };
+  }
+  for (let end = start; end <= maxEnd; end += 1) {
+    const wEnd = words[end] ?? "";
+    if (end > start && wEnd.startsWith("-")) break;
+    const cand = words.slice(start, end + 1).join(" ");
+    if (classifyHarnessPath(cand)) return { token: cand, next: end + 1 };
+    if (/\.(?:[cm]?[jt]s|py)$/i.test(wEnd)) break;
+  }
+  return { token: words[start] ?? "", next: start + 1 };
+}
+
+function extractProcessTokens(comm: string, args: string, pid?: number): { argv0: string; arg1: string; script: string } {
+  const exact = pid !== undefined ? readProcCmdlineArgv(pid) : undefined;
+  if (exact) {
+    const argv0 = exact[0] ?? "";
+    const arg1 = exact[1] ?? "";
+    let script = "";
+    if (isInterpreterName(argv0) || isInterpreterName(comm)) {
+      let endOpts = false;
+      for (let i = 1; i < exact.length; i += 1) {
+        const tok = exact[i] ?? "";
+        if (!endOpts) {
+          if (tok === "--") { endOpts = true; continue; }
+          if (Object.hasOwn(INTERP_INLINE_FLAGS, tok)) break;
+          if (Object.hasOwn(INTERP_VALUE_FLAGS, tok)) { i += 1; continue; }
+          if (tok.startsWith("-")) continue;
+        }
+        script = tok;
+        break;
       }
     }
+    return { argv0, arg1, script };
   }
-  for (const name of HARNESS_NAMES) {
-    if (base === name || commBase === name) return normalizeFam(name);
+  const words = args.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return { argv0: "", arg1: "", script: "" };
+  let argv0 = words[0] ?? "";
+  let idx = 1;
+  if (argv0.includes("/") || argv0.startsWith(".")) {
+    const span0 = consumePsPathSpan(words, 0);
+    argv0 = span0.token;
+    idx = span0.next;
   }
-  for (const candidate of [argv0, comm.trim().toLowerCase()]) {
-    const segs = candidate.split("/");
-    for (const name of HARNESS_NAMES) {
-      if (segs.includes(name)) return normalizeFam(name);
+  const arg1 = words[idx] ?? "";
+  let script = "";
+  if (isInterpreterName(argv0) || isInterpreterName(comm)) {
+    let endOpts = false;
+    while (idx < words.length) {
+      const tok = words[idx] ?? "";
+      if (!endOpts) {
+        if (tok === "--") { endOpts = true; idx += 1; continue; }
+        if (Object.hasOwn(INTERP_INLINE_FLAGS, tok)) break;
+        if (Object.hasOwn(INTERP_VALUE_FLAGS, tok)) {
+          idx += 1;
+          if (idx >= words.length) break;
+          idx = consumePsPathSpan(words, idx).next;
+          continue;
+        }
+        if (tok.startsWith("--") && tok.includes("=")) {
+          const eqVal = tok.slice(tok.indexOf("=") + 1);
+          if ((eqVal.includes("/") || eqVal.startsWith(".")) && !isRegularFileFollow(eqVal)) {
+            const maxEnd = Math.min(words.length - 1, idx + 15);
+            let advanced = false;
+            for (let end = maxEnd; end > idx; end -= 1) {
+              const cand = `${eqVal} ${words.slice(idx + 1, end + 1).join(" ")}`;
+              if (isRegularFileFollow(cand)) { idx = end + 1; advanced = true; break; }
+            }
+            if (advanced) continue;
+          }
+          idx += 1;
+          continue;
+        }
+        if (tok.startsWith("-")) { idx += 1; continue; }
+      }
+      script = consumePsPathSpan(words, idx).token;
+      break;
     }
+  }
+  return { argv0, arg1, script };
+}
+
+function classifyProcessHarness(comm: string, args: string, pid?: number): string {
+  const { argv0, arg1, script } = extractProcessTokens(comm, args, pid);
+  if (arg1.startsWith("__omp_worker_") || /(?:^|\s)\S+\s+__omp_worker_/.test(args)) return "__worker__";
+  if (script) {
+    const fromScript = classifyHarnessPath(script);
+    if (fromScript) return fromScript;
+  }
+  if (!isInterpreterName(argv0) && !isInterpreterName(comm)) {
+    return classifyHarnessPath(argv0) || classifyHarnessPath(comm);
   }
   return "";
 }
@@ -261,7 +385,7 @@ function collectSessionLineage(maxHops = 16): { pids: number[]; harness: string 
       break;
     }
     const nextPid = Number.parseInt(ppidRaw, 10);
-    const fam = classifyProcessHarness(commRaw, argsRaw);
+    const fam = classifyProcessHarness(commRaw, argsRaw, walkPid);
     if (fam === "__worker__") break;
     if (fam) {
       if (!firstHarness) {

@@ -168,47 +168,52 @@ test_env_and_midsession_overrides_isolate_sibling_sessions() {
   assert_equals "repair-slot" "$FM_RESOLVED_POSTURE" "mismatched lstart PID override must be rejected"
   assert_absent "$pid_file" "mismatched lstart PID override file must be unlinked lazily"
 
-  # 5. Nested independent harness boundary via pinned npm package path (@earendil-works/pi-coding-agent/dist/cli.mjs, no /pi/ segment):
-  local pi_pkg_cli="$TMP_ROOT/pkg/node_modules/@earendil-works/pi-coding-agent/dist/cli.mjs"
-  mkdir -p "$(dirname "$pi_pkg_cli")"
+  # 5. Nested independent harness boundary via space-containing npm package and binary paths:
+  local pi_pkg_cli="$TMP_ROOT/My Tools/node_modules/@earendil-works/pi-coding-agent/dist/cli.mjs" claude_space_bin="$TMP_ROOT/My Claude Bin/claude"
+  mkdir -p "$(dirname "$pi_pkg_cli")" "$(dirname "$claude_space_bin")"; ln -s /bin/bash "$claude_space_bin"; : > "$home/state/task-nested.meta"
+  rmdir "$home/bin"; ln -s "$ROOT/bin" "$home/bin"; cp -RL "$ROOT/.pi" "$home/.pi"; setup_mock_pi_node_modules "$home"
   cat > "$pi_pkg_cli" <<'JS'
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 const [mode, root, home, cli, claudeBin] = process.argv.slice(2);
-const mod = await import(pathToFileURL(`${root}/.pi/extensions/lib/fm-operational-input.ts`).href);
+const mod = await import(pathToFileURL(`${home}/.pi/extensions/lib/fm-operational-input.ts`).href);
 if (mode === "child-under-claude") {
-  const ts1 = mod.resolveFirstmatePosture(home, home).posture;
+  process.env.FM_HOME = home;
+  const ts1 = mod.resolveFirstmatePosture(home, home).posture, handlers = new Map(), followUps = [];
+  (await import(pathToFileURL(`${home}/.pi/extensions/fm-primary-turnend-guard.ts`).href)).default({ on(e, h) { handlers.set(e, [...(handlers.get(e) ?? []), h]); }, sendUserMessage: async (m) => { followUps.push(m); }, events: { on() {}, emit() {} } });
+  for (const h of handlers.get("agent_settled") ?? []) await h({ type: "agent_settled" }, { sessionManager: { getSessionId: () => "pi-nested-space" } });
   const sh1 = spawnSync("/bin/bash", ["-c", '"$1" get --root "$2"', "_", cli, home], { encoding: "utf8" }).stdout.trim();
+  const guard = spawnSync(`${root}/bin/fm-turnend-guard.sh`, ["--claude"], { input: '{"stop_hook_active":false}', encoding: "utf8", env: { ...process.env, FM_ROOT_OVERRIDE: home, FM_HOME: home } });
   spawnSync("/bin/bash", ["-c", '"$1" session repair-slot --root "$2" >/dev/null', "_", cli, home], { encoding: "utf8" });
   const shSet = spawnSync("/bin/bash", ["-c", '("$1" get --root "$2")', "_", cli, home], { encoding: "utf8" }).stdout.trim();
   const tsSet = mod.resolveFirstmatePosture(home, home).posture;
   spawnSync("/bin/bash", ["-c", '"$1" session clear --root "$2" >/dev/null', "_", cli, home], { encoding: "utf8" });
   const shClr = spawnSync("/bin/bash", ["-c", '"$1" get --root "$2"', "_", cli, home], { encoding: "utf8" }).stdout.trim();
-  process.stdout.write(`ts=${ts1},${tsSet} sh=${sh1},${shSet},${shClr}`);
+  process.stdout.write(`ts=${ts1},${tsSet} piGuard=${followUps.length} sh=${sh1},${shSet},${shClr} guard=${guard.status}:${guard.stdout.trim().length}`);
 } else {
   process.env.PI_TERMINAL_OWNER_PID = String(process.pid);
   process.env.PI_SESSION_ID = "pi-pkg-outer";
   delete process.env.FM_POSTURE;
   spawnSync("/bin/bash", ["-c", '"$1" session supervisor --root "$2" >/dev/null', "_", cli, home], { encoding: "utf8" });
-  const child = spawnSync(claudeBin, ["-c", 'export FM_POSTURE=direct-dev; a=$("$1" get --root "$2"); b=$( ("$1" get --root "$2") ); "$1" session clear --root "$2" >/dev/null; c=$("$1" get --root "$2"); printf "%s,%s,%s" "$a" "$b" "$c"; :', "_", cli, home], { encoding: "utf8" }).stdout.trim();
+  const child = spawnSync(claudeBin, ["-c", 'export FM_POSTURE=direct-dev; a=$("$1" get --root "$2"); b=$( ("$1" get --root "$2") ); g=$(FM_ROOT_OVERRIDE="$2" FM_HOME="$2" "$3/bin/fm-turnend-guard.sh" --claude <<< "{\"stop_hook_active\":false}"); "$1" session clear --root "$2" >/dev/null; c=$("$1" get --root "$2"); printf "%s,%s,%s,%s" "$a" "$b" "$c" "${#g}"; :', "_", cli, home, root], { encoding: "utf8" }).stdout.trim();
   const parentAfter = mod.resolveFirstmatePosture(home, home).posture;
   spawnSync("/bin/bash", ["-c", '"$1" session clear --root "$2" >/dev/null', "_", cli, home], { encoding: "utf8" });
   process.stdout.write(`claude=${child} parent=${parentAfter}`);
 }
 JS
   # shellcheck disable=SC2016
-  out_a=$(clean_posture_env "$fake_bin/claude" -c '
+  out_a=$(clean_posture_env "$claude_space_bin" -c '
     export CLAUDE_PID="$$" CLAUDE_CODE_SESSION_ID="claude-outer"
     "$1" session supervisor --root "$2" >/dev/null || exit 1
-    pkg_out=$(FM_POSTURE=direct-dev node "$3" child-under-claude "$4" "$2" "$1" "$5")
+    pkg_out=$(FM_POSTURE=direct-dev node --no-warnings "$3" child-under-claude "$4" "$2" "$1" "$5")
     parent_after=$("$1" get --root "$2")
     "$1" session clear --root "$2" >/dev/null || exit 1
     printf "%s parent=%s\n" "$pkg_out" "$parent_after"
     :
-  ' _ "$POSTURE_CLI" "$home" "$pi_pkg_cli" "$ROOT" "$fake_bin/claude")
-  assert_equals "ts=direct-dev,repair-slot sh=direct-dev,repair-slot,direct-dev parent=supervisor" "$out_a" "npm-package Pi under Claude isolates overrides, honors same-session descendants, and preserves parent Claude on clear"
-  out_b=$(clean_posture_env node "$pi_pkg_cli" parent-over-claude "$ROOT" "$home" "$POSTURE_CLI" "$fake_bin/claude")
-  assert_equals "claude=direct-dev,direct-dev,direct-dev parent=supervisor" "$out_b" "nested Claude under npm-package Pi neither inherits nor clears parent Pi supervisor override"
+  ' _ "$POSTURE_CLI" "$home" "$pi_pkg_cli" "$ROOT" "$claude_space_bin"); rm -f "$home/state/task-nested.meta"
+  assert_equals "ts=direct-dev,repair-slot piGuard=0 sh=direct-dev,repair-slot,direct-dev guard=0:0 parent=supervisor" "$out_a" "space-path npm-package Pi under Claude isolates overrides, stands down Pi and shell hooks, honors same-session descendants, and preserves parent Claude on clear"
+  out_b=$(clean_posture_env node --no-warnings "$pi_pkg_cli" parent-over-claude "$ROOT" "$home" "$POSTURE_CLI" "$claude_space_bin")
+  assert_equals "claude=direct-dev,direct-dev,direct-dev,0 parent=supervisor" "$out_b" "space-path nested Claude under space-path npm-package Pi neither inherits nor clears parent Pi supervisor override"
   pass "fm-posture: env overrides, conversation overrides, and PID+lstart overrides isolate sibling sessions"
 }
 test_claude_agy_cursor_hooks_across_modes_and_session_bypasses() {
