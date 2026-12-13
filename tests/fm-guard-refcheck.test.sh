@@ -217,4 +217,11 @@ NOREG=$(fixture noreg)
 rm -rf "$NOREG/docs/guards"
 assert_clean "a missing registry is left to the lint" "$NOREG"
 
+# Empty or zero-byte registry fails closed with (no test path), matching base.
+EMPTY_REG=$(fixture empty_reg)
+printf '{"guards":[]}\n' >"$EMPTY_REG/docs/guards/registry.json"
+assert_fails_with "an empty guards array in registry.json fails closed" "$EMPTY_REG" "MISSING (no test path) registration=registry:"
+: >"$EMPTY_REG/docs/guards/registry.json"
+assert_fails_with "a zero-byte registry.json fails closed" "$EMPTY_REG" "MISSING (no test path) registration=registry:"
+
 printf 'ok - fm-guard-refcheck\n'
