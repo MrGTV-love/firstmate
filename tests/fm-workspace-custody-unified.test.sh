@@ -594,12 +594,12 @@ PY
     FM_MP_NESTED=("$real_inj/a/b" "$real_inj/a__b")
     preserve_all "$real_inj" "$inj_dest"
   ) || fail "preserve_all failed on sibling a/b and a__b nested copies"
-  [ "$(cat "$inj_dest/nested-a_sb/.claude/bug-evidence/proof.txt")" = "payload-slash" ] \
+  [ "$(cat "$inj_dest/nested-a__b/.claude/bug-evidence/proof.txt")" = "payload-slash" ] \
     || fail "a/b preserved payload missing or overwritten"
   [ "$(cat "$inj_dest/nested-a_u_ub/.claude/bug-evidence/proof.txt")" = "payload-dunder" ] \
     || fail "a__b preserved payload missing or overwritten"
-  grep -q "  .claude/bug-evidence/proof.txt$" "$inj_dest/nested-a_sb/SHA256SUMS" \
-    || fail "SHA256SUMS manifest missing for nested-a_sb"
+  grep -q "  .claude/bug-evidence/proof.txt$" "$inj_dest/nested-a__b/SHA256SUMS" \
+    || fail "SHA256SUMS manifest missing for nested-a__b"
   grep -q "  .claude/bug-evidence/proof.txt$" "$inj_dest/nested-a_u_ub/SHA256SUMS" \
     || fail "SHA256SUMS manifest missing for nested-a_u_ub"
 

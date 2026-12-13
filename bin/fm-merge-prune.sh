@@ -580,7 +580,7 @@ preserve_all() {  # <real-copy> <dest>
   for n in ${FM_MP_NESTED[@]+"${FM_MP_NESTED[@]}"}; do
     label=${n#"$real"/}; label=${label//_/_u}
     copies+=("$n")
-    tags+=("nested-${label//\//_s}")
+    tags+=("nested-${label//\//__}")
   done
   for i in "${!copies[@]}"; do
     fm_mp_prove_ignored "${copies[$i]}" || { record_verdict "$real"; return 1; }
