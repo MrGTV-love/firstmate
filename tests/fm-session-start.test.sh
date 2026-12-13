@@ -735,14 +735,6 @@ run_session_start_herdr_secondmate() {
 # which is exactly why the sweeps it used to run inline have to be re-asserted
 # here instead of straight off the digest's own output.
 network_stage_settled() { case "$(sed -n 's/^state=//p' "$1/state/.startup-network.status" 2>/dev/null)" in done|timeout|failed) return 0 ;; esac; return 1; }
-network_stage_settled_or_stopped() {
-  network_stage_settled "$1" && return 0
-  [ -f "$1/state/.startup-network.status" ] || return 0
-  local npid
-  npid=$(sed -n 's/^pid=//p' "$1/state/.startup-network.status" 2>/dev/null)
-  case "$npid" in ''|0|*[!0-9]*) return 1 ;; esac
-  ! kill -0 "$npid" 2>/dev/null
-}
 wait_for_network_stage() { fm_test_wait_until --progress-file "$1/state" -- network_stage_settled "$1"; }
 wait_for_network_wake() { fm_test_wait_until --progress-file "$1/state" -- grep -Fq $'check\tstartup-network' "$1/state/.wake-queue"; }
 
@@ -2450,7 +2442,8 @@ EOF
     _ "$ROOT/bin/fm-timeout-lib.sh")
   [ "$mechanism" = bash ] || fail "the forced pure-Bash timeout fixture selected '$mechanism'"
 
-  out=$(FM_TIMEOUT_MECHANISM_OVERRIDE=bash FM_SESSION_START_TIMEOUT=3 FM_STARTUP_NETWORK_TIMEOUT=2 \
+  out=$(FM_FAKE_HARNESS_PID="$SESSION_START_TEST_HARNESS_PID" FM_TIMEOUT_MECHANISM_OVERRIDE=bash \
+    FM_SESSION_START_TIMEOUT=8 FM_STARTUP_NETWORK_TIMEOUT=2 \
     run_session_start "$home" "$root" "$fakebin:$BASE_PATH") || status=$?
 
   expect_code 0 "$status" "a truncated session start must still exit 0 so the session can open"
@@ -2472,7 +2465,7 @@ EOF
   # deferred network stage's own - because a truncated digest must not kill work
   # it was never waiting for. So the guarantee asserted here is the one that
   # actually matters: once BOTH deadlines have passed, nothing hung is left.
-  fm_test_wait_until --progress-file "$home/state" -- network_stage_settled_or_stopped "$home" || true
+  wait_for_network_stage "$home" "$root" || fail "the deferred network stage never settled"
   fm_test_wait_until --progress-file "$home/state" -- no_stray "$fakebin/git" || true
   stray=$(pgrep -f "$fakebin/git" 2>/dev/null | wc -l | tr -d ' ')
   [ "$stray" -eq 0 ] && [ ! -e "$fakebin/git.outlived" ] || fail "the runtime bound left $stray hung subprocess(es) behind"
