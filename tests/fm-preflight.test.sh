@@ -41,23 +41,9 @@ make_preflight_repo() {
     fm-test-fixed-waits.py \
     fm-guard-sites.py \
     fm-guard-lint.sh \
-    fm-guard-registry-lib.sh \
-    fm-guard-refcheck.sh \
-    fm-guard-event.sh \
-    fm-pr-guards.sh \
-    fm-fast-guards.sh \
-    fm-prepush-check.sh \
-    fm-test-size-guard.sh \
-    fm-size-ratchet.py \
-    fm_size_ratchet_baseline.py \
-    fm-sweep-config-lint.py \
-    fm-defaults-lint.py \
-    fm-correct-lint.py
-  do
-    if [ -e "$ROOT/bin/$f" ]; then
-      cp -p "$ROOT/bin/$f" "$dir/bin/$f"
-    fi
-  done
+    fm-guard-registry-lib.sh fm-guard-refcheck.sh fm-guard-event.sh fm-pr-guards.sh fm-fast-guards.sh fm-prepush-check.sh \
+    fm-test-size-guard.sh fm-size-ratchet.py fm_size_ratchet_baseline.py fm-sweep-config-lint.py fm-defaults-lint.py fm-correct-lint.py
+  do [ -e "$ROOT/bin/$f" ] && cp -p "$ROOT/bin/$f" "$dir/bin/$f"; done
   cat > "$dir/bin/sample-guard.sh" <<'SH'
 #!/usr/bin/env bash
 sample_check() {
@@ -77,35 +63,13 @@ sample_check ok
 SH
   chmod +x "$dir/tests/sample-guard.test.sh"
   cat > "$dir/docs/guards/registry.json" <<'JSON'
-{
-  "audited": 1,
-  "beyond_audit_active": [],
-  "beyond_audit_retired": [],
-  "excluded": [],
-  "guards": [
-    {
-      "id": "sample-guard",
-      "layer": "runtime-block",
-      "owner": "bin/sample-guard.sh",
-      "invariant": "sample guard rejects bad input deterministically",
-      "source": "CLI argument $1",
-      "trigger": "$1 equals bad",
-      "decision": "deny",
-      "fail_direction": "closed",
-      "remedy": "Run `bin/sample-guard.sh ok` with valid input",
-      "budget": 1,
-      "test": "tests/sample-guard.test.sh",
-      "telemetry": "stderr",
-      "instrumented": false,
-      "sites": [
-        {
-          "file": "bin/sample-guard.sh",
-          "match": "REFUSED: sample-guard-blocked-input"
-        }
-      ]
-    }
-  ]
-}
+{"audited":1,"beyond_audit_active":[],"beyond_audit_retired":[],"excluded":[],"guards":[{
+  "id":"sample-guard","layer":"runtime-block","owner":"bin/sample-guard.sh",
+  "invariant":"sample guard rejects bad input deterministically","source":"CLI argument $1","trigger":"$1 equals bad",
+  "decision":"deny","fail_direction":"closed","remedy":"Run `bin/sample-guard.sh ok` with valid input",
+  "budget":1,"test":"tests/sample-guard.test.sh","telemetry":"stderr","instrumented":false,
+  "sites":[{"file":"bin/sample-guard.sh","match":"REFUSED: sample-guard-blocked-input"}]
+}]}
 JSON
   python3 - "$dir" <<'PY'
 import json, subprocess, sys
@@ -233,26 +197,25 @@ SH
   gitc "$repo" add -A
   gitc "$repo" commit -qm "seed chain"
 
-  # 1. Differential parity for --bounded-static heredoc-aware and quote-aware directive scan:
-  # touching should-never-match.sh must select ONLY should-never-match.sh (skipping actual heredocs),
-  # while a quoted heredoc-looking string like printf '%s\n' '<<EOF' must NOT suppress real directives after it!
+  # 1. Differential parity for --bounded-static heredoc-aware, quote-aware, and mid-word-# $(...) directive scan:
   cat > "$repo/bin/caller-quoted-hd.sh" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' '<<EOF'
 printf "%s\n" "<<EOF2"
+value="$(printf '%s' abc#def)"
+commented="$(printf '%s' ok # real comment with ) inside
+)"
+printf '%s%s\n' "$value" "$commented"
 # shellcheck source=bin/lib-mid.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib-mid.sh"
 SH
-  chmod +x "$repo/bin/caller-quoted-hd.sh"
-  gitc "$repo" add bin/caller-quoted-hd.sh
-  gitc "$repo" commit -qm "add caller-quoted-hd"
+  chmod +x "$repo/bin/caller-quoted-hd.sh"; gitc "$repo" add bin/caller-quoted-hd.sh; gitc "$repo" commit -qm "add caller-quoted-hd"
   local sel
   sel=$(printf 'bin/should-never-match.sh\0' | perl "$repo/bin/fm-lint-cache.pl" select "$repo" --bounded-static | tr '\0' '\n')
   assert_equals "bin/should-never-match.sh" "$sel" "heredoc # shellcheck source= must not match --bounded-static"
   sel=$(printf 'bin/lib-mid.sh\0' | perl "$repo/bin/fm-lint-cache.pl" select "$repo" --bounded-static | tr '\0' '\n' | paste -sd ',' -)
-  assert_equals "bin/caller-one.sh,bin/caller-quoted-hd.sh,bin/lib-mid.sh" "$sel" "--bounded-static must preserve real directives after quoted <<EOF"
-  gitc "$repo" rm -q bin/caller-quoted-hd.sh
-  gitc "$repo" commit -qm "remove caller-quoted-hd"
+  assert_equals "bin/caller-one.sh,bin/caller-quoted-hd.sh,bin/lib-mid.sh" "$sel" "--bounded-static must preserve directives after quoted <<EOF and abc#def in \"\$(...)\""
+  gitc "$repo" rm -q bin/caller-quoted-hd.sh; gitc "$repo" commit -qm "remove caller-quoted-hd"
 
   # 2. ~500 KB script with nested $(...) command substitutions parses dependencies identically and cleanly.
   python3 - "$repo/bin/heavy-nested.sh" <<'PY'
@@ -657,8 +620,18 @@ PY
   out=$("$PREFLIGHT" check --root "$repo" --base origin/main 2>&1); rc=$?
   expect_code 1 "$rc" "duplicate guard id must fail preflight with R1 (F2): $out"
   assert_contains "$out" "duplicate guard id" "must report R1 duplicate guard id"
-  gitc "$repo" reset -q --hard origin/main
-  gitc "$repo" clean -q -fd
+  # Registry-only guard removal or marker removal on an unchanged owner file MUST scan former site files and fail preflight with S1!
+  gitc "$repo" reset -q --hard origin/main; gitc "$repo" clean -q -fd
+  python3 -c 'import json,sys; p=sys.argv[1]; r=json.load(open(p)); r["guards"][0]["sites"]=r["guards"][0]["sites"][1:]; json.dump(r,open(p,"w"),indent=2)' "$repo/docs/guards/registry.json"
+  out=$("$PREFLIGHT" check --root "$repo" --base origin/main 2>&1); rc=$?
+  expect_code 1 "$rc" "registry-only marker removal on unchanged owner file must fail preflight with S1: $out"
+  assert_contains "$out" "VIOLATION S1" "marker removal must report S1 on former site file"
+  gitc "$repo" checkout -q -- docs/guards/registry.json
+  python3 -c 'import json,sys; p=sys.argv[1]; r=json.load(open(p)); r["guards"]=[]; json.dump(r,open(p,"w"),indent=2)' "$repo/docs/guards/registry.json"
+  out=$("$PREFLIGHT" check --root "$repo" --base origin/main 2>&1); rc=$?
+  expect_code 1 "$rc" "registry-only guard deletion on unchanged owner file must fail preflight with S1: $out"
+  assert_contains "$out" "VIOLATION S1" "guard deletion must report S1 on former owner file"
+  gitc "$repo" reset -q --hard origin/main; gitc "$repo" clean -q -fd
 
   # 5. Multi-file bash -n syntax check (alphabetically first valid + second malformed must STILL catch second!) and >800-line size-ratchet!
   printf '#!/usr/bin/env bash\necho ok\n' > "$repo/bin/a-valid.sh"
@@ -863,25 +836,25 @@ EOF
   mv "$repo/bin/fm-guard-sites.real.py" "$repo/bin/fm-guard-sites.py"
 
   # 2. Verify fm-prepush-check.sh lint_closure_sha256 receipt (<hash>.ok) reuse and invalidation (D9):
-  local lint_calls="$sub/lint.calls" fast_calls="$sub/fast.calls"
+  local lint_calls="$sub/lint.calls" fast_calls="$sub/fast.calls" stubs="$sub/stubs"
+  make_stub_tools "$stubs" "$sub/sc.log" "$sub/al.log"
+  wire_stub_tools_into_repo "$repo" "$stubs" "$sub/sha.cnt"
   cat > "$repo/bin/fm-fast-guards.sh" <<EOF
 #!/usr/bin/env bash
 printf 'fast %s\n' "\$*" >> "$fast_calls"
 [ "\${FAIL_FAST_GUARD:-0}" != "1" ] || { echo "fast guard failed"; exit 1; }
 exit 0
 EOF
+  chmod +x "$repo/bin/fm-fast-guards.sh"
+  gitc "$repo" add -A; gitc "$repo" commit -qm "wire stub tools and fast-guards"; gitc "$repo" update-ref refs/remotes/origin/main HEAD
   cat > "$repo/bin/fm-lint.sh" <<EOF
 #!/usr/bin/env bash
 printf 'lint %s\n' "\$*" >> "$lint_calls"
-if grep -q 'PLANT_LINT_FAIL' "$repo/bin/sample-guard.sh" 2>/dev/null; then
-  echo "lint failure planted" >&2
-  exit 1
-fi
+if grep -q 'PLANT_LINT_FAIL' "$repo/bin/sample-guard.sh" 2>/dev/null; then echo "lint failure planted" >&2; exit 1; fi
 exit 0
 EOF
-  chmod +x "$repo/bin/fm-fast-guards.sh" "$repo/bin/fm-lint.sh"
-  gitc "$repo" add -A
-  gitc "$repo" commit -qm "install stubbed fast-guards and lint"
+  chmod +x "$repo/bin/fm-lint.sh"
+  gitc "$repo" add bin/fm-lint.sh; gitc "$repo" commit -qm "install lint call counter"
 
   # Pass 1 (initial shell commit): runs fm-lint.sh once, writes <lint_closure_sha256>.ok, prints PREPUSH_RECEIPT.
   : > "$lint_calls"; : > "$fast_calls"
@@ -894,15 +867,29 @@ EOF
   assert_equals "1" "$ok_files" "expected one <lint_closure_sha256>.ok receipt file"
 
   # Pass 2 (docs/scripts.md-only commit): lint_closure_sha256 is unchanged -> 0 fm-lint.sh invocations, fast-guards still runs!
-  mkdir -p "$repo/docs"
-  printf '# doc amendment\n' > "$repo/docs/scripts.md"
-  gitc "$repo" add docs/scripts.md
-  gitc "$repo" commit -qm "docs-only amendment"
+  mkdir -p "$repo/docs"; printf '# doc amendment\n' > "$repo/docs/scripts.md"
+  gitc "$repo" add docs/scripts.md; gitc "$repo" commit -qm "docs-only amendment"
   : > "$lint_calls"; : > "$fast_calls"
   out=$(cd "$repo" && bash bin/fm-prepush-check.sh --base origin/main --repair-lane 2>&1); rc=$?
   expect_code 0 "$rc" "docs-only commit prepush must pass: $out"
   assert_equals "0" "$(wc -l < "$lint_calls" | tr -d ' ')" "docs-only commit must reuse <lint_closure_sha256>.ok receipt"
   assert_equals "1" "$(wc -l < "$fast_calls" | tr -d ' ')" "docs-only commit must still run fm-fast-guards.sh"
+
+  # Pass 2b (non-shell bin/example.py with prohibited pinned ShellCheck version against REAL fm-lint.sh):
+  local saved_head; saved_head=$(gitc "$repo" rev-parse HEAD)
+  gitc "$repo" checkout -q origin/main -- bin/fm-lint.sh; gitc "$repo" commit -qm "restore real fm-lint.sh"
+  out=$(cd "$repo" && env -u CI -u GITHUB_ACTIONS bash bin/fm-prepush-check.sh --base origin/main --repair-lane 2>&1); rc=$?
+  expect_code 0 "$rc" "clean real fm-lint.sh prepush must mint lint-closure receipt: $out"
+  printf 'PIN = "shellcheck 0.12.0"\n' > "$repo/bin/example.py"
+  gitc "$repo" add bin/example.py; gitc "$repo" commit -qm "add non-shell file with forbidden pin"
+  out=$(cd "$repo" && env -u CI -u GITHUB_ACTIONS bash bin/fm-prepush-check.sh --base origin/main --repair-lane 2>&1); rc=$?
+  expect_code 1 "$rc" "non-shell bin/example.py with forbidden pin must invalidate lint receipt and fail prepush: $out"
+  assert_contains "$out" "pinned tool version is written outside bin/fm-tools.tsv" "must fail real fm_lint_pin_literals check"
+  gitc "$repo" reset -q --hard "$saved_head"
+  : > "$lint_calls"
+  out=$(cd "$repo" && bash bin/fm-prepush-check.sh --base origin/main --repair-lane 2>&1); rc=$?
+  expect_code 0 "$rc" "restoring clean docs commit must still reuse original lint-closure receipt: $out"
+  assert_equals "0" "$(wc -l < "$lint_calls" | tr -d ' ')" "restored docs commit must hit cached lint-closure receipt"
 
   # Pass 3 (FM_PREPUSH_NO_CLOSURE_CACHE=1): forces cold fm-lint.sh run.
   : > "$lint_calls"

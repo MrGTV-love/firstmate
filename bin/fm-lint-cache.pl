@@ -429,21 +429,22 @@ sub balanced_text {
     my $start = $$position;
     my $depth = 1;
     if ($open eq '(' && !$in_arith && !defined($subs) && index($$bref, 'case', $$position) < 0) {
-        my ($q, @qs) = ('');
+        my ($q, $bws, @qs) = ('', 1);
         while ($$position < length $$bref) {
             pos($$bref) = $$position;
-            if ($q eq '' && $$bref =~ /\G[^'"\\#`()]+/gc) { $$position = pos($$bref); next; }
-            if ($q eq '"' && $$bref =~ /\G[^"\\\$]+/gc) { $$position = pos($$bref); next; }
+            if ($q eq '' && $$bref =~ /\G[ \t\r\n;|&]+/gc) { $$position = pos($$bref); $bws = 1; next; }
+            if ($q eq '' && $$bref =~ /\G[^'"\\#`()\s;|&]+/gc) { $$position = pos($$bref); $bws = 0; next; }
+            if ($q eq '"' && $$bref =~ /\G[^"\\\$`]+/gc) { $$position = pos($$bref); next; }
             my $ch = substr($$bref, $$position, 1);
-            if ($q eq "'") { my $e = index($$bref, "'", $$position + 1); $$position = $e < 0 ? length($$bref) : $e + 1; $q = ''; next; }
-            if ($ch eq '\\') { $$position += 2; next; }
-            if ($q eq '`') { $q = '' if $ch eq '`'; $$position++; next; }
-            if ($q eq '"') { if ($ch eq '"') { $q = ''; $$position++; } elsif (substr($$bref, $$position, 2) eq '$(') { push @qs, $depth++; $q = ''; $$position += 2; } else { $$position++; } next; }
-            if ($ch eq '#') { my $e = index($$bref, "\n", $$position); $$position = $e < 0 ? length($$bref) : $e; next; }
-            if ($ch eq "'" || $ch eq '"' || $ch eq '`') { $q = $ch; $$position++; next; }
-            if ($ch eq '(') { $depth++; $$position++; next; }
-            if ($ch eq ')') { $$position++; return substr($$bref, $start, $$position - $start - 1) if --$depth == 0; $q = '"' if @qs && $qs[-1] == $depth && defined pop @qs; next; }
-            $$position++;
+            if ($q eq "'") { my $e = index($$bref, "'", $$position + 1); $$position = $e < 0 ? length($$bref) : $e + 1; $q = ''; $bws = 0; next; }
+            if ($ch eq '\\') { $$position += 2; $bws = 0 if $q eq '' && ($$position > length($$bref) || substr($$bref, $$position - 1, 1) ne "\n"); next; }
+            if ($q eq '`') { $q = '' if $ch eq '`'; $$position++; $bws = 0; next; }
+            if ($q eq '"') { if ($ch eq '"') { $q = ''; $$position++; $bws = 0; } elsif (substr($$bref, $$position, 2) eq '$(') { push @qs, $depth++; $q = ''; $bws = 1; $$position += 2; } else { $$position++; } next; }
+            if ($ch eq '#') { if ($bws) { my $e = index($$bref, "\n", $$position); $$position = $e < 0 ? length($$bref) : $e; $bws = 1; } else { $$position++; $bws = 0; } next; }
+            if ($ch eq "'" || $ch eq '"' || $ch eq '`') { $q = $ch; $$position++; $bws = 0; next; }
+            if ($ch eq '(') { $depth++; $$position++; $bws = 1; next; }
+            if ($ch eq ')') { $$position++; return substr($$bref, $start, $$position - $start - 1) if --$depth == 0; if (@qs && $qs[-1] == $depth && defined pop @qs) { $q = '"'; } else { $bws = 0; } next; }
+            $$position++; $bws = 0;
         }
         return substr($$bref, $start);
     }
@@ -896,17 +897,20 @@ sub fast_directive_sources {
         if ($body =~ /\G[ \t\r]+/gc) { $pos = pos($body); $ws = 1; next; }
         if ($ch eq '\\') { $pos += 2; $ws = 0 unless $pos <= $len && substr($body, $pos - 1, 1) eq "\n"; next; }
         if ($ch eq "'") { my $e = index($body, "'", $pos + 1); $pos = $e < 0 ? $len : $e + 1; $ws = 0; next; }
+        if ($ch eq '`') { $pos++; while ($pos < $len) { my $c = substr($body, $pos++, 1); last if $c eq '`'; $pos++ if $c eq '\\' && $pos < $len; } $ws = 0; next; }
         if ($ch eq '"') {
-            my @dq = ('"'); $pos++;
+            my ($dws, @dq) = (1, '"'); $pos++;
             while ($pos < $len && @dq) {
                 pos($body) = $pos; my $top = $dq[-1];
-                if ($top eq '"' && $body =~ /\G[^"\\\$]+/gc) { $pos = pos($body); next; }
-                if ($top eq '(' && $body =~ /\G[^'"\\#()]+/gc) { $pos = pos($body); next; }
+                if ($top eq '"' && $body =~ /\G[^"\\\$`]+/gc) { $pos = pos($body); next; }
+                if ($top eq '(' && $body =~ /\G[ \t\r\n;|&]+/gc) { $pos = pos($body); $dws = 1; next; }
+                if ($top eq '(' && $body =~ /\G[^'"\\#`()\s;|&]+/gc) { $pos = pos($body); $dws = 0; next; }
                 my $c = substr($body, $pos, 1);
-                if ($c eq '\\') { $pos += 2; }
-                elsif ($top eq "'") { my $e = index($body, "'", $pos); $pos = $e < 0 ? $len : $e + 1; pop @dq; }
-                elsif ($top eq '"') { if ($c eq '"') { $pos++; pop @dq; } elsif ($c eq '$' && substr($body, $pos + 1, 1) eq '(') { $pos += 2; push @dq, '('; } else { $pos++; } }
-                else { if ($c eq '#') { my $e = index($body, "\n", $pos); $pos = $e < 0 ? $len : $e; } elsif ($c eq "'" || $c eq '"') { $pos++; push @dq, $c; } elsif ($c eq '(') { $pos++; push @dq, '('; } elsif ($c eq ')') { $pos++; pop @dq; } else { $pos++; } }
+                if ($c eq '\\' && $top ne "'") { $pos += 2; $dws = 0 if $top eq '(' && ($pos > $len || substr($body, $pos - 1, 1) ne "\n"); }
+                elsif ($top eq "'") { my $e = index($body, "'", $pos); $pos = $e < 0 ? $len : $e + 1; pop @dq; $dws = 0; }
+                elsif ($top eq '`') { $pos++; pop @dq if $c eq '`'; $dws = 0; }
+                elsif ($top eq '"') { if ($c eq '"') { $pos++; pop @dq; $dws = 0; } elsif ($c eq '`') { $pos++; push @dq, '`'; } elsif ($c eq '$' && substr($body, $pos + 1, 1) eq '(') { $pos += 2; push @dq, '('; $dws = 1; } else { $pos++; } }
+                else { if ($c eq '#') { if ($dws) { my $e = index($body, "\n", $pos); $pos = $e < 0 ? $len : $e; $dws = 1; } else { $pos++; $dws = 0; } } elsif ($c eq "'" || $c eq '"' || $c eq '`') { $pos++; push @dq, $c; $dws = 0; } elsif ($c eq '(') { $pos++; push @dq, '('; $dws = 1; } elsif ($c eq ')') { $pos++; pop @dq; $dws = 0; } else { $pos++; $dws = 0; } }
             }
             $ws = 0; next;
         }
@@ -955,13 +959,8 @@ sub dependencies {
     return @{$edges{$path}};
 }
 sub closure {
-    my ($path, $seen, $include_child) = @_;
-    return if $seen->{$path}++;
-    my @direct = dependencies($path);
-    closure($_, $seen, $include_child) for @direct;
-    if ($include_child) {
-        closure($_, $seen, $include_child) for @{$select_edges{$path} || []};
-    }
+    my ($path, $seen, $include_child) = @_; return if $seen->{$path}++;
+    closure($_, $seen, $include_child) for dependencies($path), ($include_child ? @{$select_edges{$path} || []} : ());
 }
 if ($mode eq 'select') {
     my $bounded_static = 0;

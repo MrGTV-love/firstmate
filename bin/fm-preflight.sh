@@ -116,17 +116,7 @@ def is_excluded_from_code_closure(rel: str) -> bool:
 
 
 def is_lint_input_path(rel: str) -> bool:
-    if rel in LINT_POLICY_FILES or rel.startswith(".github/workflows/"):
-        return True
-    if rel.endswith(".sh"):
-        parts = rel.split("/")
-        if len(parts) == 2 and parts[0] in ("bin", "tests"):
-            return True
-        if len(parts) == 3 and parts[0] == "bin" and parts[1] == "backends":
-            return True
-        if len(parts) == 4 and parts[0] == ".agents" and parts[1] == "skills" and parts[3] == "check.sh":
-            return True
-    return False
+    return rel in LINT_POLICY_FILES or not is_excluded_from_code_closure(rel)
 
 
 def hash_worktree_entry(root: str, rel: str) -> str:
@@ -327,30 +317,49 @@ def touched_guard_ids(root: str, merge_base: str, reg: dict) -> Tuple[List[str],
     now_by_id: Dict[str, List[str]] = {}
     for g in reg.get("guards", []):
         if isinstance(g, dict) and isinstance(g.get("id"), str):
-            gid = g["id"]
-            now_by_id.setdefault(gid, []).append(json.dumps(g, sort_keys=True))
+            now_by_id.setdefault(g["id"], []).append(json.dumps(g, sort_keys=True))
     base_show = git_run(root, "show", f"{merge_base}:docs/guards/registry.json")
     was_by_id: Dict[str, List[str]] = {}
+    base_guards: List[dict] = []
     if base_show.returncode == 0:
         try:
             base_reg = json.loads(base_show.stdout)
-            for g in base_reg.get("guards", []):
-                if isinstance(g, dict) and isinstance(g.get("id"), str):
+            base_guards = [g for g in (base_reg.get("guards") or []) if isinstance(g, dict)]
+            for g in base_guards:
+                if isinstance(g.get("id"), str):
                     was_by_id.setdefault(g["id"], []).append(json.dumps(g, sort_keys=True))
         except ValueError:
-            was_by_id = {}
-    touched: List[str] = []
-    site_files: Set[str] = set()
-    for gid, rows in now_by_id.items():
-        if sorted(rows) != sorted(was_by_id.get(gid, [])):
-            touched.append(gid)
-    touched_set = set(touched)
-    for g in reg.get("guards", []):
-        if isinstance(g, dict) and g.get("id") in touched_set:
+            was_by_id, base_guards = {}, []
+    touched = [gid for gid in sorted(set(now_by_id) | set(was_by_id)) if sorted(now_by_id.get(gid, [])) != sorted(was_by_id.get(gid, []))]
+    tset, site_files = set(touched), set()
+    for g in list(reg.get("guards", [])) + base_guards:
+        if isinstance(g, dict) and g.get("id") in tset:
             for m in g.get("sites") or []:
                 if isinstance(m, dict) and isinstance(m.get("file"), str) and m["file"]:
                     site_files.add(m["file"])
     return touched, site_files
+
+
+def check_retired_tool_refs(root: str, changed: Set[str]) -> List[str]:
+    tsv = os.path.join(root, "bin", "fm-tools.tsv")
+    if not changed or not os.path.isfile(tsv):
+        return []
+    retired = [ln.split("\t")[1].strip() for ln in Path(tsv).read_text(encoding="utf-8", errors="replace").splitlines() if ln.startswith("retired\t") and len(ln.split("\t")) >= 2]
+    if not retired:
+        return []
+    errs: List[str] = []
+    for rel in sorted(changed):
+        if rel == "bin/fm-tools.tsv" or rel.startswith("docs/verification/"):
+            continue
+        full = os.path.join(root, rel)
+        if not os.path.isfile(full) or os.path.islink(full):
+            continue
+        txt = Path(full).read_text(encoding="utf-8", errors="replace")
+        for rpath in retired:
+            bname = os.path.basename(rpath)
+            if bname and bname in txt:
+                errs.append(f"retired tool reference '{bname}' ({rpath}) in {rel}")
+    return errs
 
 
 def check_working_tree_ratchet(root: str, merge_base: str, changed: Set[str]) -> List[str]:
@@ -587,6 +596,7 @@ def run_preflight_checks(root: str, base_ref: str, merge_base: str) -> Tuple[boo
         futs = [ex.submit(check_guard_sites_and_registry, root, merge_base, changed), ex.submit(check_bash_syntax, root, changed)]
         if changed:
             futs.append(ex.submit(check_working_tree_ratchet, root, merge_base, changed))
+            futs.append(ex.submit(check_retired_tool_refs, root, changed))
         if py_tasks:
             futs.append(ex.submit(run_inproc_py_linters, py_tasks))
         for fut in futs:
