@@ -1060,7 +1060,7 @@ sub duration_outcome {
 my $ro_cache = ($ENV{FM_LINT_READONLY_CACHE_DIR} // '');
 my $key = ($cache eq 'off' && $ro_cache eq '') ? undef : fingerprint();
 if (defined $key && $ro_cache ne '' && $ro_cache ne $cache && open(my $rfh, '<', "$ro_cache/$key.passed")) {
-    my $rrec = <$rfh>; close $rfh; if (defined $rrec && $rrec eq "$key\n") { duration_outcome('cache-hit'); print STDERR "fm-lint: cache hit $path\n"; exit 0; }
+    my $rrec = do { local $/; <$rfh> }; close $rfh; if (defined $rrec && $rrec eq "$key\n") { duration_outcome('cache-hit'); print STDERR "fm-lint: cache hit $path\n"; exit 0; }
 }
 my ($lock, $passed);
 if (defined $key && $cache ne 'off') {
@@ -1072,8 +1072,9 @@ if (defined $key && $cache ne 'off') {
         if (!defined $locked_key || $locked_key ne $key) { close $lock; undef $key; }
         if (defined $key && open(my $fh, '<', $passed)) {
             # FM_DECISION_D3_PASSED_RECORD_VERIFY
-            my $record = <$fh>; close $fh;
-            if (defined $record && $record eq "$key\n") { duration_outcome('cache-hit'); print STDERR "fm-lint: cache hit $path\n"; exit 0; }
+            my $record = do { local $/; <$fh> }; close $fh;
+            if (defined $record && $record eq "$key\n") { close $lock; duration_outcome('cache-hit'); print STDERR "fm-lint: cache hit $path\n"; exit 0; }
+            unlink $passed;
         }
     } else { warn "fm-lint: cache unavailable; checking $path\n"; undef $key; }
 } else { undef $key; }

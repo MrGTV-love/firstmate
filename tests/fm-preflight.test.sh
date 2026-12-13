@@ -308,6 +308,15 @@ PY
   out=$(XDG_CACHE_HOME="$xdg" FM_LINT_SLOT_DIR=off "$repo/bin/fm-lint.sh" --jobs 1 bin/caller-one.sh 2>&1); rc=$?
   expect_code 0 "$rc" "caller recheck after damaged-deps healing must pass: $out"
   assert_equals "1" "$(wc -l < "$sc_log" | tr -d ' ')" "damaged .deps payload must not poison transitive invalidation (D3)"
+  # Append trailing corrupt bytes AFTER a valid first line "$key\n" in .passed (F1): must reject and run cold!
+  for f in "$xdg"/firstmate/lint/*.passed; do
+    [ -f "$f" ] && printf 'TRAILING_DAMAGED_BYTES\n' >> "$f"
+  done
+  : > "$sc_log"
+  out=$(XDG_CACHE_HOME="$xdg" FM_LINT_SLOT_DIR=off "$repo/bin/fm-lint.sh" --jobs 1 bin/caller-one.sh 2>&1); rc=$?
+  expect_code 0 "$rc" "trailing-garbage .passed on writable path must recover via cold run: $out"
+  assert_equals "1" "$(wc -l < "$sc_log" | tr -d ' ')" "trailing-garbage writable .passed must never hit cache (F1)"
+  assert_not_contains "$out" "cache hit bin/caller-one.sh" "trailing-garbage writable .passed must run cold"
   for f in "$xdg"/firstmate/lint/deps-v1/*.deps "$xdg"/firstmate/lint/*.passed; do
     [ -f "$f" ] && printf 'CORRUPT_TRUNCATED\n' > "$f"
   done
@@ -344,7 +353,7 @@ PY
   assert_equals "0" "$(wc -l < "$sc_log" | tr -d ' ')" "pass 2 under read-only XDG must hit .git/fm-cache/shellcheck (D2)"
   assert_contains "$out" "cache hit bin/lib-mid.sh" "pass 2 must report cache hit from .git/fm-cache/shellcheck"
 
-  # (b) Warm read-only XDG host cache is still reused read-only even when .git/fm-cache/shellcheck is cold!
+  # (b) Warm read-only XDG host cache is reused read-only when valid, and rejected cold if trailing bytes corrupt .passed (F1)!
   rm -rf "$repo/.git/fm-cache"
   chmod 500 "$xdg/firstmate/lint"
   : > "$sc_log"
@@ -352,6 +361,16 @@ PY
   chmod 700 "$xdg/firstmate/lint"
   expect_code 0 "$rc" "read-only warm host cache lookup must pass: $out"
   assert_equals "0" "$(wc -l < "$sc_log" | tr -d ' ')" "read-only warm host cache must satisfy hit via FM_LINT_READONLY_CACHE_DIR"
+  for f in "$xdg"/firstmate/lint/*.passed; do
+    [ -f "$f" ] && printf 'RO_TRAILING_CORRUPT\n' >> "$f"
+  done
+  rm -rf "$repo/.git/fm-cache"
+  chmod 500 "$xdg/firstmate/lint"
+  : > "$sc_log"
+  out=$(XDG_CACHE_HOME="$xdg" FM_LINT_SLOT_DIR=off "$repo/bin/fm-lint.sh" --jobs 1 bin/caller-one.sh 2>&1); rc=$?
+  chmod 700 "$xdg/firstmate/lint"
+  expect_code 0 "$rc" "trailing-garbage read-only .passed must recover via cold fallback: $out"
+  assert_equals "1" "$(wc -l < "$sc_log" | tr -d ' ')" "trailing-garbage read-only .passed must never hit cache (F1)"
 
   # 7. Linked worktree with BOTH XDG_CACHE_HOME and <git-common-dir>/<git-dir> read-only degrades gracefully to cold run.
   local linked="$sub/linked-wt"
@@ -541,7 +560,7 @@ PY
   # Positive controls for S3: semantic anchor deny("semantic-rule"), within-scoped exit 2, and key-anchored exit 2 all PASS!
   cat > "$repo/bin/s3-good.mjs" <<'JS'
 function deny(c) { return { decision: "deny", c }; }
-export const r = () => deny("broad-watcher-kill");
+export function r() { return deny("broad-watcher-kill"); }
 JS
   local hook_key
   hook_key=$(python3 "$repo/bin/fm-guard-sites.py" --root "$repo" | python3 -c 'import json,sys; d=json.load(sys.stdin); print([s["key"] for s in d["sites"] if s["file"]=="bin/touched-policy-hook.sh" and s["text"]=="exit 2"][0])')
@@ -568,17 +587,74 @@ PY
   out=$("$PREFLIGHT" check --root "$repo" --base origin/main 2>&1); rc=$?
   expect_code 0 "$rc" "semantic rule-ID anchor and within-scoped exit 2 must pass preflight: $out"
 
-  python3 - "$repo/docs/guards/registry.json" "$hook_key" <<'PY'
+  local deny_key
+  deny_key=$(python3 "$repo/bin/fm-guard-sites.py" --root "$repo" | python3 -c 'import json,sys; d=json.load(sys.stdin); print([s["key"] for s in d["sites"] if s["file"]=="bin/s3-good.mjs" and "broad-watcher-kill" in s["text"]][0])')
+  python3 - "$repo/docs/guards/registry.json" "$hook_key" "$deny_key" <<'PY'
 import json, sys
-p, hkey = sys.argv[1], sys.argv[2]
+p, hkey, dkey = sys.argv[1:4]
 reg = json.load(open(p))
 for g in reg["guards"]:
     if g["id"] == "touched-s3-guard":
+        g["sites"][1] = {"file": "bin/s3-good.mjs", "match": 'deny("', "within": "r"}
         g["sites"][2] = {"file": "bin/touched-policy-hook.sh", "match": "exit 2", "key": hkey}
 json.dump(reg, open(p, "w"), indent=2)
 PY
   out=$("$PREFLIGHT" check --root "$repo" --base origin/main 2>&1); rc=$?
-  expect_code 0 "$rc" "key-anchored exit 2 must pass preflight: $out"
+  expect_code 0 "$rc" "within-scoped call-prefix deny(\" and key-anchored exit 2 must pass preflight (F3): $out"
+  python3 - "$repo/docs/guards/registry.json" "$deny_key" <<'PY'
+import json, sys
+p, dkey = sys.argv[1:3]
+reg = json.load(open(p))
+for g in reg["guards"]:
+    if g["id"] == "touched-s3-guard":
+        g["sites"][1] = {"file": "bin/s3-good.mjs", "match": 'deny("', "key": dkey}
+json.dump(reg, open(p, "w"), indent=2)
+PY
+  out=$("$PREFLIGHT" check --root "$repo" --base origin/main 2>&1); rc=$?
+  expect_code 0 "$rc" "key-anchored call-prefix deny(\" must pass preflight (F3): $out"
+
+  # F2: All 6 authoritative guard layers pass preflight, while duplicate ID and shared normalized invariant fail with R1!
+  for lyr in prose machine-check runtime-warn impossible-by-construction runtime-block runtime-warn-after-write; do
+    python3 - "$repo/docs/guards/registry.json" "$lyr" <<'PY'
+import json, sys
+p, lyr = sys.argv[1:3]
+reg = json.load(open(p))
+for g in reg["guards"]:
+    if g["id"] == "touched-s3-guard":
+        g["layer"] = lyr
+        g["instrumented"] = False
+        if lyr == "runtime-warn-after-write":
+            g["precheck_gap"] = "post-write check gap documented"
+json.dump(reg, open(p, "w"), indent=2)
+PY
+    out=$("$PREFLIGHT" check --root "$repo" --base origin/main 2>&1); rc=$?
+    expect_code 0 "$rc" "valid authoritative guard layer '$lyr' must pass preflight (F2): $out"
+  done
+  python3 - "$repo/docs/guards/registry.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+reg = json.load(open(p))
+base_inv = reg["guards"][0]["invariant"]
+for g in reg["guards"]:
+    if g["id"] == "touched-s3-guard":
+        g["invariant"] = base_inv.upper() + "!!!"
+json.dump(reg, open(p, "w"), indent=2)
+PY
+  out=$("$PREFLIGHT" check --root "$repo" --base origin/main 2>&1); rc=$?
+  expect_code 1 "$rc" "duplicate normalized invariant must fail preflight with R1 (F2): $out"
+  assert_contains "$out" "VIOLATION R1 touched-s3-guard: invariant shared with:" "must report R1 shared invariant"
+  python3 - "$repo/docs/guards/registry.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+reg = json.load(open(p))
+dup = dict(reg["guards"][0])
+dup["invariant"] = "distinct duplicate-id test invariant"
+reg["guards"] = [reg["guards"][0], dup]
+json.dump(reg, open(p, "w"), indent=2)
+PY
+  out=$("$PREFLIGHT" check --root "$repo" --base origin/main 2>&1); rc=$?
+  expect_code 1 "$rc" "duplicate guard id must fail preflight with R1 (F2): $out"
+  assert_contains "$out" "duplicate guard id" "must report R1 duplicate guard id"
   gitc "$repo" reset -q --hard origin/main
   gitc "$repo" clean -q -fd
 
@@ -678,14 +754,23 @@ assert d["exit_code"] == 0 and isinstance(d["command"], list) and len(d["command
 assert len(d["code_closure_sha256"]) == 64
 PY
 
-  # 4. Committing valid docs/scripts.md + docs/guards/registry.json preserves code_closure_sha256 and passes verify-head!
+  # 4. Committing valid docs/scripts.md AND a separate valid docs/guards/registry.json-only commit both preserve code_closure_sha256 and pass verify-head (E1)!
   printf '# updated docs\n' >> "$repo/docs/scripts.md"
   gitc "$repo" add docs/scripts.md
   gitc "$repo" commit -qm "docs update only"
+  python3 - "$repo/docs/guards/registry.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+reg = json.load(open(p))
+reg["guards"][0]["trigger"] = "updated valid trigger description on registry-only commit"
+json.dump(reg, open(p, "w"), indent=2)
+PY
+  gitc "$repo" add docs/guards/registry.json
+  gitc "$repo" commit -qm "valid registry-only commit"
   local doc_head
   doc_head=$(gitc "$repo" rev-parse HEAD)
   out=$("$PREFLIGHT" verify-head --root "$repo" --base origin/main --record-dir "$rec_out" --require unit 2>&1); rc=$?
-  expect_code 0 "$rc" "verify-head must pass after valid docs/scripts.md commit without re-running suite: $out"
+  expect_code 0 "$rc" "verify-head must pass after valid registry-only commit without re-running suite (E1): $out"
   python3 - "$rec_out/exact-head-receipt.json" "$doc_head" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
@@ -693,20 +778,30 @@ assert d["ok"] is True and d["exit_code"] == 0 and d["head_sha"] == sys.argv[2]
 assert "unit" in d["verified_receipts"]
 PY
 
-  # 5. Breaking docs/guards/registry.json (S3/S2) fails verify-head AND unlinks stale exact-head-receipt.json!
-  python3 - "$repo/docs/guards/registry.json" <<'PY'
+  # 5. Registry commits producing S1, S2, and S3 each fail verify-head AND unlink stale exact-head-receipt.json (E1)!
+  for break_kind in S1 S2 S3; do
+    "$PREFLIGHT" verify-head --root "$repo" --base origin/main --record-dir "$rec_out" --require unit >/dev/null || fail "pre-$break_kind seal failed"
+    [ -f "$rec_out/exact-head-receipt.json" ] || fail "expected pre-$break_kind exact-head-receipt.json"
+    python3 - "$repo/docs/guards/registry.json" "$break_kind" <<'PY'
 import json, sys
-p = sys.argv[1]
+p, kind = sys.argv[1:3]
 reg = json.load(open(p))
-reg["guards"][0]["sites"][0]["count"] = 99
+if kind == "S1":
+    reg["guards"][0]["sites"] = reg["guards"][0]["sites"][1:]
+elif kind == "S2":
+    reg["guards"][0]["sites"][0]["count"] = 99
+elif kind == "S3":
+    reg["guards"][0]["sites"].append({"file": "bin/sample-guard.sh", "match": "exit 2"})
 json.dump(reg, open(p, "w"), indent=2)
 PY
-  gitc "$repo" add docs/guards/registry.json
-  gitc "$repo" commit -qm "break registry count"
-  out=$("$PREFLIGHT" verify-head --root "$repo" --base origin/main --record-dir "$rec_out" --require unit 2>&1); rc=$?
-  [ "$rc" -ne 0 ] || fail "broken registry.json commit must fail verify-head: $out"
-  [ ! -e "$rec_out/exact-head-receipt.json" ] || fail "failed verify-head must unlink stale exact-head-receipt.json!"
-  gitc "$repo" reset -q --hard "$doc_head"
+    gitc "$repo" add docs/guards/registry.json
+    gitc "$repo" commit -qm "break registry $break_kind"
+    out=$("$PREFLIGHT" verify-head --root "$repo" --base origin/main --record-dir "$rec_out" --require unit 2>&1); rc=$?
+    [ "$rc" -ne 0 ] || fail "registry.json $break_kind commit must fail verify-head (E1): $out"
+    assert_contains "$out" "$break_kind" "verify-head failure on $break_kind registry commit must report $break_kind"
+    [ ! -e "$rec_out/exact-head-receipt.json" ] || fail "failed verify-head on $break_kind must unlink stale exact-head-receipt.json (E1)!"
+    gitc "$repo" reset -q --hard "$doc_head"
+  done
 
   # Re-seal exact-head-receipt.json so we can verify every subsequent failure mode also unlinks it:
   "$PREFLIGHT" verify-head --root "$repo" --base origin/main --record-dir "$rec_out" --require unit >/dev/null || fail "re-seal failed"
@@ -839,14 +934,26 @@ EOF
   expect_code 0 "$rc" "fm-tools.tsv edit prepush must pass: $out"
   assert_equals "1" "$(wc -l < "$lint_calls" | tr -d ' ')" "editing fm-tools.tsv must invalidate lint_closure_sha256 (D9)"
 
-  # Pass 7 (shell defect commit + simultaneous earlier guard failure, D9): must NOT mint .ok receipt!
+  # Pass 7 (shell defect commit + simultaneous earlier guard failure, D9 + F4): executes all 3 CI_GUARD entries before hooks and mints NO .ok receipt!
+  local hook_sentinel="$sub/prepush-hook.ran"
+  cat > "$repo/.pre-commit-config.yaml" <<'YAML'
+repos: []
+YAML
+  mkdir -p "$sub/fake-precommit"
+  cat > "$sub/fake-precommit/pre-commit" <<EOF
+#!/usr/bin/env bash
+touch "$hook_sentinel"
+EOF
+  chmod +x "$sub/fake-precommit/pre-commit"
   printf '# PLANT_LINT_FAIL\n' >> "$repo/bin/sample-guard.sh"
-  gitc "$repo" add bin/sample-guard.sh
+  gitc "$repo" add bin/sample-guard.sh .pre-commit-config.yaml
   gitc "$repo" commit -qm "plant shell defect"
-  rm -rf "$repo/.git/fm-cache/lint-closures"
+  rm -rf "$repo/.git/fm-cache/lint-closures" "$hook_sentinel"
   : > "$lint_calls"; : > "$fast_calls"
-  out=$(cd "$repo" && FAIL_FAST_GUARD=1 bash bin/fm-prepush-check.sh --base origin/main --repair-lane 2>&1); rc=$?
+  out=$(cd "$repo" && PATH="$sub/fake-precommit:$PATH" FAIL_FAST_GUARD=1 bash bin/fm-prepush-check.sh --base origin/main --repair-lane 2>&1); rc=$?
   expect_code 1 "$rc" "shell defect + failing fast guard must fail prepush (D9): $out"
+  assert_equals "3" "$(printf '%s\n' "$out" | grep -c '^CI_GUARD ' | tr -d ' ')" "all 3 CI_GUARD entries must execute even when earlier guards fail (F4): $out"
+  [ ! -e "$hook_sentinel" ] || fail "pre-commit hooks must not run after a CI_GUARD failure (F4)"
   assert_equals "1" "$(wc -l < "$fast_calls" | tr -d ' ')" "fast-guards must run"
   assert_equals "1" "$(wc -l < "$lint_calls" | tr -d ' ')" "shell edit must invalidate lint_closure_sha256 and run fm-lint.sh (D9)"
   [ ! -d "$repo/.git/fm-cache/lint-closures" ] || [ -z "$(ls -A "$repo/.git/fm-cache/lint-closures" 2>/dev/null)" ] \

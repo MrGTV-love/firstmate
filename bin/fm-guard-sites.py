@@ -634,10 +634,10 @@ def check_fragile_markers(registry, guard_ids):
             mstr = m.get('match') if isinstance(m, dict) else None
             if not isinstance(mstr, str) or not mstr:
                 continue
-            s, mfile = mstr.strip(), m.get('file', '')
-            if FRAGILE_CALL_PREFIX_RE.match(s):
-                out.append(('S3', gid, "fragile bare call-prefix site marker '%s' in %s; anchor on a semantic rule ID or message literal" % (mstr, mfile)))
-            elif FRAGILE_EXIT_TWO_RE.match(s) and not any(isinstance(m.get(k), str) and m[k].strip() for k in ('key', 'within')):
+            s, mfile, has_scope = mstr.strip(), m.get('file', ''), any(isinstance(m.get(k), str) and m[k].strip() for k in ('key', 'within'))
+            if not has_scope and FRAGILE_CALL_PREFIX_RE.match(s):
+                out.append(('S3', gid, "fragile bare call-prefix site marker '%s' in %s; anchor on a semantic rule ID, 'within', or 'key'" % (mstr, mfile)))
+            elif not has_scope and FRAGILE_EXIT_TWO_RE.match(s):
                 out.append(('S3', gid, "fragile unanchored 'exit 2' site marker in %s; add 'within', 'key', or command context" % mfile))
     return out
 

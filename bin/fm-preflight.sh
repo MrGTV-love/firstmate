@@ -404,13 +404,14 @@ def check_working_tree_ratchet(root: str, merge_base: str, changed: Set[str]) ->
     return problems
 
 
-VALID_GUARD_LAYERS = {"ci-static", "git-hook", "runtime-block", "runtime-warn-after-write", "supervision", "audit-only"}
-EXEC_RES = (re.compile(r"(^|[\s`\"'(])(bin|scripts|tests)/[A-Za-z0-9._/-]+"), re.compile(r"`[^`\r\n]+`"), re.compile(r"(^|[ \t(])env -u "), re.compile(r"(^|[ \t(])git [a-z]"), re.compile(r"FM_[A-Z_]+="))
-REMEDY_TOK_RE = re.compile(r"^(bin|scripts|tests|docs|\.agents|\.github)/[A-Za-z0-9._/-]+$")
+VALID_GUARD_LAYERS = {"impossible-by-construction", "machine-check", "runtime-block", "runtime-warn", "runtime-warn-after-write", "prose"}
+EXEC_RES = (re.compile(r'(^|[ \t"(])(bin|scripts|tests|docs|config|state|\.claude|\.codex|\.github|\.tac)/'), re.compile(r"`[^`\r\n]+`"), re.compile(r"(^|[ \t(])env -u "), re.compile(r"(^|[ \t(])git [a-z]"), re.compile(r"FM_[A-Z_]+="))
+REMEDY_TOK_RE = re.compile(r"^(bin|scripts|tests|docs|config|state|\.claude|\.codex|\.github|\.pi|\.grok|\.omp|\.cursor|\.opencode|\.tac)/")
+WRITER_RE = re.compile(r"fm_guard_event|fm-guard-event\.sh")
 
 
 def validate_touched_guards_r1_r9(root: str, reg: dict, touched_ids: Sequence[str]) -> List[str]:
-    tset, errs, retired_ids = set(touched_ids), [], set()
+    tset, errs, retired_ids, id_counts, inv_groups = set(touched_ids), [], set(), {}, {}
     ret_path = os.path.join(root, "docs", "guards", "retired.json")
     if os.path.isfile(ret_path):
         try:
@@ -420,6 +421,23 @@ def validate_touched_guards_r1_r9(root: str, reg: dict, touched_ids: Sequence[st
                     retired_ids.add(row["id"])
         except Exception as exc:
             errs.append(f"retired.json invalid: {exc}")
+    for entry in reg.get("guards", []):
+        if not isinstance(entry, dict) or not isinstance(entry.get("id"), str) or not entry["id"]:
+            continue
+        gid = entry["id"]
+        id_counts[gid] = id_counts.get(gid, 0) + 1
+        ninv = re.sub(r"[^a-z0-9]+", " ", str(entry.get("invariant") or "").lower()).strip()
+        inv_groups.setdefault(ninv, []).append(gid)
+    for gid in sorted(tset):
+        if id_counts.get(gid, 0) > 1:
+            errs.append(f"VIOLATION R1 {gid}: duplicate guard id")
+    for ids in inv_groups.values():
+        if len(ids) > 1:
+            sids = sorted(ids)
+            for idx, gid in enumerate(sids):
+                if gid in tset:
+                    others = ",".join(sids[:idx] + sids[idx + 1 :])
+                    errs.append(f"VIOLATION R1 {gid}: invariant shared with: {others}")
     for entry in reg.get("guards", []):
         if not isinstance(entry, dict) or entry.get("id") not in tset:
             continue
@@ -432,7 +450,7 @@ def validate_touched_guards_r1_r9(root: str, reg: dict, touched_ids: Sequence[st
             errs.append(f"VIOLATION R1 {gid}: invariant is empty")
         if not entry.get("source") or not entry.get("trigger"):
             errs.append(f"VIOLATION R3 {gid}: source or trigger is empty")
-        if entry.get("proxy") is True and not entry.get("proxy_reason"):
+        if (entry.get("proxy") is True or str(entry.get("proxy")).lower() == "true") and not entry.get("proxy_reason"):
             errs.append(f"VIOLATION R3 {gid}: proxy source with no proxy_reason")
         if entry.get("decision") not in ("deny", "warn", "allow"):
             errs.append(f"VIOLATION R4 {gid}: invalid decision '{entry.get('decision')}'")
@@ -443,10 +461,11 @@ def validate_touched_guards_r1_r9(root: str, reg: dict, touched_ids: Sequence[st
             errs.append(f"VIOLATION R2 {gid}: remedy missing executable token")
         for tok in re.split(r'[\s()`",;]+', rem):
             tok = tok.rstrip(".,;:")
-            if tok and REMEDY_TOK_RE.match(tok) and not os.path.exists(os.path.join(root, tok)):
+            if tok and REMEDY_TOK_RE.match(tok) and not tok.startswith(("config/", "state/", "projects/")) and not os.path.exists(os.path.join(root, tok)):
                 errs.append(f"VIOLATION R2 {gid}: remedy names missing '{tok}'")
         braw = entry.get("budget")
-        if isinstance(braw, bool) or not isinstance(braw, int) or braw < 1 or (braw > 3 and not entry.get("budget_reason")):
+        bstr = "" if (braw is None or braw is False) else ("true" if braw is True else str(braw).rstrip("\n"))
+        if not re.match(r"^[0-9]+$", bstr) or int(bstr) < 1 or (int(bstr) > 3 and not entry.get("budget_reason")):
             errs.append(f"VIOLATION R5 {gid}: invalid budget '{braw}'")
         if entry.get("layer") == "runtime-warn-after-write" and not entry.get("precheck_gap"):
             errs.append(f"VIOLATION R6 {gid}: post-write guard with no precheck_gap")
@@ -454,14 +473,19 @@ def validate_touched_guards_r1_r9(root: str, reg: dict, touched_ids: Sequence[st
         if not owner:
             errs.append(f"VIOLATION R7 {gid}: owner is empty")
         for part in re.split(r"[,+]", owner):
-            f = part.strip()
+            f = part.replace(" ", "").replace("\t", "")
             if f and not os.path.exists(os.path.join(root, f)):
                 errs.append(f"VIOLATION R7 {gid}: nonexistent owner file {f}")
-        titems = [p.strip() for p in str(entry.get("test") or "").split(",") if p.strip()]
-        if not titems or any(not os.path.exists(os.path.join(root, t)) for t in titems):
+        titems = [p.strip(" \t") for p in str(entry.get("test") or "").split(",") if p.strip(" \t")]
+        if not titems or any(any(ord(c) < 32 or ord(c) == 127 for c in t) or not os.path.exists(os.path.join(root, t)) for t in titems):
             errs.append(f"VIOLATION R7 {gid}: missing or nonexistent test file")
         if not entry.get("telemetry"):
             errs.append(f"VIOLATION R8 {gid}: telemetry is empty")
+        if entry.get("instrumented") is True or str(entry.get("instrumented")).lower() == "true":
+            em = [tok for item in (entry.get("emitters") or []) if isinstance(item, str) for tok in item.split()]
+            cands = [owner] + em if owner else em
+            if not owner or not any(os.path.isfile(os.path.join(root, c)) and WRITER_RE.search(Path(os.path.join(root, c)).read_text(encoding="utf-8", errors="replace")) for c in cands):
+                errs.append(f"VIOLATION R8 {gid}: instrumented guard never calls the guard event writer")
         for ex in (entry.get("exemptions").values() if isinstance(entry.get("exemptions"), dict) else (entry.get("exemptions") or [])):
             if not isinstance(ex, dict) or not ex.get("case") or not ex.get("derivation") or not ex.get("demotion"):
                 errs.append(f"VIOLATION R9 {gid}: incomplete exemption")
@@ -631,11 +655,7 @@ def cmd_record_receipt(args: List[str]) -> int:
     opt_args, cmd = args[:sep], args[sep + 1 :]
     if not cmd:
         raise PreflightError("fm-preflight: record-receipt command after '--' cannot be empty", 2)
-    raw_root: Optional[str] = None
-    base_arg = ""
-    rec_arg = ""
-    name = ""
-    i = 0
+    raw_root, base_arg, rec_arg, name, i = None, "", "", "", 0
     while i < len(opt_args):
         a = opt_args[i]
         if a == "--root" and i + 1 < len(opt_args):
@@ -670,30 +690,12 @@ def cmd_record_receipt(args: List[str]) -> int:
             1,
         )
     head_sha = git_run(root, "rev-parse", "HEAD").stdout.strip()
-    atomic_write_json(
-        receipt_file,
-        {
-            "schema": "fm-closure-receipt.v1",
-            "ok": True,
-            "name": name,
-            "command": list(cmd),
-            "exit_code": 0,
-            "base_sha": merge_base,
-            "recorded_head": head_sha,
-            "code_closure_sha256": post_code,
-            "lint_closure_sha256": post_lint,
-        },
-    )
+    atomic_write_json(receipt_file, {"schema": "fm-closure-receipt.v1", "ok": True, "name": name, "command": list(cmd), "exit_code": 0, "base_sha": merge_base, "recorded_head": head_sha, "code_closure_sha256": post_code, "lint_closure_sha256": post_lint})
     return 0
 
 
 def cmd_verify_head(args: List[str]) -> int:
-    raw_root: Optional[str] = None
-    base_arg = ""
-    rec_arg = ""
-    required: List[str] = []
-    as_json = False
-    i = 0
+    raw_root, base_arg, rec_arg, required, as_json, i = None, "", "", [], False, 0
     while i < len(args):
         a = args[i]
         if a == "--root" and i + 1 < len(args):
@@ -766,19 +768,12 @@ def main(argv: Sequence[str]) -> int:
     args = list(argv)
     if not args or args[0].startswith("-"):
         if args and args[0] in ("-h", "--help"):
-            sys.stdout.write(usage())
-            return 0
+            sys.stdout.write(usage()); return 0
         return cmd_check(args)
-    sub, rest = args[0], args[1:]
-    if sub == "check":
-        return cmd_check(rest)
-    if sub == "closure-hash":
-        return cmd_closure_hash(rest)
-    if sub == "record-receipt":
-        return cmd_record_receipt(rest)
-    if sub == "verify-head":
-        return cmd_verify_head(rest)
-    raise PreflightError(f"fm-preflight: unknown subcommand '{sub}'", 2)
+    dispatch = {"check": cmd_check, "closure-hash": cmd_closure_hash, "record-receipt": cmd_record_receipt, "verify-head": cmd_verify_head}
+    if args[0] in dispatch:
+        return dispatch[args[0]](args[1:])
+    raise PreflightError(f"fm-preflight: unknown subcommand '{args[0]}'", 2)
 
 
 if __name__ == "__main__":

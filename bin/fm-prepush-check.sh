@@ -599,10 +599,10 @@ run_ci_guard() {  # <repo-relative script> <args...>
   [ "$rc" -eq 0 ] || GUARD_FAILED=1
 }
 if [ -x "$TOPLEVEL/bin/fm-fast-guards.sh" ]; then
+  [ -x "$TOPLEVEL/bin/fm-preflight.sh" ] && run_ci_guard bin/fm-preflight.sh check --base "$BASE_SHA" --root "$TOPLEVEL"
   run_ci_guard bin/fm-fast-guards.sh --base "$RESOLVED_BASE" --root "$TOPLEVEL" --skip-lint
 else
-  run_ci_guard bin/fm-pr-guards.sh --base "$BASE_SHA"
-  run_ci_guard bin/fm-test-run.sh --check-coverage
+  run_ci_guard bin/fm-pr-guards.sh --base "$BASE_SHA"; run_ci_guard bin/fm-test-run.sh --check-coverage
 fi
 CODE_CLOSURE_SHA=""
 LINT_CLOSURE_SHA=""
