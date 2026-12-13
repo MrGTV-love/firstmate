@@ -198,18 +198,28 @@ pass "a captured delta is applied, acknowledged, and re-armed without a handler"
 
 # Now the handler's own retry path, from the state a crash between applying and
 # acknowledging leaves behind: the acknowledgement is gone and re-arming fails.
+# Only this call's registration write fails; the live listener keeps its registry.
 rm -f "$PARENT/state/procevent-inbox/$SID.1.handled"
-rm -rf "$PARENT/state/procevent"
-: > "$PARENT/state/procevent"
+ARM_FAIL_BIN="$TMP_ROOT/arm-fail-bin"
+mkdir -p "$ARM_FAIL_BIN"
+{
+  cat <<'SH'
+#!/usr/bin/env bash
+case "${1:-}" in
+  */.source.XXXXXX) exit 73 ;;
+esac
+SH
+  printf 'exec %q "$@"\n' "$(command -v mktemp)"
+} > "$ARM_FAIL_BIN/mktemp"
+chmod +x "$ARM_FAIL_BIN/mktemp"
 set +e
-remote_env "$ADAPTER" handle ios 1 "$RESULT" > "$TMP_ROOT/handle-arm-fail.out" 2>&1
+PATH="$ARM_FAIL_BIN:$PATH" remote_env "$ADAPTER" handle ios 1 "$RESULT" > "$TMP_ROOT/handle-arm-fail.out" 2>&1
 handle_arm_rc=$?
 set -e
 [ "$handle_arm_rc" -ne 0 ] || fail "reply handling acknowledged a result whose re-arm failed"
 assert_grep 'done [corr=0123456789abcdef]' "$PARENT/state/ios.status" "failed re-arm lost the ingested reply"
 assert_grep 'ingested: ios appended=0' "$TMP_ROOT/handle-arm-fail.out" "failed re-arm did not replay the committed reply"
-rm -f "$PARENT/state/procevent"
-mkdir "$PARENT/state/procevent"
+assert_grep 'cannot publish the registration' "$TMP_ROOT/handle-arm-fail.out" "the re-arm did not fail at its registration write"
 reconcile_out=$(remote_env "$ROOT/bin/fm-procevent.sh" reconcile)
 assert_contains "$reconcile_out" 'published=1' "failed re-arm did not leave the result eligible for retry"
 out=$(remote_env "$ADAPTER" handle ios 1 "$RESULT")
@@ -937,7 +947,10 @@ GEN=$failed_gen
 pass "persistent ingestion failure leaves exactly one durable capture"
 
 rm -f -- "$PARENT/state/remote-replies/ios.caught-up"
-remote_env "$ADAPTER" source ios > "$TMP_ROOT/preempted-source.out" 2>&1 &
+# The longest window the remote reader accepts. An empty window that runs out also
+# exits 75, and rightly publishes the watermark, so only preemption may end this
+# poll.
+FM_REMOTE_REPLY_WAIT_SECONDS=300 remote_env "$ADAPTER" source ios > "$TMP_ROOT/preempted-source.out" 2>&1 &
 PREEMPTED_SOURCE=$!
 fm_test_wait_until --while-alive "$PREEMPTED_SOURCE" -- poll_running \
   || fail "the reply poll did not begin running before preemption"
