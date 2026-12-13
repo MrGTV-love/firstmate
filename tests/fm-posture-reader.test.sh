@@ -130,6 +130,17 @@ CASES
   pass "perl and python3 readers reach the same posture for regular, absent, symlinked, directory, FIFO, unreadable, malformed UTF-8, NUL, and 64 KiB boundary configs (mode-000 case run as uid $uid)"
 }
 
+# start_bystander: a live process outside the resolver's ancestry, so only the stale-record sweep reads its pid
+# record. The test's own pid would not do: the ancestry match unlinks a symlinked record that the reader let through.
+BYSTANDER_PID='' BYSTANDER_BIRTH=''
+start_bystander() {
+  tail -f /dev/null &
+  BYSTANDER_PID=$!
+  # shellcheck source=bin/fm-posture-lib.sh
+  BYSTANDER_BIRTH=$(. "$ROOT/bin/fm-posture-lib.sh"; fm_posture_pid_birth "$BYSTANDER_PID")
+  [ -n "$BYSTANDER_BIRTH" ] || fail "no birth identity for the bystander process $BYSTANDER_PID"
+}
+
 # session_case <case> <route> <repo>: set up one session record shape, resolve on <route>, set RESOLVED.
 session_case() {
   local sessions="$3/state/posture-sessions"
@@ -141,39 +152,45 @@ session_case() {
     symlink-conv)
       printf 'posture=direct-dev\nconv_id=s1\n' > "$TMP_ROOT/forged-conv.env"
       ln -s "$TMP_ROOT/forged-conv.env" "$sessions/conv-s1.env" ;;
-    symlink-pid)
-      printf 'posture=direct-dev\nanchor_pid=%s\npid_identity=forged\n' "$$" > "$TMP_ROOT/forged-pid.env"
-      ln -s "$TMP_ROOT/forged-pid.env" "$sessions/pid-$$.env" ;;
+    regular-pid|symlink-pid)
+      printf 'posture=direct-dev\nanchor_pid=%s\npid_identity=%s\n' "$BYSTANDER_PID" "$BYSTANDER_BIRTH" > "$TMP_ROOT/pid.env"
+      if [ "$1" = regular-pid ]; then cp "$TMP_ROOT/pid.env" "$sessions/pid-$BYSTANDER_PID.env"
+      else ln -s "$TMP_ROOT/pid.env" "$sessions/pid-$BYSTANDER_PID.env"; fi ;;
     fifo-conv) mkfifo "$sessions/conv-s1.env" ;;
   esac
   resolve "$2" "$3" --session-id s1
 }
 
-# assert_record_removed <case> <route> <repo>: a refused symlinked record is gone right after that route's read.
-assert_record_removed() {
+# assert_record_disposal <case> <route> <repo>: right after that route's read a symlinked record is gone, and the
+# same pid record as a regular file is kept.
+assert_record_disposal() {
   case "$1" in
-    symlink-conv) assert_absent "$3/state/posture-sessions/conv-s1.env" "$2 reader unlinks a symlinked conv override" ;;
-    symlink-pid) assert_absent "$3/state/posture-sessions/pid-$$.env" "$2 reader unlinks a symlinked pid override" ;;
+    symlink-conv) assert_absent "$3/state/posture-sessions/conv-s1.env" "$2 route unlinks a symlinked conv override" ;;
+    symlink-pid) assert_absent "$3/state/posture-sessions/pid-$BYSTANDER_PID.env" "$2 reader refuses a symlinked pid override, so the sweep unlinks it" ;;
+    regular-pid) assert_present "$3/state/posture-sessions/pid-$BYSTANDER_PID.env" "$2 reader accepts the same pid override as a regular file, so the sweep keeps it" ;;
   esac
 }
 
 test_reader_routes_refuse_forged_session_records() {
   local repo="$TMP_ROOT/records" case_name expect perl_json py_json out
   make_checkout "$repo" 'repair-slot\n'
+  start_bystander
   while IFS='|' read -r case_name expect; do
     session_case "$case_name" perl "$repo"; perl_json=$RESOLVED
-    assert_record_removed "$case_name" perl "$repo"
+    assert_record_disposal "$case_name" perl "$repo"
     session_case "$case_name" python3 "$repo"; py_json=$RESOLVED
-    assert_record_removed "$case_name" python3 "$repo"
+    assert_record_disposal "$case_name" python3 "$repo"
     assert_equals "$py_json" "$perl_json" "perl and python3 readers agree on session record $case_name"
     assert_contains "$perl_json" "$expect" "session record $case_name resolves $expect"
   done <<'CASES'
 valid|"posture":"direct-dev","source":"session-override"
 bad-byte|"posture":"repair-slot","source":"root-config"
 symlink-conv|"posture":"repair-slot","source":"root-config"
+regular-pid|"posture":"repair-slot","source":"root-config"
 symlink-pid|"posture":"repair-slot","source":"root-config"
 fifo-conv|"posture":"repair-slot","source":"root-config"
 CASES
+  kill "$BYSTANDER_PID" 2>/dev/null; wait "$BYSTANDER_PID" 2>/dev/null
   rm -rf "$repo/state/posture-sessions"
   repo="$TMP_ROOT/records-none-absent"
   make_checkout "$repo"
@@ -184,7 +201,7 @@ CASES
   resolve none "$repo"; out=$RESOLVED
   assert_contains "$out" '"posture":"inert"' "no descriptor-bound reader fails closed to inert"
   assert_contains "$out" '"source":"invalid-config"' "no descriptor-bound reader reports invalid-config"
-  pass "both readers give identical JSON for valid, malformed-byte, symlinked conv and pid, and FIFO session records, each reader unlinks symlinked records itself, and no reader fails closed"
+  pass "both readers give identical JSON for valid, malformed-byte, symlinked conv and pid, and FIFO session records, symlinked records are removed on each route while the same regular pid record is kept, and no reader fails closed"
 }
 
 test_broken_reader_falls_through_or_fails_closed() {
