@@ -147,6 +147,15 @@ SH
   [ "$RC" -eq 0 ] || fail "the restored Round 1 record must let Round 2 run: $OUT"
   "$JQ_BIN" -e 'has("round1_inputs") | not' "$seal" >/dev/null || fail "a PASS seal must not keep the reviewed text"
 
+  # A Round 2 stopped between its two writes leaves a record the seal does not match; a new Round 1 clears it.
+  cl_fresh
+  printf '\nRound: 2/2\nVerdict: PASS\n' >> "$rec/pre-code-check.md"
+  cl_refused "a half-written Round 2"
+  for part in '1 FAIL' '2 PASS'; do
+    cl_round "${part% *}" "${part#* }"
+    [ "$RC" -eq 0 ] || fail "a new Round 1 must clear a half-written Round 2 (round ${part% *}): $OUT"
+  done
+
   # No Round 1 copy of the files: an older seal, a state folder that holds no seal, then an
   # accepted Round 1 whose plan was replaced afterwards.
   cl_fresh
@@ -266,6 +275,8 @@ SH
       [ "$RC" -ne 0 ] && [ ! -e "$home/state/t-read.pre-code-seal.json" ] || fail "a $model transcript without the prompt that was sent must be refused, got: $OUT"
       assert_contains "$OUT" "missing prompt-digest binding" "the $model refusal must name the missing prompt"
     done
+    tr_run "$model"
+    [ "$RC" -eq 0 ] || fail "a refused $model review must be recorded when it is run again: $OUT"
   done
   pass "a DeepSeek or Gemini pre-code review is recorded only when its transcript holds the prompt it was sent"
 }
