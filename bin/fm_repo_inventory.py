@@ -128,23 +128,99 @@ def _extract_structural_script_refs(body: str, caller_rel: str) -> tuple[set[str
     return resolved_paths, cmd_tokens
 
 
+def _expr_mentions_dunder_file(node: ast.AST) -> bool:
+    return any(isinstance(sub, ast.Name) and sub.id == "__file__" for sub in ast.walk(node))
+
+
+def _anchor_depth_from_dunder_file(node: ast.AST) -> str:
+    if not _expr_mentions_dunder_file(node):
+        return "unknown"
+    parent_attrs = 0
+    cur: ast.AST | None = node
+    while isinstance(cur, ast.Attribute) and cur.attr == "parent":
+        parent_attrs += 1
+        cur = cur.value
+    if parent_attrs >= 2:
+        return "parent_dir"
+    return "self_dir"
+
+
+def _unfold_path_expr(
+    node: ast.AST,
+) -> tuple[str, list[str], list[ast.Constant]] | None:
+    """Fold Path('/') / os.path.join / .joinpath / f-string path expressions."""
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        if isinstance(node.right, ast.Constant) and isinstance(node.right.value, str):
+            seg = node.right.value.strip().strip("/")
+            if not seg:
+                return None
+            left_fold = _unfold_path_expr(node.left)
+            if left_fold is not None:
+                anc, segs, consts = left_fold
+                return anc, [*segs, seg], [*consts, node.right]
+            return _anchor_depth_from_dunder_file(node.left), [seg], [node.right]
+    elif isinstance(node, ast.Call):
+        fn_name = ""
+        receiver: ast.AST | None = None
+        if isinstance(node.func, ast.Name):
+            fn_name = node.func.id
+        elif isinstance(node.func, ast.Attribute):
+            fn_name = node.func.attr
+            receiver = node.func.value
+        if fn_name in ("join", "joinpath", "Path", "PurePosixPath") and node.args:
+            segs: list[str] = []
+            consts: list[ast.Constant] = []
+            anc = _anchor_depth_from_dunder_file(receiver) if receiver is not None and fn_name == "joinpath" else "unknown"
+            start_idx = 0
+            if receiver is None and not (isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str)):
+                anc = _anchor_depth_from_dunder_file(node.args[0])
+                start_idx = 1
+            for arg in node.args[start_idx:]:
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value.strip("/"):
+                    segs.append(arg.value.strip().strip("/"))
+                    consts.append(arg)
+                else:
+                    return None
+            if segs:
+                return anc, segs, consts
+    elif isinstance(node, ast.JoinedStr) and node.values:
+        # e.g. f"{SELF_DIR}/backends/fm-helper.sh"
+        tail_consts: list[ast.Constant] = []
+        tail_parts: list[str] = []
+        for part in reversed(node.values):
+            if isinstance(part, ast.Constant) and isinstance(part.value, str):
+                tail_consts.append(part)
+                tail_parts.append(part.value)
+            else:
+                break
+        if tail_parts:
+            joined_tail = "".join(reversed(tail_parts)).lstrip("/")
+            if joined_tail:
+                prefix_nodes = node.values[: len(node.values) - len(tail_parts)]
+                anc = "self_dir" if any(_expr_mentions_dunder_file(p) for p in prefix_nodes) else "unknown"
+                return anc, [joined_tail], tail_consts
+    return None
+
+
 def _extract_python_edges(
     py_file: Path, rel_path: str
-) -> tuple[set[str], set[str], set[str], bool]:
-    """Return (py_module_refs, resolved_script_paths, top_cmd_tokens, ok)."""
+) -> tuple[set[str], set[str], set[str], set[str], bool]:
+    """Return (py_module_refs, resolved_script_paths, top_cmd_tokens, unanchored_fm_basenames, ok)."""
     mod_refs: set[str] = set()
     script_paths: set[str] = set()
     cmd_tokens: set[str] = set()
+    unanchored_fm: set[str] = set()
     try:
         src = py_file.read_text(encoding="utf-8")
     except (OSError, UnicodeError):
-        return mod_refs, script_paths, cmd_tokens, False
+        return mod_refs, script_paths, cmd_tokens, unanchored_fm, False
     try:
         tree = ast.parse(src, filename=str(py_file))
     except SyntaxError:
-        return mod_refs, script_paths, cmd_tokens, False
+        return mod_refs, script_paths, cmd_tokens, unanchored_fm, False
 
     caller_dir = PurePosixPath(rel_path).parent.as_posix()
+    parent_dir = PurePosixPath(caller_dir).parent.as_posix() if "/" in caller_dir else "."
     pkg_prefix = ""
     if rel_path.startswith("bin/"):
         sub = rel_path[len("bin/") :]
@@ -157,6 +233,39 @@ def _extract_python_edges(
             else:
                 _add_dotted_prefixes(mod_refs, pkg_prefix)
 
+    parent_map: dict[int, ast.AST] = {}
+    for pnode in ast.walk(tree):
+        for child in ast.iter_child_nodes(pnode):
+            parent_map[id(child)] = pnode
+
+    consumed_consts: set[int] = set()
+    for node in ast.walk(tree):
+        p = parent_map.get(id(node))
+        if p is not None and _unfold_path_expr(p) is not None:
+            continue
+        folded = _unfold_path_expr(node)
+        if folded is None:
+            continue
+        anc, segs, consts = folded
+        rel_tail = posixpath.normpath("/".join(segs))
+        if not rel_tail.endswith(_SCRIPT_EXTS):
+            continue
+        for c in consts:
+            consumed_consts.add(id(c))
+        if rel_tail.startswith("bin/"):
+            script_paths.add(rel_tail)
+        elif anc == "self_dir":
+            script_paths.add(_norm_rel(caller_dir, rel_tail))
+        elif anc == "parent_dir":
+            script_paths.add(_norm_rel(parent_dir, rel_tail))
+        elif "/" in rel_tail:
+            script_paths.add(_norm_rel(caller_dir, rel_tail))
+            script_paths.add(_norm_rel("bin", rel_tail))
+        else:
+            cmd_tokens.add(rel_tail)
+            if rel_tail.startswith(("fm-", "fm_")):
+                unanchored_fm.add(rel_tail)
+
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -164,16 +273,16 @@ def _extract_python_edges(
         elif isinstance(node, ast.ImportFrom):
             base_mod = node.module or ""
             if node.level and pkg_prefix:
-                anc = pkg_prefix.split(".")
+                anc_parts = pkg_prefix.split(".")
                 up = max(0, node.level - 1)
-                kept = anc[: max(0, len(anc) - up)]
+                kept = anc_parts[: max(0, len(anc_parts) - up)]
                 base_mod = ".".join([*kept, base_mod]) if base_mod else ".".join(kept)
             if base_mod:
                 _add_dotted_prefixes(mod_refs, base_mod)
                 for alias in node.names:
                     if alias.name != "*":
                         _add_dotted_prefixes(mod_refs, f"{base_mod}.{alias.name}")
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in consumed_consts:
             val = node.value.strip()
             if not val:
                 continue
@@ -185,21 +294,24 @@ def _extract_python_edges(
                 elif val.startswith(("./", "../")):
                     script_paths.add(_norm_rel(caller_dir, val))
                 elif "/" in val:
-                    # Path suffix like ".../fm-watch.sh" or "backends/tmux.sh"
                     cleaned = val.lstrip("/")
                     if cleaned.startswith("bin/"):
                         script_paths.add(posixpath.normpath(cleaned))
                     else:
-                        base = posixpath.basename(cleaned)
-                        cmd_tokens.add(base)
+                        if not val.startswith("/"):
+                            script_paths.add(_norm_rel(caller_dir, cleaned))
+                            script_paths.add(_norm_rel("bin", cleaned))
+                        cmd_tokens.add(posixpath.basename(cleaned))
                 else:
                     script_paths.add(_norm_rel(caller_dir, val))
                     cmd_tokens.add(val)
+                    if val.startswith(("fm-", "fm_")):
+                        unanchored_fm.add(val)
             elif (val.startswith("fm_") or ".fm_" in val) and all(
                 p.isidentifier() for p in val.split(".") if p
             ):
                 _add_dotted_prefixes(mod_refs, val)
-    return mod_refs, script_paths, cmd_tokens, True
+    return mod_refs, script_paths, cmd_tokens, unanchored_fm, True
 
 
 def _strip_comments(text: str, ext: str) -> str:
@@ -256,16 +368,23 @@ def find_consumers(root: Path, target_rel: str) -> tuple[list[str], list[str], b
     py_mods: dict[str, set[str]] = {}
     resolved_paths_by_file: dict[str, set[str]] = {}
     cmd_tokens_by_file: dict[str, set[str]] = {}
+    unanchored_fm_by_file: dict[str, set[str]] = {}
     complete = walk_ok
+
+    by_basename: dict[str, set[str]] = {}
+    for rel in [*bin_files, target_rel]:
+        if rel.startswith("bin/"):
+            by_basename.setdefault(posixpath.basename(rel), set()).add(rel)
 
     for rel in bin_files:
         fp = root / rel
         ext = fp.suffix
         if ext == ".py":
-            m_refs, s_paths, c_toks, py_ok = _extract_python_edges(fp, rel)
+            m_refs, s_paths, c_toks, u_fm, py_ok = _extract_python_edges(fp, rel)
             py_mods[rel] = m_refs
             resolved_paths_by_file[rel] = s_paths
             cmd_tokens_by_file[rel] = c_toks
+            unanchored_fm_by_file[rel] = u_fm
             if not py_ok:
                 complete = False
             continue
@@ -281,19 +400,28 @@ def find_consumers(root: Path, target_rel: str) -> tuple[list[str], list[str], b
         resolved_paths_by_file[rel] = s_paths
         cmd_tokens_by_file[rel] = c_toks
 
+    ambiguous_unanchored = False
+
     def _matches(cand: str, cur: str) -> bool:
         """True when cand structurally imports, sources, or executes cur."""
+        nonlocal ambiguous_unanchored
         if cur in resolved_paths_by_file.get(cand, ()):
             return True
+        base = posixpath.basename(cur)
         # Only top-level bin/<script> commands live on PATH and may be invoked
         # by bare command token without a directory qualifier.
         if cur.count("/") == 1:
-            base = posixpath.basename(cur)
             if base != "__init__.py" and base in cmd_tokens_by_file.get(cand, ()):
                 return True
         if cand.endswith(".py"):
             cur_mod = _target_py_module(cur)
             if cur_mod and cur_mod in py_mods.get(cand, ()):
+                return True
+            if base in unanchored_fm_by_file.get(cand, ()):
+                same_base = by_basename.get(base, set())
+                if len(same_base) <= 1:
+                    return True
+                ambiguous_unanchored = True
                 return True
         return False
 
@@ -314,6 +442,8 @@ def find_consumers(root: Path, target_rel: str) -> tuple[list[str], list[str], b
             frontier = []
             break
         frontier = next_frontier
+    if ambiguous_unanchored:
+        complete = False
     if frontier:
         if any(
             _matches(cand, cur)
@@ -330,7 +460,18 @@ def find_consumers(root: Path, target_rel: str) -> tuple[list[str], list[str], b
         top_level_cmds = {
             posixpath.basename(r)
             for r in reached_set
-            if r.count("/") == 1 and posixpath.basename(r) != "__init__.py"
+            if (r.count("/") == 1 and posixpath.basename(r) != "__init__.py")
+            or (
+                posixpath.basename(r).startswith(("fm-", "fm_"))
+                and len(by_basename.get(posixpath.basename(r), set())) <= 1
+            )
+        }
+        ambig_test_cmds = {
+            posixpath.basename(r)
+            for r in reached_set
+            if r.count("/") > 1
+            and posixpath.basename(r).startswith(("fm-", "fm_"))
+            and len(by_basename.get(posixpath.basename(r), set())) > 1
         }
         reached_mods = {m for m in (_target_py_module(r) for r in reached_set) if m}
         py_re_tokens = [
@@ -349,6 +490,7 @@ def find_consumers(root: Path, target_rel: str) -> tuple[list[str], list[str], b
                 helper_files.append(entry)
 
         def _test_mentions_reached(fp: Path) -> bool:
+            nonlocal complete
             try:
                 txt = _strip_comments(fp.read_text(encoding="utf-8", errors="replace"), ".sh")
             except OSError:
@@ -358,6 +500,9 @@ def find_consumers(root: Path, target_rel: str) -> tuple[list[str], list[str], b
             if s_paths & reached_set:
                 return True
             if c_toks & top_level_cmds:
+                return True
+            if c_toks & ambig_test_cmds:
+                complete = False
                 return True
             return any(rx.search(txt) for rx in py_re_tokens)
 

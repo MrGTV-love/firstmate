@@ -229,6 +229,35 @@ test_python_import_forms_and_deleted_module_selection() {
   assert_contains "$out" "tests/fm-sub-cli.test.sh" "mapped-only must select relative-import subpackage CLI"
   git -C "$repo" checkout -q -- bin/fm_pkg/sub/__init__.py
 
+  # Python subprocess path literal (Path(__file__).parent / "backends/fm-helper.sh"
+  # and segmented / "backends" / "fm-seg.sh") with a competing direct consumer AND
+  # an unrelated same-basename bin/other/fm-helper.sh control.
+  mkdir -p "$repo/bin/backends" "$repo/bin/other"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/backends/fm-helper.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/other/fm-helper.sh"
+  printf 'from pathlib import Path\np = Path(__file__).parent / "backends/fm-helper.sh"\n' >"$repo/bin/fm-launcher.py"
+  printf 'from pathlib import Path\np = Path(__file__).parent / "other" / "fm-helper.sh"\n' >"$repo/bin/fm-other-launcher.py"
+  printf '#!/usr/bin/env bash\necho bin/backends/fm-helper.sh\nexit 0\n' >"$repo/tests/fm-helper-direct.test.sh"
+  printf '#!/usr/bin/env bash\necho bin/fm-launcher.py\nexit 0\n' >"$repo/tests/fm-launcher.test.sh"
+  printf '#!/usr/bin/env bash\necho bin/other/fm-helper.sh\nexit 0\n' >"$repo/tests/fm-other-helper.test.sh"
+  printf '#!/usr/bin/env bash\necho bin/fm-other-launcher.py\nexit 0\n' >"$repo/tests/fm-other-launcher.test.sh"
+  chmod +x "$repo/bin/backends/fm-helper.sh" "$repo/bin/other/fm-helper.sh" \
+    "$repo/tests/fm-helper-direct.test.sh" "$repo/tests/fm-launcher.test.sh" \
+    "$repo/tests/fm-other-helper.test.sh" "$repo/tests/fm-other-launcher.test.sh"
+  git -C "$repo" add -A && git -C "$repo" commit -q -m py-nested-script-literals
+  printf '# edit\n' >>"$repo/bin/backends/fm-helper.sh"
+  out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --base HEAD --list) || fail "py nested script literal --changed failed"
+  assert_contains "$out" "tests/fm-helper-direct.test.sh" "py nested literal must keep direct competing consumer"
+  assert_contains "$out" "tests/fm-launcher.test.sh" "py nested literal must select Path(__file__).parent launcher"
+  assert_not_contains "$out" "tests/fm-other-helper.test.sh" "py nested literal must not conflate bin/other/fm-helper.sh"
+  assert_not_contains "$out" "tests/fm-other-launcher.test.sh" "py nested literal must not conflate bin/other/ launcher"
+  assert_not_contains "$out" "tests/fm-unrelated.test.sh" "py nested literal must not widen to full suite"
+  out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --changed-mapped-only --base HEAD --list) || fail "py nested script literal mapped-only failed"
+  assert_contains "$out" "tests/fm-helper-direct.test.sh" "mapped-only must keep direct consumer"
+  assert_contains "$out" "tests/fm-launcher.test.sh" "mapped-only must select Path(__file__).parent launcher"
+  assert_not_contains "$out" "tests/fm-other-launcher.test.sh" "mapped-only must not conflate same-basename other dir"
+  git -C "$repo" checkout -q -- bin/backends/fm-helper.sh
+
   pass "every isolated Python import form, __init__ edit, and module deletion selects exactly its importing CLI's suite"
 }
 
@@ -891,31 +920,14 @@ test_lint_partition_hints_fall_back_without_losing_roots() {
     assert_contains "$union" "tests/a.test.sh" "$label: the fallback root was dropped"
   }
 
-  write_hints '' 600
-  check_union "a complete hint table"
-
-  write_hints $'\r\n' 600
-  check_union "a CRLF hint table"
-
-  write_hints '' 0600
-  check_union "a leading-zero hint weight"
-
-  : >"$hints"
-  check_union "an empty hint table"
-
-  write_hints '' -5
-  check_union "a negative hint weight"
-
-  write_hints '' 600
-  printf 'tests/a.test.sh\t600\n' >>"$hints"
-  check_union "a duplicate hint row"
-
-  chmod 000 "$hints"
-  check_union "an unreadable hint table"
-  chmod 644 "$hints"
-
-  rm -f "$hints"
-  check_union "a missing hint table"
+  write_hints '' 600; check_union "a complete hint table"
+  write_hints $'\r\n' 600; check_union "a CRLF hint table"
+  write_hints '' 0600; check_union "a leading-zero hint weight"
+  : >"$hints"; check_union "an empty hint table"
+  write_hints '' -5; check_union "a negative hint weight"
+  write_hints '' 600; printf 'tests/a.test.sh\t600\n' >>"$hints"; check_union "a duplicate hint row"
+  chmod 000 "$hints"; check_union "an unreadable hint table"; chmod 644 "$hints"
+  rm -f "$hints"; check_union "a missing hint table"
 
   # Discriminating packing oracle. A valid small hint on the large script and
   # large hints on two tiny scripts must move roots between shards; every
@@ -959,17 +971,10 @@ test_lint_partition_hints_fall_back_without_losing_roots() {
     done
   }
 
-  write_pack_hints valid
-  snapshot_assignment "$tmp/pack-valid"
-  chmod 000 "$hints"
-  snapshot_assignment "$tmp/pack-unreadable"
-  chmod 644 "$hints"
-  rm -f "$hints"
-  snapshot_assignment "$tmp/pack-missing"
-  for name in crlf leadzero negative; do
-    write_pack_hints "$name"
-    snapshot_assignment "$tmp/pack-$name"
-  done
+  write_pack_hints valid; snapshot_assignment "$tmp/pack-valid"
+  chmod 000 "$hints"; snapshot_assignment "$tmp/pack-unreadable"; chmod 644 "$hints"
+  rm -f "$hints"; snapshot_assignment "$tmp/pack-missing"
+  for name in crlf leadzero negative; do write_pack_hints "$name"; snapshot_assignment "$tmp/pack-$name"; done
 
   cmp -s "$tmp/pack-valid" "$tmp/pack-missing" \
     && fail "valid duration hints must pack differently from byte sizes"
