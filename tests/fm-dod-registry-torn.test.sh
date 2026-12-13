@@ -766,6 +766,17 @@ test_registry_ending_in_a_complete_line_is_only_appended_to() {
   assert_equals $'append registry\nsync registry' "$(registry_events "$trace")" "settle did more to a complete registry than append"
   assert_equals "$id" "$(identity_of "$LEDGER")" "the registry file was replaced"
   assert_equals "" "$(torn_files)" "a complete last line was set aside"
+  # A fresh home's first write opens an empty registry: no last line, so nothing to set aside.
+  new_home empty
+  trace="$HOME_DIR/trace"
+  : > "$LEDGER"
+  id=$(identity_of "$LEDGER")
+  out=$(run_shim "$trace" /dev/null trace register --dod-id DOD-NEW --contract "$CONTRACT" --stage implementation --repo example/repo --json 2>&1) \
+    || fail "register on an empty registry: $out"
+  expect_appended /dev/null registered "empty registry"
+  assert_equals $'append registry\nsync registry' "$(registry_events "$trace")" "register did more to an empty registry than append"
+  assert_equals "$id" "$(identity_of "$LEDGER")" "the empty registry file was replaced"
+  assert_equals "" "$(torn_files)" "an empty registry left a torn or staging file"
   pass "a registry ending in a complete line is only appended to"
 }
 
