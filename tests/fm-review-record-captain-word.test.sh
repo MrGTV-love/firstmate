@@ -745,6 +745,7 @@ PY
 }
 
 test_d1_single_fault_sensitivity_controls() {
+  [ -d "$TMP_ROOT/slack-green" ] || make_cw_case "slack-green"
   python3 - "$ROOT" "$RECORD" "$PR_MERGE" "$URL" "$HEAD1" "$BASE" "$COMMIT_TS" "$TMP_ROOT" <<'PY' || fail "D1 single-fault sensitivity controls failed"
 import http.server, json, os, pathlib, pty, shutil, socketserver, subprocess, sys, threading, time, urllib.parse
 
