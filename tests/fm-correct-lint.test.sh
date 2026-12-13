@@ -669,6 +669,7 @@ test_pr_gate_no_full_runner_var_guard() {
   bash "$ROOT/bin/fm-doc-audience-check.sh" >/dev/null || fail "expected AGENTS.md to pass fm-doc-audience-check.sh"
 
   python3 - "$LINT" "$ROOT" "$TMP" <<'PY'
+from __future__ import annotations
 import errno, importlib.util, os, pathlib, shutil, signal, stat, subprocess, sys, time
 from unittest import mock
 
