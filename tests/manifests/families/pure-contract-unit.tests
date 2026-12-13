@@ -56,6 +56,7 @@ fm-omp-harness.test.sh
 fm-omp-non-supervisor.test.sh
 fm-operational-input.test.sh
 fm-pi-primary-types.test.sh
+fm-posture-reader.test.sh
 fm-posture.test.sh
 fm-preflight.test.sh
 fm-primary-hook-scope.test.sh
