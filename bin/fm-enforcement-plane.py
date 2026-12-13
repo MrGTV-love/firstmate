@@ -62,6 +62,8 @@ FM_PROTECTED_FILES = frozenset({
     "bin/fm-size-ratchet.py",
     "bin/fm-defaults-lint.py",
     "bin/fm-correct-lint.py",
+    "bin/fm_correct_policy_lint.py",
+    "bin/fm_pr_enforcement_check.py",
     "bin/fm-sweep-config-lint.py",
     "bin/fm-doc-audience-check.sh",
     "bin/fm-lint.sh",
@@ -91,6 +93,24 @@ FM_PROTECTED_FILES = frozenset({
     "docs/defaults/registry.json",
     ".agents/skills/agent-skill-trigger-index/triggers.json",
 })
+
+CI_ENFORCEMENT_FILES = frozenset({
+    ".github/workflows/pr-gate.yml",
+    ".github/workflows/ci.yml",
+    "ci/pr-gate.py",
+    "bin/fm_pr_enforcement_check.py",
+})
+
+CI_ENFORCEMENT_PREFIXES = (
+    ".github/rulesets/",
+    "ci/contracts/",
+)
+
+
+def is_ci_enforcement_path(rel_path: str) -> bool:
+    """Return True iff rel_path targets a CI enforcement file or prefix."""
+    _, low, _ = normalize_repo_path(rel_path)
+    return low in CI_ENFORCEMENT_FILES or any(low.startswith(p) for p in CI_ENFORCEMENT_PREFIXES)
 
 STATIC_GATE_PREFIXES = (
     ".github/workflows",

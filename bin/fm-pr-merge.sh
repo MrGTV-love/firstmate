@@ -3068,6 +3068,10 @@ case "$PROVIDER" in
     [ "$TASKLESS" = false ] || refuse_taskless_bound_pr
     # shellcheck disable=SC2119 # Wrapper accepts zero arguments here.
     github_prepare_stacked_children || exit 1
+    python3 "$SCRIPT_DIR/fm_pr_enforcement_check.py" --host "$PR_HOST" \
+      --owner "$PR_OWNER" --repo "$PR_REPO" --number "$PR_NUMBER" \
+      --expected-base "$FM_PR_GUARD_BASE" --expected-base-sha "$FM_PR_MERGE_BASE" \
+      --expected-head "$FM_PR_MERGE_HEAD" --pr-url "$URL" --state-dir "$STATE" || exit 1
     merge_output=$(gh pr merge "$PR_NUMBER" --repo "$PR_OWNER/$PR_REPO" \
       --match-head-commit "$FM_PR_MERGE_HEAD" \
       "${merge_args[@]+"${merge_args[@]}"}" "$@" 2>&1) || merge_status=$?

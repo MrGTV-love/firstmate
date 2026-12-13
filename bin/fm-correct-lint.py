@@ -37,9 +37,15 @@ import sys
 from pathlib import Path
 
 _SCRIPT_DIR = str(Path(__file__).resolve().parent)
+sys.dont_write_bytecode = True
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 from fm_correct_merge_lint import check_no_direct_gh_pr_merge as _check_no_direct_gh_pr_merge_impl
+from fm_correct_policy_lint import (
+    check_no_bash_invoking_py,
+    check_no_duplicate_protected_patterns_or_global_bypass,
+    check_no_unguarded_pr_edited_trigger,
+)
 
 try:
     import yaml
@@ -448,6 +454,9 @@ def main(argv: list[str] | None = None) -> int:
     findings.extend(check_review_runner_no_shell_tools(root))
     findings.extend(check_no_heavy_pr_matrix_workflow(root, today))
     findings.extend(check_no_direct_gh_pr_merge(root, changed_shell, changed_py))
+    findings.extend(check_no_bash_invoking_py(root))
+    findings.extend(check_no_duplicate_protected_patterns_or_global_bypass(root))
+    findings.extend(check_no_unguarded_pr_edited_trigger(root))
 
     if findings:
         for item in findings:

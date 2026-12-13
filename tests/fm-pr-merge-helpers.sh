@@ -394,6 +394,46 @@ case "${1:-} ${2:-}" in
         cat "$FM_TEST_GH_BRANCH"
         exit 0
         ;;
+      *" repos/"*"/rulesets/"*)
+        [ -x "${FM_TEST_GH_RULESET_DETAIL_HANDLER:-}" ] && { "$FM_TEST_GH_RULESET_DETAIL_HANDLER" "$@"; exit $?; }
+        _rs_ep=""; for _t in "$@"; do case "$_t" in repos/*) _rs_ep=${_t%%\?*} ;; esac; done
+        _rs_id=${_rs_ep##*/}
+        [ -n "${FM_TEST_GH_RULESET_DETAIL_DIR:-}" ] && [ -f "${FM_TEST_GH_RULESET_DETAIL_DIR}/$_rs_id.json" ] && { cat "${FM_TEST_GH_RULESET_DETAIL_DIR}/$_rs_id.json"; exit 0; }
+        printf '{"id":28368535,"name":"main-protection","target":"branch","enforcement":"active","conditions":{"ref_name":{"include":["~DEFAULT_BRANCH"],"exclude":[]}},"bypass_actors":[{"actor_id":1,"actor_type":"RepositoryRole","bypass_mode":"always"}],"current_user_can_bypass":"never"}\n'
+        exit 0
+        ;;
+      *" repos/"*"/rulesets"*)
+        [ -x "${FM_TEST_GH_RULESETS_HANDLER:-}" ] && { "$FM_TEST_GH_RULESETS_HANDLER" "$@"; exit $?; }
+        [ -f "${FM_TEST_GH_RULESETS_JSON:-}" ] && { emit_json "$FM_TEST_GH_RULESETS_JSON"; exit $?; }
+        if [ "$api_slurp" = true ]; then printf '[[{"id":28368535,"name":"main-protection","target":"branch","enforcement":"active"}]]\n'; else printf '[{"id":28368535,"name":"main-protection","target":"branch","enforcement":"active"}]\n'; fi
+        exit 0
+        ;;
+      *" repos/"*"/pulls/"*"/files"*)
+        [ -x "${FM_TEST_GH_PR_FILES_HANDLER:-}" ] && { "$FM_TEST_GH_PR_FILES_HANDLER" "$@"; exit $?; }
+        [ -f "${FM_TEST_GH_PR_FILES_JSON:-}" ] && { emit_json "$FM_TEST_GH_PR_FILES_JSON"; exit $?; }
+        if [ "$api_slurp" = true ]; then printf '[[]]\n'; else printf '[]\n'; fi
+        exit 0
+        ;;
+      *" repos/"*"/pulls/"*"/reviews"*)
+        [ -x "${FM_TEST_GH_PR_REVIEWS_HANDLER:-}" ] && { "$FM_TEST_GH_PR_REVIEWS_HANDLER" "$@"; exit $?; }
+        [ -f "${FM_TEST_GH_PR_REVIEWS_JSON:-}" ] && { emit_json "$FM_TEST_GH_PR_REVIEWS_JSON"; exit $?; }
+        if [ "$api_slurp" = true ]; then printf '[[]]\n'; else printf '[]\n'; fi
+        exit 0
+        ;;
+      *" repos/"*"/pulls/"*)
+        [ -x "${FM_TEST_GH_PR_LIVE_HANDLER:-}" ] && { "$FM_TEST_GH_PR_LIVE_HANDLER" "$@"; exit $?; }
+        [ -f "${FM_TEST_GH_PR_LIVE_JSON:-}" ] && { cat "$FM_TEST_GH_PR_LIVE_JSON"; exit 0; }
+        _src_view=$FM_TEST_GH_VIEW_CURRENT; [ -f "$_src_view" ] || _src_view=$FM_TEST_GH_VIEW_JSON
+        jq -c '{head:{sha:.headRefOid},base:{ref:.baseRefName,sha:.baseRefOid},changed_files:0,user:{login:"pr-author",type:"User"}}' "$_src_view"
+        exit 0
+        ;;
+      *" repos/"*)
+        _api_ep=""; for _t in "$@"; do case "$_t" in repos/*) _api_ep=${_t%%\?*} ;; esac; done
+        case "$_api_ep" in
+          repos/*/*/*) ;;
+          repos/*/*) [ -f "${FM_TEST_GH_REPO_JSON:-}" ] && cat "$FM_TEST_GH_REPO_JSON" || printf '{"default_branch":"main"}\n'; exit 0 ;;
+        esac
+        ;;
     esac
     if [ -f "${FM_TEST_GH_RULES_FAIL_BODY:-}" ]; then
       cat "$FM_TEST_GH_RULES_FAIL_BODY" >&2
