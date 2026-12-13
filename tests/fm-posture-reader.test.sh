@@ -138,18 +138,24 @@ session_case() {
   resolve "$2" "$3" --session-id s1
 }
 
+# assert_record_removed <case> <route> <repo>: a refused symlinked record is gone right after that route's read.
+assert_record_removed() {
+  case "$1" in
+    symlink-conv) assert_absent "$3/state/posture-sessions/conv-s1.env" "$2 reader unlinks a symlinked conv override" ;;
+    symlink-pid) assert_absent "$3/state/posture-sessions/pid-$$.env" "$2 reader unlinks a symlinked pid override" ;;
+  esac
+}
+
 test_reader_routes_refuse_forged_session_records() {
   local repo="$TMP_ROOT/records" case_name expect perl_json py_json out
   make_checkout "$repo" 'repair-slot\n'
   while IFS='|' read -r case_name expect; do
     session_case "$case_name" perl "$repo"; perl_json=$RESOLVED
+    assert_record_removed "$case_name" perl "$repo"
     session_case "$case_name" python3 "$repo"; py_json=$RESOLVED
+    assert_record_removed "$case_name" python3 "$repo"
     assert_equals "$py_json" "$perl_json" "perl and python3 readers agree on session record $case_name"
     assert_contains "$perl_json" "$expect" "session record $case_name resolves $expect"
-    case "$case_name" in
-      symlink-conv) assert_absent "$repo/state/posture-sessions/conv-s1.env" "symlinked conv override unlinked on read" ;;
-      symlink-pid) assert_absent "$repo/state/posture-sessions/pid-$$.env" "symlinked pid override unlinked on read" ;;
-    esac
   done <<'CASES'
 valid|"posture":"direct-dev","source":"session-override"
 bad-byte|"posture":"repair-slot","source":"root-config"
@@ -167,7 +173,7 @@ CASES
   resolve none "$repo"; out=$RESOLVED
   assert_contains "$out" '"posture":"inert"' "no descriptor-bound reader fails closed to inert"
   assert_contains "$out" '"source":"invalid-config"' "no descriptor-bound reader reports invalid-config"
-  pass "both readers give identical JSON for valid, malformed-byte, symlinked conv and pid, and FIFO session records, and no reader fails closed"
+  pass "both readers give identical JSON for valid, malformed-byte, symlinked conv and pid, and FIFO session records, each reader unlinks symlinked records itself, and no reader fails closed"
 }
 
 fm_test_run_cases test_hook_gate_starts_no_python3 test_reader_routes_agree_on_every_input \
