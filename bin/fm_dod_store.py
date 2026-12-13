@@ -92,10 +92,6 @@ def resolve_storage_paths(scope: str = "home", repo_root: str | None = None, reg
     return dod_dir, registry_path, fixtures_dir
 
 
-def resolve_fixtures_dir(scope: str = "home", repo_root: str | None = None, registry_override: str | None = None, home: Path | str | None = None) -> Path:
-    return resolve_storage_paths(scope=scope, repo_root=repo_root, registry_override=registry_override, home=home)[2]
-
-
 def _prepare_store_ctx(scope: str, repo_root: str | None, registry_override: str | None, home: Path | str | None, *, write_repo: bool = False, ack_tracked_ledger: bool = False) -> tuple[Path | None, Path | None, Path, Path, Path]:
     repo_root_path = Path(repo_root).resolve() if repo_root else None
     if write_repo and scope == "repo": enforce_repo_ledger_gitignore(repo_root_path, ack_tracked_ledger=ack_tracked_ledger)
@@ -154,7 +150,7 @@ def _set_aside_torn_tail(fd: int, registry_path: Path) -> None:
         with os.fdopen(os.open(torn, os.O_RDONLY | O_NOFOLLOW | O_NONBLOCK), "rb") as saved:
             sfd = saved.fileno(); check_saved()
             os.fchmod(sfd, 0o444); os.fsync(sfd)  # the copy must be durable before the cut, including one reused from a recovery that died before syncing it
-            dfd = os.open(str(torn.parent), os.O_RDONLY); os.fsync(dfd); os.close(dfd)
+            _sync_dir(torn.parent)
             try: fcntl.fcntl(sfd, fcntl.F_FULLFSYNC)  # fsync stops at the drive's cache on macOS
             except AttributeError: pass  # no such flush on this platform
             except OSError as exc:
@@ -210,6 +206,12 @@ def _write_and_fsync_ledger_line(fd: int, payload: bytes) -> None:
     os.fsync(fd)
 
 
+def _sync_dir(path: Path) -> None:
+    dfd = os.open(str(path), os.O_RDONLY)
+    try: os.fsync(dfd)
+    finally: os.close(dfd)
+
+
 def append_row(fd: int, row: dict) -> None:
     _write_and_fsync_ledger_line(fd, (json.dumps(row, separators=(",", ":"), ensure_ascii=True) + "\n").encode("ascii"))
 
@@ -229,10 +231,8 @@ def _atomic_link_0444(dest: Path, raw_bytes: bytes, *, staging_path: Path | None
             fd = -1; fh.write(raw_bytes); fh.flush(); os.fchmod(fh.fileno(), 0o444); os.fsync(fh.fileno())
         try: os.link(str(tmp), str(dest))
         except FileExistsError: return _existing()
-        with contextlib.suppress(OSError):
-            dfd = os.open(str(dest.parent), os.O_RDONLY); os.fsync(dfd); os.close(dfd)
+        with contextlib.suppress(OSError): _sync_dir(dest.parent)
         return dest
-    except RegistryError: raise
     except FileExistsError as exc: raise RegistryError(staging_code, f"staging collision at {tmp}: {exc}", 1) from exc
     except OSError as exc: raise RegistryError(io_code, f"cannot write immutable {dest}: {exc}", 1) from exc
     finally:

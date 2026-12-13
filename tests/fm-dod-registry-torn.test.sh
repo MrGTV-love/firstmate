@@ -122,7 +122,7 @@ PY
 # usage: shim.py <registry> <fragment-file> <trace-file> <registry-cli> <mode> <cli args...>
 # modes: trace, fail-<file|directory|registry>, flush-<fails|unsupported>-<errno>, swap-<kind>-<n>, die-linked
 cat > "$SHIM" <<'PY'
-import errno, fcntl, os, pathlib, runpy, stat, sys
+import contextlib, errno, fcntl, os, pathlib, runpy, stat, sys
 ledger, fragment, trace_file, cli, mode = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]).read_bytes(), sys.argv[3], sys.argv[4], sys.argv[5]
 real_fsync, real_fcntl, real_ftruncate, real_write, real_pwrite, real_link = os.fsync, fcntl.fcntl, os.ftruncate, os.write, os.pwrite, os.link
 def identity(st): return st.st_dev, st.st_ino
@@ -198,6 +198,9 @@ sys.path.insert(0, os.path.dirname(cli)); sys.argv = [cli, *sys.argv[6:]]
 try: runpy.run_path(cli, run_name="__main__")
 finally:
     if not ledger.exists() or identity(ledger.stat()) != ledger_id: trace.append("replace registry")
+    for fd in range(3, 256):
+        with contextlib.suppress(OSError):
+            if identity(os.fstat(fd)) == ledger_dir_id: trace.append("left directory open")
     pathlib.Path(trace_file).write_text("".join(f"{event}\n" for event in trace))
 PY
 
@@ -626,6 +629,7 @@ test_a_failed_sync_stops_the_write_and_keeps_the_fragment() {
       fi
       expect_recoverable "$fragment" "$label"
       assert_equals "" "$(grep -E 'append|overwrite|rewrite' "$trace")" "$label: the failed write wrote to the registry"
+      assert_equals "" "$(grep 'left directory open' "$trace")" "$label: the failed write kept the registry's directory open"
       if cmp -s "$HOME_DIR/before" "$LEDGER"; then
         out=$(run_shim "$trace" "$fragment" trace settle --dod-id DOD-A --json 2>&1) || fail "$label, retry: $out"
         assert_equals "$DURABLE_ORDER" "$(recovery_order "$trace")" "$label, retry: the retry did not keep the durable order"
