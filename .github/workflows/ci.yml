@@ -292,7 +292,7 @@ jobs:
   # reserve >=16 of the 40 account Linux slots for PR checks.
   full-matrix:
     name: ${{ matrix.name }}
-    runs-on: ${{ matrix.runner_class != 'ubuntu' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.FM_LINUX_FULL_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && 'fm-linux' || 'ubuntu-latest' }}
     needs: [pr-plan, test-coverage, invariants]
     if: ${{ !cancelled() && needs.pr-plan.result == 'success' && needs.pr-plan.outputs.run_full == 'true' }}
     # Heavy tier backstop (covers Herdr shards); individual run steps enforce
