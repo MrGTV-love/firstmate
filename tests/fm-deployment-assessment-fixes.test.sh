@@ -244,7 +244,7 @@ da_seed_plan_policy_repo() {
   cp "$ROOT/bin/fm-fast-guards.sh" "$ROOT/bin/fm-pr-guards.sh" \
     "$ROOT/bin/fm-tool.sh" "$ROOT/bin/fm-tools.tsv" "$ROOT/bin/fm-tools-lib.sh" \
     "$ROOT/bin/fm-duration.py" \
-    "$ROOT/bin/fm-defaults-lint.py" "$ROOT/bin/fm-correct-lint.py" "$ROOT/bin/fm-sweep-config-lint.py" \
+    "$ROOT/bin/fm-defaults-lint.py" "$ROOT/bin/fm-correct-lint.py" "$ROOT/bin/fm_correct_merge_lint.py" "$ROOT/bin/fm-sweep-config-lint.py" \
     "$ROOT/bin/fm-test-size-guard.sh" "$ROOT/bin/fm-size-ratchet.py" "$ROOT/bin/fm_size_ratchet_baseline.py" \
     "$ROOT/bin/fm-guard-sites.py" "$ROOT/bin/fm-guard-registry-lib.sh" \
     "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" \
