@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """fm-correct-lint.py - block recurring quality, boundary, and coupling mistakes.
 
-Enforces recurring mistake classes found in Firstmate PR reviews, with error
-messages that name the exact fix:
+Enforces three recurring mistake classes found in Firstmate PR reviews, with
+error messages that name the exact fix:
   1. Bash 3.2 `set -u` empty-array expansion (diff-ratchet on new/modified
      lines in bin/*.sh and bin/backends/*.sh): refuses unguarded "${ARR[@]}"
      or ${#ARR[@]} on arrays initialized as ARR=().
@@ -51,6 +51,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple
 
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+from fm_correct_merge_lint import check_no_direct_gh_pr_merge as _check_no_direct_gh_pr_merge_impl
+from fm_correct_regex_lint import html_tag_pattern, json_key_pattern, python_syntax_pattern
+
 try:
     import yaml
 except ImportError:  # pragma: no cover
@@ -71,22 +77,6 @@ DISALLOWED_APPROVERS = frozenset({
 INLINE_ON_PR_RE = re.compile(r"^\s*['\"]?on['\"]?\s*:\s*.*?\bpull_request(?:_target)?\b")
 PR_TRIGGER_LINE_RE = re.compile(r"^\s*(?:-\s*)?['\"]?pull_request(?:_target)?['\"]?(?:\s*:|\s*$)")
 KNOWN_PROTECTED_CLASSES = ("destructive", "irreversible", "security-sensitive")
-# Parser-over-regex checks (6 and 7).
-# WS_RUN_RE spans regex text matching only whitespace: blanks, escapes, all-blank [...] or groups, quantified (BRE or ERE).
-REGEX_QUANT = r"(?:\\?[*+?]|\\?\{[0-9,]*\\?\})*"
-WS_CHAR = r"\\?[ \t]|\\(?:[stnrfvh]|x(?:20|0[9A-Da-d]))"
-WS_ATOM = rf"(?:{WS_CHAR}|\[(?:{WS_CHAR}|\[:(?:space|blank):\])+\]){REGEX_QUANT}"
-WS_RUN_RE = re.compile(rf"(?:{WS_ATOM}|\((?:\?:)?{WS_ATOM}(?:\|?{WS_ATOM})*\){REGEX_QUANT})*")
-HTML_OPEN_RE = re.compile(r"(?<!\?P)(?<!\\g)(?<!\(\?)<(?P<slash>\\?/[?*]?)?"
-                          r"(?P<name>[A-Za-z][A-Za-z0-9-]*|\[(?:a-z|A-Z)|\\w)")
-HTML_CLOSE_RE = re.compile(r"(?:\\[^>]|\[[^\]>]*\]|\(\?P<\w+>|[^<>\[\\])*(?:\[\^[^\]>]*)?(?<![-=])\\?>")  # or [^>]
-HTML_ATTR_RE = re.compile(rf"[^<>\s\\]*{WS_ATOM}[\w:-]+(?:{WS_ATOM})?=")
-# A left operand before `<`: a word character or a class of them (cpu<, \w+<, [a-z]+<), not an escape such as \b or \s.
-COMPARE_LHS_RE = re.compile(r"(?:(?<!\\)\w|\\[wd]|\[(?:\\[wd]|[\w.-])+\])(?:[*+?]|\{[\d,]*\})?\)?$")
-# Elements whose bare opener (<div) is markup; names that are also ordinary words (time, data) need more evidence.
-HTML_ELEMENTS = frozenset("""a abbr article aside audio b blockquote body br button canvas div dl em fieldset figure footer
-    form h1 h2 h3 h4 h5 h6 head header hr html i iframe img input label li link meta nav noscript ol option p pre script
-    section select span strong style svg table tbody td textarea tfoot th thead title tr ul video""".split())
 SHELL_OPS = ("&&", "||", ";;", "|&", ">>", "<<<", "<<-", "<<", "&>", ">&", "<&", "|", "&", ";", "(", ")", "<", ">")
 SHELL_SEPS = frozenset({"\n", "&&", "||", ";;", "|&", "|", "&", ";", "(", ")"})
 SHELL_PREFIXES = frozenset("! { if then do else elif while until time command exec nohup env sudo xargs".split())
@@ -202,54 +192,238 @@ def check_strict_int_json(root: Path, changed_py: dict[str, set[int]]) -> list[s
     return findings
 
 
+def check_protected_classes_alignment(root: Path) -> list[str]:
+    auto_path = root / "bin/fm-pr-auto-review.py"
+    runner_path = root / "bin/fm-review-runner.py"
+    if not auto_path.is_file() or not runner_path.is_file():
+        return []
+    auto_src = auto_path.read_text(encoding="utf-8", errors="replace")
+    runner_src = runner_path.read_text(encoding="utf-8", errors="replace")
+    m = CLASSES_TUPLE_RE.search(auto_src)
+    if not m:
+        return [
+            "bin/fm-pr-auto-review.py: missing CLASSES tuple; define CLASSES once and keep bin/fm-review-runner.py aligned"
+        ]
+    auto_set = {a or b for a, b in re.findall(r'"([^"]+)"|\'([^\']+)\'', m.group(1))}
+    runner_set = {
+        cls
+        for cls in KNOWN_PROTECTED_CLASSES
+        if re.search(rf"protected[^\n]*\b{re.escape(cls)}\b|\b{re.escape(cls)}\b[^\n]*protected", runner_src, re.I)
+    }
+    if runner_set and runner_set != auto_set:
+        return [
+            f"protected-class drift between bin/fm-pr-auto-review.py ({sorted(auto_set)}) and "
+            f"bin/fm-review-runner.py ({sorted(runner_set)}); keep both aligned or import from one shared source"
+        ]
+    return []
+
+
+def check_review_runner_no_shell_tools(root: Path) -> list[str]:
+    runner_path = root / "bin/fm-review-runner.py"
+    if not runner_path.is_file():
+        return []
+    src = runner_path.read_text(encoding="utf-8", errors="replace")
+    findings: list[str] = []
+    banned = {"bash", "shell", "exec", "pwsh", "run_command"}
+    try:
+        tree = ast.parse(src, filename=str(runner_path))
+    except SyntaxError as exc:
+        return [f"bin/fm-review-runner.py: cannot parse Python AST to verify read-only reviewer tools: {exc}"]
+    def walk_tools(node: ast.AST, enclosing_class: str | None) -> None:
+        if isinstance(node, ast.ClassDef):
+            for child in ast.iter_child_nodes(node):
+                walk_tools(child, node.name)
+            return
+        tools_expr = None
+        if isinstance(node, ast.Assign):
+            if any(isinstance(t, ast.Name) and t.id == "TOOLS" for t in node.targets):
+                tools_expr = node.value
+        elif isinstance(node, ast.AugAssign):
+            if isinstance(node.target, ast.Name) and node.target.id == "TOOLS":
+                tools_expr = node.value
+        if tools_expr is not None:
+            vals = [
+                sub.value
+                for sub in ast.walk(tools_expr)
+                if isinstance(sub, ast.Constant) and isinstance(sub.value, str)
+            ]
+            bad = [v for v in vals if v.lower() in banned]
+            if bad:
+                findings.append(
+                    f"bin/fm-review-runner.py: TOOLS grants shell tool(s) ({', '.join(bad)}) to Stage 2 reviewers; "
+                    "remove Bash so isolated reviewers stay read-only and cannot run test suites"
+                )
+        if isinstance(node, (ast.List, ast.Tuple)):
+            elts = node.elts
+            for idx, elt in enumerate(elts[:-1]):
+                if isinstance(elt, ast.Constant) and elt.value == "--tools":
+                    nxt = elts[idx + 1]
+                    if enclosing_class == "Claude" and isinstance(nxt, ast.Name) and nxt.id == "tools":
+                        # Claude passes "--tools", tools where tools = ",".join(TOOLS), checked by the TOOLS AST rule above.
+                        continue
+                    if not (isinstance(nxt, ast.Constant) and isinstance(nxt.value, str)):
+                        findings.append(
+                            "bin/fm-review-runner.py: Omp --tools must be a literal string allowlist with no shell tools; "
+                            "non-literal expressions fail closed so bash cannot be composed dynamically"
+                        )
+                        continue
+                    omp_tools = [t.strip() for t in nxt.value.split(",") if t.strip()]
+                    bad = [t for t in omp_tools if t.lower() in banned]
+                    if bad:
+                        findings.append(
+                            f"bin/fm-review-runner.py: Omp --tools grants shell tool(s) ({', '.join(bad)}) to Stage 2 reviewers; "
+                            "remove bash so isolated reviewers stay read-only"
+                        )
+        for child in ast.iter_child_nodes(node):
+            walk_tools(child, enclosing_class)
+
+    walk_tools(tree, None)
+    return findings
+
+
+def _workflow_has_pull_request_trigger(text: str) -> bool:
+    if yaml is not None:
+        try:
+            doc = yaml.safe_load(text)
+        except Exception:
+            doc = None
+        if isinstance(doc, dict):
+            triggers = doc.get("on")
+            if triggers is None and True in doc:
+                triggers = doc[True]
+            if isinstance(triggers, dict):
+                return "pull_request" in triggers or "pull_request_target" in triggers
+            if isinstance(triggers, list):
+                return "pull_request" in triggers or "pull_request_target" in triggers
+            if isinstance(triggers, str):
+                return triggers in ("pull_request", "pull_request_target")
+            return False
+    in_on = False
+    in_on_flow = False
+    for raw in text.splitlines():
+        code = raw.split("#", 1)[0].rstrip()
+        if not code.strip():
+            continue
+        indent = len(code) - len(code.lstrip(" "))
+        if indent == 0:
+            if INLINE_ON_PR_RE.match(code):
+                return True
+            in_on = bool(re.match(r"^['\"]?on['\"]?\s*:", code))
+            in_on_flow = in_on and "[" in code and "]" not in code
+            continue
+        if in_on and not in_on_flow and "[" in code:
+            in_on_flow = True
+        if in_on_flow:
+            if re.search(r"\bpull_request(?:_target)?\b", code):
+                return True
+            if "]" in code:
+                in_on_flow = False
+        if in_on and PR_TRIGGER_LINE_RE.match(code):
+            return True
+    return False
+
+
+def check_no_heavy_pr_matrix_workflow(root: Path, today: datetime.date) -> list[str]:
+    wf_dir = root / ".github/workflows"
+    if not wf_dir.is_dir() or not (wf_dir / "pr-gate.yml").is_file():
+        return []
+    findings: list[str] = []
+    for path in sorted(wf_dir.glob("*.y*ml")):
+        if path.name == "pr-gate.yml":
+            continue
+        src = path.read_text(encoding="utf-8", errors="replace")
+        is_heavy_main = path.name == "ci.yml" or "ci-main-full" in src
+        if not is_heavy_main:
+            continue
+        if not _workflow_has_pull_request_trigger(src):
+            continue
+        lines = src.splitlines()
+        rel = path.relative_to(root).as_posix()
+        trigger_lines: list[int] = []
+        in_on = False
+        in_on_flow = False
+        for idx, line in enumerate(lines, 1):
+            code = line.split("#", 1)[0].rstrip()
+            if not code.strip():
+                continue
+            indent = len(code) - len(code.lstrip(" "))
+            if indent == 0:
+                if INLINE_ON_PR_RE.match(code):
+                    trigger_lines.append(idx)
+                in_on = bool(re.match(r"^['\"]?on['\"]?\s*:", code))
+                in_on_flow = in_on and "[" in code and "]" not in code
+                continue
+            if not in_on:
+                continue
+            if not in_on_flow and "[" in code:
+                in_on_flow = True
+            if in_on_flow:
+                if re.search(r"\bpull_request(?:_target)?\b", code) and idx not in trigger_lines:
+                    trigger_lines.append(idx)
+                if "]" in code:
+                    in_on_flow = False
+            elif PR_TRIGGER_LINE_RE.match(code) and idx not in trigger_lines:
+                trigger_lines.append(idx)
+        if not trigger_lines:
+            # Fail closed when pull_request is detected by YAML parsing without a matching line;
+            # never fall back to line 1 where an unrelated comment could live.
+            findings.append(
+                f"{rel}:1: heavy rolling-main workflow defines pull_request while .github/workflows/pr-gate.yml is active; "
+                f"keep pull_request on .github/workflows/pr-gate.yml (or add a dated exception: "
+                f"# correct-lint: allow-pr-matrix reason=<why> expires=YYYY-MM-DD approved-by=<human>)"
+            )
+            continue
+        for pr_lineno in trigger_lines:
+            own_line = lines[pr_lineno - 1]
+            prev_line = lines[pr_lineno - 2] if pr_lineno >= 2 else ""
+            # Only a standalone comment line immediately above a trigger counts as its exception,
+            # so an inline exception on trigger A can never bleed onto trigger B on the next line.
+            window = own_line if not prev_line.lstrip().startswith("#") else f"{prev_line}\n{own_line}"
+            m = ALLOW_PR_MATRIX_RE.search(window)
+            if not m:
+                findings.append(
+                    f"{rel}:{pr_lineno}: heavy rolling-main workflow defines pull_request while .github/workflows/pr-gate.yml is active; "
+                    f"keep pull_request on .github/workflows/pr-gate.yml (or add a dated exception: "
+                    f"# correct-lint: allow-pr-matrix reason=<why> expires=YYYY-MM-DD approved-by=<human>)"
+                )
+                continue
+            expires_str = m.group(2)
+            approver = m.group(3)
+            if approver.lower() in DISALLOWED_APPROVERS or approver.lower().endswith("-bot"):
+                findings.append(
+                    f"{rel}:{pr_lineno}: allow-pr-matrix approver '{approver}' is not a human approver; "
+                    f"record a real human approver in approved-by=<human>"
+                )
+                continue
+            try:
+                expires = datetime.date.fromisoformat(expires_str)
+            except ValueError:
+                findings.append(
+                    f"{rel}:{pr_lineno}: invalid allow-pr-matrix expiry date '{expires_str}'; use YYYY-MM-DD"
+                )
+                continue
+            if expires < today:
+                findings.append(
+                    f"{rel}:{pr_lineno}: allow-pr-matrix exception expired on {expires_str}; "
+                    f"remove pull_request from {rel} and use .github/workflows/pr-gate.yml"
+                )
+    return findings
+
+
+def check_no_direct_gh_pr_merge(
+    root: Path,
+    changed_shell: dict[str, set[int]],
+    changed_py: dict[str, set[int]],
+) -> list[str]:
+    return _check_no_direct_gh_pr_merge_impl(root, changed_shell, changed_py)
+
+
 class Word(NamedTuple):
     """A shell word with quotes removed; char_lines[i] is the source line of text[i]."""
     text: str
     line: int
     is_op: bool
     char_lines: tuple[int, ...]
-
-
-def json_key_pattern(text: str) -> tuple[int, int] | None:
-    """Span from a quoted single-line key's opening quote through the colon after it, or None."""
-    q = text.find('"')
-    while q != -1 and (close := text.find('"', q + 1)) != -1:
-        body = text[q + 1:close - (text[close - 1] == "\\")]  # a trailing backslash allows \"key\"
-        j = WS_RUN_RE.match(text, close + 1 + (text[close + 1:close + 2] == ")")).end()  # ("key") is a closed group
-        if body and "\n" not in body and body[0] not in " \t" and body[-1] not in " \t" and text[j:j + 2].lstrip("\\")[:1] == ":":
-            return (q, j)
-        q = close
-    return None
-
-
-def html_tag_pattern(text: str) -> tuple[int, int] | None:
-    """Span of a tag opener with evidence of markup: a slash, a later `>`, an attribute, a name class, or a known element.
-    A `<` after a left operand compares (cpu<limit) unless a slash or its own `>` closes a tag."""
-    for m in HTML_OPEN_RE.finditer(text):
-        lt, end, close = m.start(), m.end(), HTML_CLOSE_RE.match(text, m.end())
-        compares = COMPARE_LHS_RE.search(text, max(0, lt - 40), lt)
-        if m["slash"] or close and (not compares or close.end() == end + 1 or not text[close.end() - 2].isalnum()) or (
-                not compares and (not m["name"][0].isalpha() or m["name"].lower() in HTML_ELEMENTS or HTML_ATTR_RE.match(text, end))):
-            return (lt, end - 1)
-    return None
-
-
-def python_syntax_pattern(text: str) -> tuple[int, int] | None:
-    """Span of def/class/import at a word start then whitespace (after any `)` or `|alt`), or isinstance(."""
-    for kw in ("def", "class", "import", "isinstance"):
-        for k in (k for k in range(len(text)) if text.startswith(kw, k)):
-            prev, e = text[k - 1:k], k + len(kw)
-            if (prev.isalnum() or prev == "_") and text[k - 2:k - 1] != "\\":  # \b and friends count as a boundary
-                continue
-            while kw != "isinstance" and text[e:e + 1] in (")", "|"):
-                alt, e = text[e] == "|", e + 1
-                while alt and (text[e:e + 1].isalnum() or text[e:e + 1] == "_"):
-                    e += 1
-            opener = next((o for o in ("(", "\\(") if text.startswith(o, e)), "")
-            end = e + len(opener) if kw == "isinstance" else WS_RUN_RE.match(text, e).end()
-            if end > e:
-                return (k, end - 1)
-    return None
 
 
 def awk_literals(prog: str, unterminated: list[int] | None = None) -> list[tuple[str, list[int]]]:
@@ -505,224 +679,6 @@ def check_python_regex_parse(root: Path, changed_py: dict[str, set[int]]) -> lis
     return findings
 
 
-def check_protected_classes_alignment(root: Path) -> list[str]:
-    auto_path = root / "bin/fm-pr-auto-review.py"
-    runner_path = root / "bin/fm-review-runner.py"
-    if not auto_path.is_file() or not runner_path.is_file():
-        return []
-    auto_src = auto_path.read_text(encoding="utf-8", errors="replace")
-    runner_src = runner_path.read_text(encoding="utf-8", errors="replace")
-    m = CLASSES_TUPLE_RE.search(auto_src)
-    if not m:
-        return [
-            "bin/fm-pr-auto-review.py: missing CLASSES tuple; define CLASSES once and keep bin/fm-review-runner.py aligned"
-        ]
-    auto_set = {a or b for a, b in re.findall(r'"([^"]+)"|\'([^\']+)\'', m.group(1))}
-    runner_set = {
-        cls
-        for cls in KNOWN_PROTECTED_CLASSES
-        if re.search(rf"protected[^\n]*\b{re.escape(cls)}\b|\b{re.escape(cls)}\b[^\n]*protected", runner_src, re.I)
-    }
-    if runner_set and runner_set != auto_set:
-        return [
-            f"protected-class drift between bin/fm-pr-auto-review.py ({sorted(auto_set)}) and "
-            f"bin/fm-review-runner.py ({sorted(runner_set)}); keep both aligned or import from one shared source"
-        ]
-    return []
-
-
-def check_review_runner_no_shell_tools(root: Path) -> list[str]:
-    runner_path = root / "bin/fm-review-runner.py"
-    if not runner_path.is_file():
-        return []
-    src = runner_path.read_text(encoding="utf-8", errors="replace")
-    findings: list[str] = []
-    banned = {"bash", "shell", "exec", "pwsh", "run_command"}
-    try:
-        tree = ast.parse(src, filename=str(runner_path))
-    except SyntaxError as exc:
-        return [f"bin/fm-review-runner.py: cannot parse Python AST to verify read-only reviewer tools: {exc}"]
-    def walk_tools(node: ast.AST, enclosing_class: str | None) -> None:
-        if isinstance(node, ast.ClassDef):
-            for child in ast.iter_child_nodes(node):
-                walk_tools(child, node.name)
-            return
-        tools_expr = None
-        if isinstance(node, ast.Assign):
-            if any(isinstance(t, ast.Name) and t.id == "TOOLS" for t in node.targets):
-                tools_expr = node.value
-        elif isinstance(node, ast.AugAssign):
-            if isinstance(node.target, ast.Name) and node.target.id == "TOOLS":
-                tools_expr = node.value
-        if tools_expr is not None:
-            vals = [
-                sub.value
-                for sub in ast.walk(tools_expr)
-                if isinstance(sub, ast.Constant) and isinstance(sub.value, str)
-            ]
-            bad = [v for v in vals if v.lower() in banned]
-            if bad:
-                findings.append(
-                    f"bin/fm-review-runner.py: TOOLS grants shell tool(s) ({', '.join(bad)}) to Stage 2 reviewers; "
-                    "remove Bash so isolated reviewers stay read-only and cannot run test suites"
-                )
-        if isinstance(node, (ast.List, ast.Tuple)):
-            elts = node.elts
-            for idx, elt in enumerate(elts[:-1]):
-                if isinstance(elt, ast.Constant) and elt.value == "--tools":
-                    nxt = elts[idx + 1]
-                    if enclosing_class == "Claude" and isinstance(nxt, ast.Name) and nxt.id == "tools":
-                        # Claude passes "--tools", tools where tools = ",".join(TOOLS), checked by the TOOLS AST rule above.
-                        continue
-                    if not (isinstance(nxt, ast.Constant) and isinstance(nxt.value, str)):
-                        findings.append(
-                            "bin/fm-review-runner.py: Omp --tools must be a literal string allowlist with no shell tools; "
-                            "non-literal expressions fail closed so bash cannot be composed dynamically"
-                        )
-                        continue
-                    omp_tools = [t.strip() for t in nxt.value.split(",") if t.strip()]
-                    bad = [t for t in omp_tools if t.lower() in banned]
-                    if bad:
-                        findings.append(
-                            f"bin/fm-review-runner.py: Omp --tools grants shell tool(s) ({', '.join(bad)}) to Stage 2 reviewers; "
-                            "remove bash so isolated reviewers stay read-only"
-                        )
-        for child in ast.iter_child_nodes(node):
-            walk_tools(child, enclosing_class)
-
-    walk_tools(tree, None)
-    return findings
-
-
-def _workflow_has_pull_request_trigger(text: str) -> bool:
-    if yaml is not None:
-        try:
-            doc = yaml.safe_load(text)
-        except Exception:
-            doc = None
-        if isinstance(doc, dict):
-            triggers = doc.get("on")
-            if triggers is None and True in doc:
-                triggers = doc[True]
-            if isinstance(triggers, dict):
-                return "pull_request" in triggers or "pull_request_target" in triggers
-            if isinstance(triggers, list):
-                return "pull_request" in triggers or "pull_request_target" in triggers
-            if isinstance(triggers, str):
-                return triggers in ("pull_request", "pull_request_target")
-            return False
-    in_on = False
-    in_on_flow = False
-    for raw in text.splitlines():
-        code = raw.split("#", 1)[0].rstrip()
-        if not code.strip():
-            continue
-        indent = len(code) - len(code.lstrip(" "))
-        if indent == 0:
-            if INLINE_ON_PR_RE.match(code):
-                return True
-            in_on = bool(re.match(r"^['\"]?on['\"]?\s*:", code))
-            in_on_flow = in_on and "[" in code and "]" not in code
-            continue
-        if in_on and not in_on_flow and "[" in code:
-            in_on_flow = True
-        if in_on_flow:
-            if re.search(r"\bpull_request(?:_target)?\b", code):
-                return True
-            if "]" in code:
-                in_on_flow = False
-        if in_on and PR_TRIGGER_LINE_RE.match(code):
-            return True
-    return False
-
-
-def check_no_heavy_pr_matrix_workflow(root: Path, today: datetime.date) -> list[str]:
-    wf_dir = root / ".github/workflows"
-    if not wf_dir.is_dir() or not (wf_dir / "pr-gate.yml").is_file():
-        return []
-    findings: list[str] = []
-    for path in sorted(wf_dir.glob("*.y*ml")):
-        if path.name == "pr-gate.yml":
-            continue
-        src = path.read_text(encoding="utf-8", errors="replace")
-        is_heavy_main = path.name == "ci.yml" or "ci-main-full" in src
-        if not is_heavy_main:
-            continue
-        if not _workflow_has_pull_request_trigger(src):
-            continue
-        lines = src.splitlines()
-        rel = path.relative_to(root).as_posix()
-        trigger_lines: list[int] = []
-        in_on = False
-        in_on_flow = False
-        for idx, line in enumerate(lines, 1):
-            code = line.split("#", 1)[0].rstrip()
-            if not code.strip():
-                continue
-            indent = len(code) - len(code.lstrip(" "))
-            if indent == 0:
-                if INLINE_ON_PR_RE.match(code):
-                    trigger_lines.append(idx)
-                in_on = bool(re.match(r"^['\"]?on['\"]?\s*:", code))
-                in_on_flow = in_on and "[" in code and "]" not in code
-                continue
-            if not in_on:
-                continue
-            if not in_on_flow and "[" in code:
-                in_on_flow = True
-            if in_on_flow:
-                if re.search(r"\bpull_request(?:_target)?\b", code) and idx not in trigger_lines:
-                    trigger_lines.append(idx)
-                if "]" in code:
-                    in_on_flow = False
-            elif PR_TRIGGER_LINE_RE.match(code) and idx not in trigger_lines:
-                trigger_lines.append(idx)
-        if not trigger_lines:
-            # Fail closed when pull_request is detected by YAML parsing without a matching line;
-            # never fall back to line 1 where an unrelated comment could live.
-            findings.append(
-                f"{rel}:1: heavy rolling-main workflow defines pull_request while .github/workflows/pr-gate.yml is active; "
-                f"keep pull_request on .github/workflows/pr-gate.yml (or add a dated exception: "
-                f"# correct-lint: allow-pr-matrix reason=<why> expires=YYYY-MM-DD approved-by=<human>)"
-            )
-            continue
-        for pr_lineno in trigger_lines:
-            own_line = lines[pr_lineno - 1]
-            prev_line = lines[pr_lineno - 2] if pr_lineno >= 2 else ""
-            # Only a standalone comment line immediately above a trigger counts as its exception,
-            # so an inline exception on trigger A can never bleed onto trigger B on the next line.
-            window = own_line if not prev_line.lstrip().startswith("#") else f"{prev_line}\n{own_line}"
-            m = ALLOW_PR_MATRIX_RE.search(window)
-            if not m:
-                findings.append(
-                    f"{rel}:{pr_lineno}: heavy rolling-main workflow defines pull_request while .github/workflows/pr-gate.yml is active; "
-                    f"keep pull_request on .github/workflows/pr-gate.yml (or add a dated exception: "
-                    f"# correct-lint: allow-pr-matrix reason=<why> expires=YYYY-MM-DD approved-by=<human>)"
-                )
-                continue
-            expires_str = m.group(2)
-            approver = m.group(3)
-            if approver.lower() in DISALLOWED_APPROVERS or approver.lower().endswith("-bot"):
-                findings.append(
-                    f"{rel}:{pr_lineno}: allow-pr-matrix approver '{approver}' is not a human approver; "
-                    f"record a real human approver in approved-by=<human>"
-                )
-                continue
-            try:
-                expires = datetime.date.fromisoformat(expires_str)
-            except ValueError:
-                findings.append(
-                    f"{rel}:{pr_lineno}: invalid allow-pr-matrix expiry date '{expires_str}'; use YYYY-MM-DD"
-                )
-                continue
-            if expires < today:
-                findings.append(
-                    f"{rel}:{pr_lineno}: allow-pr-matrix exception expired on {expires_str}; "
-                    f"remove pull_request from {rel} and use .github/workflows/pr-gate.yml"
-                )
-    return findings
-
-
 def resolve_base(root: Path, explicit_base: str | None) -> str:
     if explicit_base:
         base_ref = explicit_base
@@ -787,6 +743,7 @@ def main(argv: list[str] | None = None) -> int:
     findings.extend(check_protected_classes_alignment(root))
     findings.extend(check_review_runner_no_shell_tools(root))
     findings.extend(check_no_heavy_pr_matrix_workflow(root, today))
+    findings.extend(check_no_direct_gh_pr_merge(root, changed_shell, changed_py))
 
     if findings:
         for item in findings:
