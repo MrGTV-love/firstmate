@@ -243,7 +243,7 @@ da_seed_plan_policy_repo() {
   cp "$ROOT/ci/tests/test_pr_gate.py" "$dst/ci/tests/test_pr_gate.py"
   cp "$ROOT/bin/fm-fast-guards.sh" "$ROOT/bin/fm-pr-guards.sh" \
     "$ROOT/bin/fm-tool.sh" "$ROOT/bin/fm-tools.tsv" "$ROOT/bin/fm-tools-lib.sh" \
-    "$ROOT/bin/fm-duration.py" \
+    "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm-guard-readiness.py" "$ROOT/bin/"fm_*.py \
     "$ROOT/bin/fm-defaults-lint.py" "$ROOT/bin/fm-correct-lint.py" "$ROOT/bin/fm-sweep-config-lint.py" \
     "$ROOT/bin/fm-test-size-guard.sh" "$ROOT/bin/fm-size-ratchet.py" "$ROOT/bin/fm_size_ratchet_baseline.py" \
     "$ROOT/bin/fm-guard-sites.py" "$ROOT/bin/fm-guard-registry-lib.sh" \
@@ -277,23 +277,25 @@ SH
 }
 
 da_make_rl_case() {
-  local name=$1 case_dir
+  local name=$1 with_wf=${2:-0} case_dir
   case_dir=$(make_case "$name")
   : > "$case_dir/explicit-review"
   rm -rf "$case_dir/fakebin/git"
-  mkdir -p "$case_dir/wt/bin" "$case_dir/wt/.github/workflows" "$case_dir/wt/docs/guards" "$case_dir/wt/src"
+  mkdir -p "$case_dir/wt/bin" "$case_dir/wt/docs/guards" "$case_dir/wt/src"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$case_dir/wt/bin/fm-fast-guards.sh"
   printf '#!/usr/bin/env bash\nset -eu\necho "checking"\nexit 1\n' > "$case_dir/wt/bin/fm-test-size-guard.sh"
   printf '#!/usr/bin/env bash\nset -eu\nmode=enforce\nif [ "$mode" = enforce ]; then\n  echo "checking extra"\nfi\nexit 1\n' > "$case_dir/wt/bin/fm-extra-guard.sh"
   printf '#!/usr/bin/env bash\necho "debug"\nvar=1\nreturn 0 2>/dev/null || exit 0\n' > "$case_dir/wt/bin/fm-multi-guard.sh"
   printf '#!/usr/bin/env bash\nset -eu\nlog() { printf '\''%%s\\n'\'' "$*" >&2; }\nlog "refuse"\nexit 1\n' > "$case_dir/wt/bin/fm-demo-guard.sh"
-  cat > "$case_dir/wt/.github/workflows/ci.yml" <<'YAML'
+  if [ "$with_wf" = "1" ]; then
+    mkdir -p "$case_dir/wt/.github/workflows"
+    cat > "$case_dir/wt/.github/workflows/ci.yml" <<'YAML'
 name: ci
 jobs:
   plan-policy:
     runs-on: ubuntu-latest
     steps:
-      - run: bash bin/fm-fast-guards.sh --ci
+      - run: /bin/bash -p bin/fm-fast-guards.sh --ci
   extra:
     runs-on: ubuntu-latest
     steps:
@@ -304,6 +306,7 @@ jobs:
       - if: github.event_name == 'push'
         run: echo "test"
 YAML
+  fi
   printf 'print("ok")\n' > "$case_dir/wt/src/app.py"
   chmod +x "$case_dir/wt/bin/"*.sh
   git -C "$case_dir/wt" checkout -q -B fm/fixture
@@ -382,7 +385,7 @@ SH
   git -C "$work" -c user.name=da -c user.email=da@example.invalid commit -q -m init
   git -C "$work" remote add origin "$remote"
   git -C "$work" push -q -u origin main
-  bash "$work/bin/fm-prepush-hook.sh" install --repo "$work" >/dev/null
+  /bin/bash -p "$work/bin/fm-prepush-hook.sh" install --repo "$work" >/dev/null
 
   git -C "$work" checkout -q -b topic
   python3 - "$work/tests/fm-test-run-splits.test.sh" <<'PY'
@@ -416,15 +419,15 @@ PY
   chmod +x "$stub/bin/"*.sh
   git -C "$stub" init -q -b main && git -C "$stub" add -A
   git -C "$stub" -c user.name=da -c user.email=da@example.invalid commit -q -m stub
-  bash "$stub/bin/fm-fast-guards.sh" --root "$stub" --base main --skip-lint >/dev/null \
+  /bin/bash -p "$stub/bin/fm-fast-guards.sh" --root "$stub" --base main --skip-lint >/dev/null \
     || fail "T02 minimal non-CI stub repo without test-runner must pass"
-  bash "$stub/bin/fm-fast-guards.sh" --root "$stub" --base main --ci >/dev/null \
+  /bin/bash -p "$stub/bin/fm-fast-guards.sh" --root "$stub" --base main --ci >/dev/null \
     || fail "T02 minimal 2-file CI stub with fm-pr-guards.sh must pass"
   chmod -x "$stub/bin/fm-pr-guards.sh"
-  rc=0; bash "$stub/bin/fm-fast-guards.sh" --root "$stub" --base main --ci >/dev/null 2>&1 || rc=$?
+  rc=0; /bin/bash -p "$stub/bin/fm-fast-guards.sh" --root "$stub" --base main --ci >/dev/null 2>&1 || rc=$?
   [ "$rc" -ne 0 ] || fail "T02 minimal CI stub with non-executable fm-pr-guards.sh must fail"
   rm "$stub/bin/fm-pr-guards.sh"
-  rc=0; bash "$stub/bin/fm-fast-guards.sh" --root "$stub" --base main --ci >/dev/null 2>&1 || rc=$?
+  rc=0; /bin/bash -p "$stub/bin/fm-fast-guards.sh" --root "$stub" --base main --ci >/dev/null 2>&1 || rc=$?
   [ "$rc" -ne 0 ] || fail "T02 minimal CI stub missing fm-pr-guards.sh must fail"
 
   local pol="$TMP_ROOT/t02-policy/repo" vdir="$TMP_ROOT/t02-policy/verdicts" exp_json
@@ -461,13 +464,13 @@ PY
   chmod +x "$pol/bin/fm-fast-guards.sh"
   for req_dep in bin/fm-pr-guards.sh bin/fm-doc-audience-check.sh; do
     chmod -x "$pol/$req_dep"
-    rc=0; bash "$pol/bin/fm-fast-guards.sh" --root "$pol" --base main --ci >/dev/null 2>&1 || rc=$?
+    rc=0; /bin/bash -p "$pol/bin/fm-fast-guards.sh" --root "$pol" --base main --ci >/dev/null 2>&1 || rc=$?
     [ "$rc" -ne 0 ] || fail "T02 non-executable $req_dep must fail fm-fast-guards --ci"
     rc=0; pol_out=$(python3 "$pol/ci/pr-gate.py" run --repo "$pol" --lane plan-policy --base main --plan "$TMP_ROOT/t02-policy/plan.json" --out "$vdir/verdict-plan-policy.json" 2>&1) || rc=$?
     [ "$rc" -eq 20 ] || fail "T02 non-executable $req_dep must fail plan-policy with 20, got $rc: $pol_out"
     cp "$pol/$req_dep" "$TMP_ROOT/t02-policy/saved_dep"
     rm "$pol/$req_dep"
-    rc=0; bash "$pol/bin/fm-fast-guards.sh" --root "$pol" --base main --ci >/dev/null 2>&1 || rc=$?
+    rc=0; /bin/bash -p "$pol/bin/fm-fast-guards.sh" --root "$pol" --base main --ci >/dev/null 2>&1 || rc=$?
     [ "$rc" -ne 0 ] || fail "T02 missing $req_dep must fail fm-fast-guards --ci"
     rc=0; pol_out=$(python3 "$pol/ci/pr-gate.py" run --repo "$pol" --lane plan-policy --base main --plan "$TMP_ROOT/t02-policy/plan.json" --out "$vdir/verdict-plan-policy.json" 2>&1) || rc=$?
     [ "$rc" -eq 20 ] || fail "T02 missing $req_dep must fail plan-policy with 20, got $rc: $pol_out"
@@ -603,7 +606,7 @@ PY
     roots=$(git -C "$clone" rev-list --max-parents=0 HEAD | sort | paste -sd, -)
     [ "$roots" = "$boundary" ] || fail "T03 $shape shallow roots ($roots) != boundary ($boundary)"
 
-    fg_out=$(bash "$clone/bin/fm-fast-guards.sh" --root "$clone" --base HEAD^1 --ci 2>&1) || fg_rc=$?
+    fg_out=$(/bin/bash -p "$clone/bin/fm-fast-guards.sh" --root "$clone" --base HEAD^1 --ci 2>&1) || fg_rc=$?
     [ "$fg_rc" -eq 0 ] || fail "T03 $shape standalone fm-fast-guards --ci failed (rc=$fg_rc): $fg_out"
     assert_contains "$fg_out" "failed=0" "T03 $shape fast-guards missing failed=0"
     (cd "$clone" && python3 -m unittest ci/tests/test_pr_gate.py >/dev/null) \
@@ -745,14 +748,14 @@ PY
   da_publish_rl "$ccomp" '[]'
   assert_blocked_rl "$ccomp" "compensating addition + exit 1 removal"
 
-  local cwf; cwf=$(da_make_rl_case t04-wf-nongate)
+  local cwf; cwf=$(da_make_rl_case t04-wf-nongate 1)
   cat > "$cwf/wt/.github/workflows/ci.yml" <<'YAML'
 name: ci
 jobs:
   plan-policy:
     runs-on: ubuntu-latest
     steps:
-      - run: bash bin/fm-fast-guards.sh --ci
+      - run: /bin/bash -p bin/fm-fast-guards.sh --ci
   extra:
     runs-on: ubuntu-latest
     steps:
@@ -823,7 +826,7 @@ YAML
   run_pr_merge "$cok1" task-x1 "$URL" --repair-lane >/dev/null 2>&1 || fail "T04 genuine exit 1 removal must pass"
   assert_logged_gh_merge "$cok1" 632 example/project --squash
 
-  local cok2; cok2=$(da_make_rl_case t04-ok-wf)
+  local cok2; cok2=$(da_make_rl_case t04-ok-wf 1)
   da_write_contract "$cok2/home/data/task-x1/contract.md" '- Scope: `.github/workflows/ci.yml` only.'
   da_pin_meta "$cok2/state/task-x1.meta" "$cok2/home/data/task-x1/contract.md"
   cat > "$cok2/wt/.github/workflows/ci.yml" <<'YAML'
@@ -845,11 +848,8 @@ jobs:
 YAML
   git -C "$cok2/wt" add .github/workflows/ci.yml && git -C "$cok2/wt" -c user.name=da -c user.email=da@example.invalid commit -q -m "remove fast-guards step"
   da_publish_rl "$cok2" '[]'
-  local cok2_out='' cok2_rc=0
-  cok2_out=$(run_pr_merge "$cok2" task-x1 "$URL" --repair-lane 2>&1) || cok2_rc=$?
-  [ "$cok2_rc" -eq 0 ] || fail "T04 enumerated workflow gate removal must pass (rc=$cok2_rc): $cok2_out"
-  assert_logged_gh_merge "$cok2" 632 example/project --squash
-  pass "T04 D3 blocks all illegitimate repair-lane bypasses while preserving genuine gate removals"
+  assert_blocked_rl "$cok2" "governed remote workflow repair-lane must fail closed" "guard/workflow-governed repository"
+  pass "T04 D3 blocks all illegitimate and governed-remote repair-lane bypasses while preserving non-governed genuine gate removals"
 }
 
 test_T05_d6_template_non_protected_and_protected_non_widening() {
@@ -972,7 +972,7 @@ PY
   local cpr cpr_out=''; cpr=$(da_pr_case t05-pr-tmpl vernant '- Scope: `src/app.py`.' on guard_design_scope=exempt-p12)
   printf '%s\n' "$tmpl_bytes" > "$cpr/home/data/task-x1/contract.md"
   da_pin_meta "$cpr/state/task-x1.meta" "$cpr/home/data/task-x1/contract.md"
-  da_commit_file "$cpr/wt" ".github/workflows/ci.yml" "# unapproved"
+  da_commit_file "$cpr/wt" ".github/workflows/ci.yml" $'name: ci\n# unapproved'
   da_publish_pr "$cpr" "$cpr/h1"
   record_review "$cpr" "$AUTO_URL" "$(cat "$cpr/h1")" --reader-model "$AUTO_SONNET" >/dev/null
   rc=0; cpr_out=$(run_pr_merge "$cpr" task-x1 "$AUTO_URL" 2>&1) || rc=$?

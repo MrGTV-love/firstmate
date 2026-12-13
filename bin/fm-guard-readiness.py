@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 -IB
 """Deterministic readiness, custody, and verification gate for Rows 1-3 design gates.
 
 Usage:
@@ -10,6 +10,11 @@ Usage:
       [--eval-checker-sha256 HEX] [--freeze-snapshot PATH] [--pr-url URL]
       [--base-tip SHA] [--snapshot-nonce NONCE] [--live-data-dir DIR]
       [--auto] [--json]
+  fm-guard-readiness.py check-worktree --repo-dir REPO --base REF [--head REF]
+      [--pushed-ref REF] [--pushed-branch NAME] [--remote-ref REF]
+      [--remote-name NAME] [--remote-url URL] [--record-dir DIR]
+      [--task-id ID] [--state-dir DIR] [--home DIR] [--config-file PATH]
+      [--repair-lane] [--json]
   fm-guard-readiness.py classify-diff --repo-dir REPO --base SHA --head SHA [--json]
   fm-guard-readiness.py classify-intake --brief PATH [--contract PATH]
       [--repo-dir REPO] [--owned-path PATH]...
@@ -18,26 +23,38 @@ Usage:
   fm-guard-readiness.py run-pre-code-check --task-id ID --record-dir DIR --repo-dir REPO
       --base SHA [--head REF] [--state-dir DIR] [--config-dir DIR]
       [--author-models CSV] [--model MODEL] [--round N]
-      [--eval-custody-dir DIR] [--eval-checker-sha256 HEX]
-      [--allow-late --late-reason TEXT] [--json]
+      [--eval-custody-dir DIR] [--eval-checker-sha256 HEX] [--json]
   fm-guard-readiness.py run-eval --task-id ID --record-dir DIR --repo-dir REPO
       --head SHA [--base SHA] [--config-dir DIR] [--state-dir DIR]
       --candidate-cmd CMD [--config-id CFG] [--run-id RUN]
       [--eval-custody-dir DIR] [--eval-checker-sha256 HEX] [--json]
+  fm-guard-readiness.py check-repo-governed --repo-dir REPO --ref REF [--ref REF...] [--json]
+  fm-guard-readiness.py resolve-engine --repo-dir REPO [--primary-top DIR]
+  fm-guard-readiness.py local-merge-land --repo-dir REPO --home DIR --state-dir DIR
+      --task-id ID --branch BRANCH --default-branch DEFAULT [--repair-lane] [--json]
 
 Exit codes:
   0  ready / passed (or out of scope under --auto)
   1  blocked, refused, or unreadable/malformed evidence
-  2  usage, removed flag/subcommand, or invalid CLI input
+  2  usage, removed flag/subcommand, caller provenance failure, or invalid CLI input
 """
 import argparse
+import ctypes
+import fcntl
 import json
 import os
 from pathlib import Path
 import re
+import shlex
 import stat
+import struct
 import sys
+import sysconfig
+import zlib
 
+ENGINE_POLICY_VERSION = 2
+MIN_PYTHON_VERSION = (3, 9)
+MAX_REPO_TREE_ENTRIES = 100000
 BIN = Path(__file__).resolve().parent
 TRIGGERS_JSON = BIN.parent / ".agents" / "skills" / "agent-skill-trigger-index" / "triggers.json"
 DEFAULT_GUARD_DESIGN_SKILL = Path.home() / ".agents" / "skills" / "guard-design" / "SKILL.md"
@@ -67,11 +84,88 @@ HOOK_MANIFEST_RE = (
     re.compile(r"^\.claude/mods/.+/hooks/hooks\.json$"),
     re.compile(r"^\.grok/hooks/[^/]+\.json$"),
 )
+TRUSTED_OFFICIAL_CHECKOUT_SHAS = frozenset({
+    "11bd71901bbe5b1630ceea73d27597364c9af683",
+    "08eba0b27e820071cde6df949e0beb9ba4906955",
+    "1af3b93b6815bc44a9784bd300feb67ff0d1eeb3",
+})
+FROZEN_STDLIB_39_TO_314 = frozenset({
+    "__future__", "_abc", "_aix_support", "_android_support", "_apple_support", "_ast",
+    "_asyncio", "_bisect", "_blake2", "_bootsubprocess", "_bz2", "_codecs", "_codecs_cn",
+    "_codecs_hk", "_codecs_iso2022", "_codecs_jp", "_codecs_kr", "_codecs_tw", "_collections",
+    "_collections_abc", "_colorize", "_compat_pickle", "_compression", "_contextvars", "_crypt",
+    "_csv", "_ctypes", "_curses", "_curses_panel", "_datetime", "_dbm", "_decimal", "_elementtree",
+    "_frozen_importlib", "_frozen_importlib_external", "_functools", "_gdbm", "_hashlib", "_heapq",
+    "_imp", "_interpchannels", "_interpqueues", "_interpreters", "_io", "_ios_support", "_json",
+    "_locale", "_lsprof", "_lzma", "_markupbase", "_md5", "_msi", "_multibytecodec", "_multiprocessing",
+    "_opcode", "_opcode_metadata", "_operator", "_osx_support", "_overlapped", "_pickle", "_posixshmem",
+    "_posixsubprocess", "_py_abc", "_pydatetime", "_pydecimal", "_pyio", "_pylong", "_pyrepl", "_queue",
+    "_random", "_scproxy", "_sha1", "_sha2", "_sha256", "_sha3", "_sha512", "_signal", "_sitebuiltins",
+    "_socket", "_sqlite3", "_sre", "_ssl", "_stat", "_statistics", "_string", "_strptime", "_struct",
+    "_suggestions", "_symtable", "_sysconfig", "_thread", "_threading_local", "_tkinter", "_tokenize",
+    "_tracemalloc", "_typing", "_uuid", "_warnings", "_weakref", "_weakrefset", "_winapi", "_wmi",
+    "_zoneinfo", "abc", "aifc", "antigravity", "argparse", "array", "ast", "asynchat", "asyncio",
+    "asyncore", "atexit", "audioop", "base64", "bdb", "binascii", "binhex", "bisect", "builtins",
+    "bz2", "calendar", "cgi", "cgitb", "chunk", "cmath", "cmd", "code", "codecs", "codeop",
+    "collections", "colorsys", "compileall", "concurrent", "configparser", "contextlib", "contextvars",
+    "copy", "copyreg", "cprofile", "crypt", "csv", "ctypes", "curses", "dataclasses", "datetime",
+    "dbm", "decimal", "difflib", "dis", "distutils", "doctest", "email", "encodings", "ensurepip",
+    "enum", "errno", "faulthandler", "fcntl", "filecmp", "fileinput", "fnmatch", "formatter",
+    "fractions", "ftplib", "functools", "gc", "genericpath", "getopt", "getpass", "gettext", "glob",
+    "graphlib", "grp", "gzip", "hashlib", "heapq", "hmac", "html", "http", "idlelib", "imaplib",
+    "imghdr", "imp", "importlib", "inspect", "io", "ipaddress", "itertools", "json", "keyword",
+    "lib2to3", "linecache", "locale", "logging", "lzma", "mailbox", "mailcap", "marshal", "math",
+    "mimetypes", "mmap", "modulefinder", "msilib", "msvcrt", "multiprocessing", "netrc", "nis",
+    "nntplib", "nt", "ntpath", "nturl2path", "numbers", "opcode", "operator", "optparse", "os",
+    "ossaudiodev", "parser", "pathlib", "pdb", "pickle", "pickletools", "pipes", "pkgutil",
+    "platform", "plistlib", "poplib", "posix", "posixpath", "pprint", "profile", "pstats", "pty",
+    "pwd", "py_compile", "pyclbr", "pydoc", "pydoc_data", "pyexpat", "queue", "quopri", "random",
+    "re", "readline", "reprlib", "resource", "rlcompleter", "runpy", "sched", "secrets", "select",
+    "selectors", "shelve", "shlex", "shutil", "signal", "site", "smtpd", "smtplib", "sndhdr",
+    "socket", "socketserver", "spwd", "sqlite3", "sre_compile", "sre_constants", "sre_parse",
+    "ssl", "stat", "statistics", "string", "stringprep", "struct", "subprocess", "sunau",
+    "symbol", "symtable", "sys", "sysconfig", "syslog", "tabnanny", "tarfile", "telnetlib",
+    "tempfile", "termios", "test", "textwrap", "this", "threading", "time", "timeit", "tkinter",
+    "token", "tokenize", "tomllib", "trace", "traceback", "tracemalloc", "tty", "turtle",
+    "turtledemo", "types", "typing", "unicodedata", "unittest", "urllib", "uu", "uuid", "venv",
+    "warnings", "wave", "weakref", "webbrowser", "winreg", "winsound", "wsgiref", "xdrlib", "xml",
+    "xmlrpc", "zipapp", "zipfile", "zipimport", "zlib", "zoneinfo",
+})
+HOSTILE_ENV_EXACT = frozenset({
+    "BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "CDPATH", "GLOBIGNORE", "IFS",
+    "EXECIGNORE", "GREP_OPTIONS", "SHELLCHECK_OPTS",
+    "GIT_GRAFT_FILE", "GIT_REPLACE_REF_BASE", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_OBJECT_DIRECTORY", "GIT_NO_REPLACE_OBJECTS", "GIT_EXTERNAL_DIFF",
+    "GIT_SSH_COMMAND", "GIT_ASKPASS",
+})
+HOSTILE_ENV_PREFIXES = ("PYTHON", "BASH_FUNC_", "LD_", "DYLD_")
+SCRUB_ENV_EXACT = HOSTILE_ENV_EXACT | frozenset({
+    "GIT_EXEC_PATH", "DEVELOPER_DIR",
+    "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
+    "GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+})
+SCRUB_ENV_PREFIXES = HOSTILE_ENV_PREFIXES + ("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")
+ENV_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+HARNESS_BENIGN_BASH_FUNCS = frozenset({
+    "BASH_FUNC_fm_test_process_read%%",
+    "BASH_FUNC_fm_test_process_start%%",
+    "BASH_FUNC_fm_test_record_process%%",
+    "BASH_FUNC_fm_test_process_read()",
+    "BASH_FUNC_fm_test_process_start()",
+    "BASH_FUNC_fm_test_record_process()",
+})
+TRUSTED_SNAPSHOT_NAME_RE = re.compile(r"^fm-guard-readiness\.([0-9a-f]{64})\.trusted\.py$")
+ALLOWED_ISOLATED_FLAGS = frozenset({"-I", "-B", "-IB", "-BI"})
+BENIGN_PHYSICAL_SHELLOPTS = frozenset({
+    "physical", "braceexpand", "hashall", "interactive-comments", "monitor", "emacs", "vi", "histexpand",
+})
 
 _RECORD_MODULE = []
 _RUNNER_MODULE = []
 _EMPTY_SET = frozenset()
 _EXTENDED_STDLIB_LOADED = False
+_ALL_STDLIB_CACHE = None
 PurePosixPath = ast = hashlib = importlib = pwd = secrets = shutil = subprocess = tempfile = time = unicodedata = None
 
 
@@ -107,20 +201,790 @@ def _load_extended_stdlib():
     _EXTENDED_STDLIB_LOADED = True
 
 
+class ObjectIntegrityError(RuntimeError):
+    pass
+
+
+def check_min_python_version(ver=None):
+    cur = tuple(ver) if ver is not None else sys.version_info[:3]
+    if cur < MIN_PYTHON_VERSION:
+        return f"Python >= {MIN_PYTHON_VERSION[0]}.{MIN_PYTHON_VERSION[1]} required (got {cur[0]}.{cur[1]})"
+    return None
+
+
+_ROOT_PATH_OK_CACHE = set()
+_APPLE_XCODE_TRUSTED_RE = re.compile(
+    r"^(/Applications/Xcode(?:_[0-9A-Za-z.+-]+)?\.app)/Contents/Developer/"
+    r"(?:Library/Frameworks/Python3\.framework|usr/libexec/git-core)(?:/|$)"
+)
+
+
+def _check_root_owned_path(path_str, allow_final_symlink=False):
+    cache_key = (path_str, allow_final_symlink)
+    if cache_key in _ROOT_PATH_OK_CACHE:
+        return None
+    cur = Path(os.path.abspath(str(path_str)))
+    chain = [cur] + list(cur.parents)
+    for idx, node in enumerate(chain):
+        try:
+            st = os.lstat(str(node))
+        except OSError as exc:
+            return f"trusted path {node} unreachable: {exc}"
+        if stat.S_ISLNK(st.st_mode):
+            if idx == 0 and allow_final_symlink:
+                continue
+            return f"trusted path ancestor {node} is a symlink"
+        if st.st_uid != 0 or (st.st_mode & 0o022) != 0:
+            return f"trusted path {node} must be root-owned and non-group/world-writable (uid={st.st_uid} mode={oct(st.st_mode & 0o777)})"
+    _ROOT_PATH_OK_CACHE.add(cache_key)
+    return None
+
+
+def _check_system_binary_path(path_str):
+    """Verify a system binary path (allowing root-owned OS symlinks like Ubuntu /usr/bin/python3 -> python3.12)."""
+    cache_key = ("sysbin", path_str)
+    if cache_key in _ROOT_PATH_OK_CACHE:
+        return None
+    for candidate in (Path(os.path.abspath(str(path_str))), Path(os.path.realpath(str(path_str)))):
+        for node in (candidate,) + tuple(candidate.parents):
+            try:
+                lst = os.lstat(str(node))
+            except OSError as exc:
+                return f"trusted path {node} unreachable: {exc}"
+            if lst.st_uid != 0 or (not stat.S_ISLNK(lst.st_mode) and (lst.st_mode & 0o022) != 0):
+                return f"trusted path {node} must be root-owned and non-group/world-writable (uid={lst.st_uid} mode={oct(lst.st_mode & 0o777)})"
+            if stat.S_ISLNK(lst.st_mode):
+                try:
+                    st = os.stat(str(node))
+                except OSError as exc:
+                    return f"trusted symlink target {node} unreachable: {exc}"
+                if st.st_uid != 0 or (st.st_mode & 0o022) != 0:
+                    return f"trusted symlink target {node} must be root-owned and non-group/world-writable (uid={st.st_uid} mode={oct(st.st_mode & 0o777)})"
+    try:
+        final_st = os.stat(os.path.realpath(str(path_str)))
+    except OSError as exc:
+        return f"trusted binary {path_str} unreachable: {exc}"
+    if not stat.S_ISREG(final_st.st_mode) or (final_st.st_mode & 0o111) == 0:
+        return f"trusted binary {path_str} must be an executable regular file"
+    _ROOT_PATH_OK_CACHE.add(cache_key)
+    return None
+
+
+def _is_trusted_apple_xcode_path(real_path):
+    """Allow Apple /Applications/Xcode*.app toolchains when root-owned or selected by root /private/var/db/xcode_select_link."""
+    if sys.platform != "darwin":
+        return False
+    m = _APPLE_XCODE_TRUSTED_RE.match(real_path)
+    if not m:
+        return False
+    xcode_app = m.group(1)
+    try:
+        st_root = os.lstat("/")
+        st_apps = os.lstat("/Applications")
+    except OSError:
+        return False
+    if stat.S_ISLNK(st_root.st_mode) or st_root.st_uid != 0 or (st_root.st_mode & 0o022) != 0:
+        return False
+    if (
+        stat.S_ISLNK(st_apps.st_mode)
+        or not stat.S_ISDIR(st_apps.st_mode)
+        or st_apps.st_uid != 0
+        or st_apps.st_gid not in (0, 80)
+        or (st_apps.st_mode & 0o002) != 0
+    ):
+        return False
+    my_uid = os.geteuid()
+    cur = Path(real_path)
+    app_path = Path(xcode_app)
+    all_root = True
+    for node in (cur,) + tuple(cur.parents):
+        if str(node) in ("/Applications", "/"):
+            break
+        try:
+            st = os.lstat(str(node))
+        except OSError:
+            return False
+        if stat.S_ISLNK(st.st_mode):
+            return False
+        if st.st_uid not in (0, my_uid) or (st.st_mode & 0o022) != 0:
+            return False
+        if st.st_uid != 0:
+            all_root = False
+        if node == app_path:
+            break
+    if all_root:
+        return True
+    if _check_root_owned_path("/private/var/db") is not None:
+        return False
+    try:
+        xst = os.lstat("/private/var/db/xcode_select_link")
+    except OSError:
+        return False
+    if not stat.S_ISLNK(xst.st_mode) or xst.st_uid != 0:
+        return False
+    return os.path.realpath("/private/var/db/xcode_select_link") == xcode_app + "/Contents/Developer"
+
+
+def _check_trusted_sys_or_xcode_path(real_path):
+    err = _check_root_owned_path(real_path)
+    if err is None:
+        return None
+    if _is_trusted_apple_xcode_path(real_path):
+        return None
+    return err
+
+
+def _get_kernel_exec_and_argv():
+    if sys.platform == "darwin":
+        libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+        mib = (ctypes.c_int * 3)(1, 49, os.getpid())
+        size = ctypes.c_size_t(0)
+        if libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0) != 0 or size.value < 8:
+            raise OSError("sysctl KERN_PROCARGS2 size query failed")
+        buf = ctypes.create_string_buffer(size.value + 64)
+        size.value = len(buf)
+        if libc.sysctl(mib, 3, buf, ctypes.byref(size), None, 0) != 0:
+            raise OSError("sysctl KERN_PROCARGS2 read failed")
+        raw = buf.raw[:size.value]
+        argc = struct.unpack_from("i", raw, 0)[0]
+        if argc <= 0 or argc > 4096:
+            raise OSError(f"unexpected KERN_PROCARGS2 argc={argc}")
+        pos = 4
+        nul = raw.find(b"\x00", pos)
+        if nul < 0:
+            raise OSError("malformed KERN_PROCARGS2 exec_path")
+        exec_path = raw[pos:nul].decode("utf-8", errors="surrogateescape")
+        pos = nul
+        while pos < len(raw) and raw[pos] == 0:
+            pos += 1
+        argv = []
+        for _ in range(argc):
+            end = raw.find(b"\x00", pos)
+            if end < 0:
+                raise OSError("truncated KERN_PROCARGS2 argv")
+            argv.append(raw[pos:end].decode("utf-8", errors="surrogateescape"))
+            pos = end + 1
+        return exec_path, argv
+    if sys.platform.startswith("linux"):
+        exec_path = os.readlink("/proc/self/exe")
+        raw = Path("/proc/self/cmdline").read_bytes()
+        parts = [p.decode("utf-8", errors="surrogateescape") for p in raw.split(b"\x00")]
+        if parts and parts[-1] == "":
+            parts.pop()
+        if not parts:
+            raise OSError("empty /proc/self/cmdline")
+        return exec_path, parts
+    raise OSError(f"unsupported platform for kernel argv provenance: {sys.platform}")
+
+
+def _verify_trusted_system_python_exec(exec_path):
+    if not exec_path or not os.path.isabs(exec_path):
+        return f"interpreter exec_path {exec_path!r} is not absolute"
+    sys_err = _check_system_binary_path("/usr/bin/python3")
+    if sys_err:
+        return f"untrusted system /usr/bin/python3: {sys_err}"
+    real_exec = os.path.realpath(exec_path)
+    err = _check_trusted_sys_or_xcode_path(real_exec)
+    if err:
+        return f"untrusted interpreter {real_exec!r}: {err}"
+    if sys.platform == "darwin":
+        allowed_roots = (
+            "/usr/bin/python3",
+            "/System/",
+            "/Library/Developer/CommandLineTools/",
+            "/Applications/Xcode.app/",
+        )
+        if not (
+            real_exec == "/usr/bin/python3"
+            or real_exec.startswith(allowed_roots[1:])
+            or bool(_APPLE_XCODE_TRUSTED_RE.match(real_exec))
+        ):
+            return f"untrusted Darwin interpreter {real_exec!r}; must execute system /usr/bin/python3"
+    else:
+        sys_py = os.path.realpath("/usr/bin/python3")
+        if real_exec != sys_py:
+            return f"untrusted interpreter {real_exec!r}; expected {sys_py!r}"
+    return None
+
+
+def _check_hostile_env(env=None, allow_shell_startup_env=False, allow_physical_shellopts=False):
+    src = os.environ if env is None else env
+    for key, val in src.items():
+        if key in HARNESS_BENIGN_BASH_FUNCS:
+            continue
+        if allow_shell_startup_env and key in ("BASH_ENV", "ENV"):
+            continue
+        if allow_physical_shellopts and key == "SHELLOPTS" and isinstance(val, str):
+            opts = [tok for tok in val.split(":") if tok]
+            if opts and all(tok in BENIGN_PHYSICAL_SHELLOPTS for tok in opts):
+                continue
+        if key == "GIT_EXEC_PATH":
+            if not isinstance(val, str) or not val or not os.path.isabs(val) or not os.path.isdir(val):
+                return f"forbidden environment variable {key!r}"
+            ep_err = _check_trusted_sys_or_xcode_path(os.path.realpath(val))
+            if ep_err:
+                return f"untrusted GIT_EXEC_PATH {val!r}: {ep_err}"
+            continue
+        if key in HOSTILE_ENV_EXACT or key.startswith(HOSTILE_ENV_PREFIXES):
+            return f"forbidden environment variable {key!r}"
+        if key.endswith("%%") or key.endswith("()"):
+            return f"forbidden shell-function environment variable {key!r}"
+        if not ENV_IDENT_RE.fullmatch(key):
+            return f"non-identifier environment variable {key!r}"
+        if isinstance(val, str) and val.lstrip().startswith("() {"):
+            return f"forbidden shell-function value in environment variable {key!r}"
+    return None
+
+
+def _scrubbed_exec_env(extra=None):
+    out = {}
+    for key, val in os.environ.items():
+        if key in SCRUB_ENV_EXACT or key.startswith(SCRUB_ENV_PREFIXES):
+            continue
+        if key.endswith("%%") or key.endswith("()") or not ENV_IDENT_RE.fullmatch(key):
+            continue
+        if isinstance(val, str) and val.lstrip().startswith("() {"):
+            continue
+        out[key] = val
+    old_path = out.get("PATH", "")
+    parts = [p for p in old_path.split(":") if p and p not in ("/usr/bin", "/bin")]
+    out["PATH"] = ":".join(["/usr/bin", "/bin"] + parts)
+    out["LC_ALL"] = "C"
+    if extra:
+        out.update(extra)
+    return out
+
+
+def _read_no_follow_bytes(path_obj):
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(str(path_obj), flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError(f"{path_obj} is not a regular file")
+        chunks = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b"".join(chunks), st
+    finally:
+        os.close(fd)
+
+
+ENGINE_SLICE_FILES = (
+    "fm_gr_git_store.py",
+    "fm_gr_yaml.py",
+    "fm_gr_graph_scan.py",
+    "fm_gr_intake_state.py",
+    "fm_gr_precode_headers.py",
+    "fm_gr_custody_checks.py",
+    "fm_gr_snapshot_verify.py",
+    "fm_gr_candidate_runner.py",
+    "fm_gr_repair_purity.py",
+    "fm_gr_worktree_ctx.py",
+    "fm_gr_runner_bridge.py",
+)
+ENGINE_COMPONENT_PATHS = ("bin/fm-guard-readiness.py",) + tuple(f"bin/{n}" for n in ENGINE_SLICE_FILES)
+
+
+def _load_gr_slice(slice_name):
+    if globals().get("_FM_GR_BUNDLED"):
+        return
+    sp = Path(os.path.realpath(str(BIN / slice_name)))
+    try:
+        raw, st = _read_no_follow_bytes(sp)
+    except OSError as exc:
+        print(f"REFUSED: cannot read readiness engine module {sp}: {exc}", file=sys.stderr)
+        raise SystemExit(2)
+    if st.st_nlink != 1 or (st.st_mode & 0o022) != 0:
+        print(f"REFUSED: unsafe links or permissions on readiness engine module {sp}", file=sys.stderr)
+        raise SystemExit(2)
+    exec(compile(raw, str(sp), "exec"), globals())
+
+
+_load_gr_slice("fm_gr_git_store.py")
+
+
+def assemble_bundled_engine_bytes(blobs_by_rel):
+    _load_extended_stdlib()
+    main_raw = blobs_by_rel["bin/fm-guard-readiness.py"]
+    if b"_load_gr_slice(" not in main_raw:
+        return main_raw, hashlib.sha256(main_raw).hexdigest()
+    text = main_raw.decode("utf-8")
+    marker = "ENGINE_POLICY_VERSION = 2\n"
+    if marker not in text:
+        raise ObjectIntegrityError("cannot locate ENGINE_POLICY_VERSION marker in bin/fm-guard-readiness.py")
+    text = text.replace(marker, "_FM_GR_BUNDLED = True\n" + marker, 1)
+    for sname in ENGINE_SLICE_FILES:
+        rel = f"bin/{sname}"
+        if rel not in blobs_by_rel:
+            raise ObjectIntegrityError(f"missing engine slice blob {rel}")
+        call_line = f'_load_gr_slice("{sname}")\n'
+        if call_line not in text:
+            raise ObjectIntegrityError(f"missing slice loader marker for {sname}")
+        slice_text = blobs_by_rel[rel].decode("utf-8")
+        if slice_text.startswith("#!"):
+            slice_text = slice_text.split("\n", 1)[1]
+        text = text.replace(call_line, slice_text + ("\n" if not slice_text.endswith("\n") else ""), 1)
+    out = text.encode("utf-8")
+    return out, hashlib.sha256(out).hexdigest()
+
+
+def read_bundled_engine_from_primary(primary_top, *, integrity_checked=False, repo_info=None, check_disk=False):
+    _load_extended_stdlib()
+    _, main_blob, main_sha = _read_verified_primary_blobs(
+        primary_top,
+        ("bin/fm-guard-readiness.py",),
+        integrity_checked=integrity_checked,
+        repo_info=repo_info,
+    )["bin/fm-guard-readiness.py"]
+    need_paths = ENGINE_COMPONENT_PATHS if b"_load_gr_slice(" in main_blob else ("bin/fm-guard-readiness.py",)
+    if len(need_paths) == 1:
+        blobs_map = {"bin/fm-guard-readiness.py": (None, main_blob, main_sha)}
+    else:
+        blobs_map = _read_verified_primary_blobs(
+            primary_top,
+            need_paths,
+            integrity_checked=True,
+            repo_info=repo_info,
+        )
+    raw_by_rel = {}
+    p_top = Path(primary_top)
+    for rel in need_paths:
+        _, b_bytes, b_sha = blobs_map[rel]
+        raw_by_rel[rel] = b_bytes
+        if check_disk:
+            disk_p = p_top / rel
+            disk_b, st = _read_no_follow_bytes(disk_p)
+            if st.st_nlink != 1 or (st.st_mode & 0o022) != 0:
+                raise ObjectIntegrityError(f"unsafe links or permissions on {disk_p}")
+            if hashlib.sha256(disk_b).hexdigest() != b_sha:
+                raise ObjectIntegrityError(
+                    f"primary checkout {rel} is dirty relative to primary HEAD; commit or restore before installing hooks"
+                )
+    return assemble_bundled_engine_bytes(raw_by_rel)
+
+
+def read_bundled_engine_from_dir(bin_dir):
+    _load_extended_stdlib()
+    bdir = Path(bin_dir)
+    main_p = bdir / "fm-guard-readiness.py"
+    main_b, st_m = _read_no_follow_bytes(main_p)
+    if st_m.st_nlink != 1 or (st_m.st_mode & 0o022) != 0:
+        raise ObjectIntegrityError(f"unsafe links or permissions on {main_p}")
+    raw_by_rel = {"bin/fm-guard-readiness.py": main_b}
+    if b"_load_gr_slice(" in main_b:
+        for sname in ENGINE_SLICE_FILES:
+            sp = bdir / sname
+            sb, st_s = _read_no_follow_bytes(sp)
+            if st_s.st_nlink != 1 or (st_s.st_mode & 0o022) != 0:
+                raise ObjectIntegrityError(f"unsafe links or permissions on {sp}")
+            raw_by_rel[f"bin/{sname}"] = sb
+    return assemble_bundled_engine_bytes(raw_by_rel)
+
+_V2_BLOB_SHA_CACHE = {}
+_SELF_SHA256_CACHE = None
+
+
+def _blob_is_v2_engine(blob):
+    global _SELF_SHA256_CACHE
+    _load_extended_stdlib()
+    bsha = hashlib.sha256(blob).hexdigest()
+    cached = _V2_BLOB_SHA_CACHE.get(bsha)
+    if cached is not None:
+        return cached
+    if ENGINE_POLICY_VERSION >= 2:
+        if _SELF_SHA256_CACHE is None:
+            try:
+                sb, _ = _read_no_follow_bytes(Path(__file__))
+                _SELF_SHA256_CACHE = hashlib.sha256(sb).hexdigest()
+            except OSError:
+                _SELF_SHA256_CACHE = ""
+        if bsha == _SELF_SHA256_CACHE:
+            _V2_BLOB_SHA_CACHE[bsha] = True
+            return True
+    if b"ENGINE_POLICY_VERSION" not in blob:
+        _V2_BLOB_SHA_CACHE[bsha] = False
+        return False
+    try:
+        tree = ast.parse(blob.decode("utf-8"))
+    except (UnicodeError, SyntaxError):
+        _V2_BLOB_SHA_CACHE[bsha] = False
+        return False
+    ok = False
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for tgt in node.targets:
+                if isinstance(tgt, ast.Name) and tgt.id == "ENGINE_POLICY_VERSION":
+                    if isinstance(node.value, ast.Constant) and type(node.value.value) is int and node.value.value >= 2:
+                        ok = True
+                        break
+    _V2_BLOB_SHA_CACHE[bsha] = ok
+    return ok
+
+
+def _is_primary_v2_deployed(primary_top):
+    _load_extended_stdlib()
+    try:
+        _, blob, _ = _read_verified_primary_blob(primary_top, "bin/fm-guard-readiness.py")
+    except (OSError, ObjectIntegrityError):
+        return False
+    return _blob_is_v2_engine(blob)
+
+
+def _require_trusted_supervisor_caller(
+    script_path,
+    script_name,
+    *,
+    allow_hook_snapshot=False,
+    allow_handoff=False,
+    require_unconfined=False,
+    allow_physical_shellopts=False,
+    home_hint=None,
+    state_dir_hint=None,
+    repo_dir_hint=None,
+):
+    _load_extended_stdlib()
+    ver_err = check_min_python_version()
+    if ver_err:
+        return ver_err
+    if not (sys.flags.isolated == 1 and sys.flags.ignore_environment == 1 and sys.flags.no_user_site == 1 and sys.flags.dont_write_bytecode == 1):
+        return f"{script_name} must run under /usr/bin/python3 -IB (isolated and no-bytecode flags required)"
+    try:
+        exec_path, kernel_argv = _get_kernel_exec_and_argv()
+    except OSError as exc:
+        return f"cannot authenticate kernel exec/argv: {exc}"
+    exec_err = _verify_trusted_system_python_exec(exec_path)
+    if exec_err:
+        return exec_err
+    seen_flags = set()
+    idx = 1
+    while idx < len(kernel_argv):
+        tok = kernel_argv[idx]
+        if tok in ALLOWED_ISOLATED_FLAGS:
+            seen_flags.update(tok[1:])
+            idx += 1
+            continue
+        break
+    if seen_flags != {"I", "B"}:
+        return f"{script_name} requires strict -IB or -I -B options on /usr/bin/python3 (got {kernel_argv[1:idx]!r})"
+    if idx >= len(kernel_argv):
+        return f"{script_name} missing script argument in kernel argv"
+    handoff_env = os.environ.get("FM_AUTO_REVIEW_HANDOFF", "").strip()
+    if allow_handoff and handoff_env:
+        if kernel_argv[idx] != "-c":
+            return f"FM_AUTO_REVIEW_HANDOFF requires -c verified-FD loader (got {kernel_argv[idx]!r})"
+        env_err = _check_hostile_env(allow_physical_shellopts=allow_physical_shellopts)
+        if env_err:
+            return env_err
+    else:
+        orig_script = kernel_argv[idx]
+        if not orig_script or orig_script.startswith("-") or orig_script.startswith(("/dev/fd/", "/proc/self/fd/")):
+            return f"{script_name} forbids non-file script invocation {orig_script!r}"
+        try:
+            st_orig = os.lstat(orig_script)
+            if stat.S_ISLNK(st_orig.st_mode) or not stat.S_ISREG(st_orig.st_mode) or st_orig.st_nlink != 1:
+                return f"{script_name} invocation path {orig_script!r} must be a regular non-symlink single-link file"
+            if not os.path.samefile(orig_script, str(script_path)):
+                return f"{script_name} invoked through unauthorized wrapper {orig_script!r}"
+        except OSError as exc:
+            return f"cannot verify script path {orig_script!r}: {exc}"
+        env_err = _check_hostile_env(allow_physical_shellopts=allow_physical_shellopts)
+        if env_err:
+            return env_err
+
+    if require_unconfined and (os.environ.get("FM_TASK_ID") or os.environ.get("FM_WRITE_CONFINEMENT")):
+        return f"{script_name} refuses confined worker environment"
+
+    script_real = Path(os.path.realpath(str(script_path)))
+    is_snap_name = bool(TRUSTED_SNAPSHOT_NAME_RE.fullmatch(script_real.name))
+    home_cand = None
+    if home_hint:
+        home_cand = Path(os.path.realpath(str(home_hint)))
+    elif os.environ.get("FM_HOME", "").strip():
+        home_cand = Path(os.path.realpath(os.environ["FM_HOME"].strip()))
+    elif state_dir_hint:
+        home_cand = Path(os.path.realpath(str(state_dir_hint))).parent
+
+    candidate_primary = None
+    if home_cand is not None and (home_cand / "bin").is_dir():
+        try:
+            h_info = _resolve_git_dirs_pure(home_cand)
+            if not h_info["is_linked"]:
+                candidate_primary = h_info["primary_top"]
+        except (OSError, ObjectIntegrityError):
+            candidate_primary = None
+    if candidate_primary is None:
+        for probe_dir in (script_real.parent, repo_dir_hint):
+            if not probe_dir:
+                continue
+            try:
+                s_info = _resolve_git_dirs_pure(probe_dir)
+                if (s_info["primary_top"] / "bin" / script_name).is_file():
+                    candidate_primary = s_info["primary_top"]
+                    break
+            except (OSError, ObjectIntegrityError):
+                continue
+
+    if is_snap_name and candidate_primary is None:
+        return f"trusted snapshot {script_real} must reside inside a Firstmate repository hooks directory"
+
+    if candidate_primary is not None and _is_primary_v2_deployed(candidate_primary):
+        try:
+            p_info = _resolve_git_dirs_pure(candidate_primary)
+            _, head_blob, head_sha = _read_verified_primary_blob(candidate_primary, f"bin/{script_name}")
+        except (OSError, ObjectIntegrityError) as exc:
+            return f"cannot authenticate primary HEAD for bin/{script_name}: {exc}"
+        anchored = Path(os.path.realpath(str(candidate_primary / "bin" / script_name)))
+        if script_real == anchored:
+            if script_name == "fm-guard-readiness.py":
+                try:
+                    read_bundled_engine_from_primary(candidate_primary, repo_info=p_info, check_disk=True)
+                except (OSError, ObjectIntegrityError) as exc:
+                    return f"anchored {anchored} verification failed: {exc}"
+                return None
+            try:
+                disk_bytes, st = _read_no_follow_bytes(anchored)
+            except OSError as exc:
+                return f"cannot read anchored {anchored}: {exc}"
+            if st.st_nlink != 1 or (st.st_mode & 0o022) != 0:
+                return f"anchored {anchored} has unsafe links or permissions"
+            if hashlib.sha256(disk_bytes).hexdigest() != head_sha:
+                return f"anchored {anchored} is dirty relative to primary HEAD"
+            return None
+        if allow_hook_snapshot and script_name == "fm-guard-readiness.py":
+            try:
+                _, expected_snap_sha = read_bundled_engine_from_primary(candidate_primary, repo_info=p_info, check_disk=False)
+            except (OSError, ObjectIntegrityError) as exc:
+                return f"cannot authenticate primary HEAD engine bundle: {exc}"
+            allowed_hooks_dirs = {Path(os.path.realpath(str(p_info["common_dir"] / "hooks")))}
+            if repo_dir_hint:
+                try:
+                    r_info = _resolve_git_dirs_pure(repo_dir_hint)
+                    allowed_hooks_dirs.add(Path(os.path.realpath(str(r_info["common_dir"] / "hooks"))))
+                except (OSError, ObjectIntegrityError):
+                    pass
+            m = TRUSTED_SNAPSHOT_NAME_RE.fullmatch(script_real.name)
+            if m and script_real.parent in allowed_hooks_dirs:
+                try:
+                    snap_bytes, st = _read_no_follow_bytes(script_real)
+                except OSError as exc:
+                    return f"cannot read trusted snapshot {script_real}: {exc}"
+                if st.st_nlink != 1 or (st.st_mode & 0o777) != 0o444:
+                    return f"trusted snapshot {script_real} must be single-link mode 0444 (got {oct(st.st_mode & 0o777)})"
+                snap_sha = hashlib.sha256(snap_bytes).hexdigest()
+                if snap_sha != m.group(1) or snap_sha != expected_snap_sha:
+                    return f"trusted snapshot {script_real} is stale or tampered relative to primary HEAD"
+                return None
+        return f"unanchored {script_name} caller {script_real} outside primary checkout {candidate_primary}"
+    if is_snap_name:
+        m = TRUSTED_SNAPSHOT_NAME_RE.fullmatch(script_real.name)
+        allowed_hooks_dirs = set()
+        for probe_dir in (script_real.parent, repo_dir_hint):
+            if not probe_dir:
+                continue
+            try:
+                r_info = _resolve_git_dirs_pure(probe_dir)
+                allowed_hooks_dirs.add(Path(os.path.realpath(str(r_info["common_dir"] / "hooks"))))
+            except (OSError, ObjectIntegrityError):
+                continue
+        if not (m and script_real.parent in allowed_hooks_dirs):
+            return f"trusted snapshot {script_real} must reside inside a repository hooks directory"
+        try:
+            snap_bytes, st = _read_no_follow_bytes(script_real)
+        except OSError as exc:
+            return f"cannot read trusted snapshot {script_real}: {exc}"
+        if st.st_nlink != 1 or (st.st_mode & 0o777) != 0o444:
+            return f"trusted snapshot {script_real} must be single-link mode 0444 (got {oct(st.st_mode & 0o777)})"
+        if hashlib.sha256(snap_bytes).hexdigest() != m.group(1):
+            return f"trusted snapshot {script_real} SHA-256 mismatch"
+    return None
+
+
+def resolve_trusted_readiness_engine(repo_dir, primary_top=None, *, return_verified=False):
+    _load_extended_stdlib()
+    if primary_top is None:
+        info = _resolve_git_dirs_pure(repo_dir)
+        primary_top = info["primary_top"]
+    else:
+        primary_top = Path(os.path.realpath(str(primary_top)))
+        info = _resolve_git_dirs_pure(primary_top)
+    p_info = info if not info["is_linked"] else _resolve_git_dirs_pure(primary_top)
+    try:
+        _, blob, _ = _read_verified_primary_blobs(
+            primary_top, ("bin/fm-guard-readiness.py",), repo_info=p_info
+        )["bin/fm-guard-readiness.py"]
+        _, bundled_sha = read_bundled_engine_from_primary(
+            primary_top, integrity_checked=True, repo_info=p_info, check_disk=False
+        )
+    except (OSError, ObjectIntegrityError):
+        res = Path(__file__).resolve()
+        return (res, False) if return_verified else res
+    if _blob_is_v2_engine(blob):
+        same_primary = not info["is_linked"]
+        snap = info["common_dir"] / "hooks" / f"fm-guard-readiness.{bundled_sha}.trusted.py"
+        if os.path.lexists(str(snap)):
+            try:
+                raw, st = _read_no_follow_bytes(snap)
+                if st.st_nlink == 1 and (st.st_mode & 0o777) == 0o444 and hashlib.sha256(raw).hexdigest() == bundled_sha:
+                    return (snap, same_primary) if return_verified else snap
+            except OSError:
+                pass
+        anchored = primary_top / "bin" / "fm-guard-readiness.py"
+        try:
+            read_bundled_engine_from_primary(primary_top, integrity_checked=True, repo_info=p_info, check_disk=True)
+        except (OSError, ObjectIntegrityError) as exc:
+            raise ObjectIntegrityError(f"primary readiness engine {anchored} is dirty or tampered: {exc}") from exc
+        return (anchored, same_primary) if return_verified else anchored
+    res = Path(__file__).resolve()
+    return (res, False) if return_verified else res
+
+
+def _build_all_stdlib_lower():
+    global _ALL_STDLIB_CACHE
+    if _ALL_STDLIB_CACHE is not None:
+        return _ALL_STDLIB_CACHE
+    ver_err = check_min_python_version()
+    if ver_err:
+        raise RuntimeError(ver_err)
+    names = {m.lower() for m in sys.builtin_module_names}
+    names.update(m.lower() for m in getattr(sys, "stdlib_module_names", ()))
+    names.update(FROZEN_STDLIB_39_TO_314)
+    scanned = set()
+    dirs = []
+    for key in ("stdlib", "platstdlib"):
+        d = sysconfig.get_path(key)
+        if d:
+            dirs.append(d)
+    plat = sysconfig.get_path("platstdlib")
+    if plat:
+        dirs.append(os.path.join(plat, "lib-dynload"))
+    for d in dict.fromkeys(dirs):
+        if not os.path.isdir(d):
+            raise RuntimeError(f"stdlib directory missing: {d}")
+        err = _check_trusted_sys_or_xcode_path(os.path.realpath(d))
+        if err:
+            raise RuntimeError(f"unsafe stdlib directory {d}: {err}")
+        for entry in os.listdir(d):
+            if entry.startswith(".") or entry == "__pycache__":
+                continue
+            full = os.path.join(d, entry)
+            if os.path.isdir(full):
+                scanned.add(entry.lower())
+            elif entry.endswith(".py"):
+                scanned.add(entry[:-3].lower())
+            elif ".so" in entry:
+                scanned.add(entry.split(".", 1)[0].lower())
+    if len(scanned) < 100:
+        raise RuntimeError(f"stdlib directory scan returned too few modules ({len(scanned)})")
+    names.update(scanned)
+    _ALL_STDLIB_CACHE = frozenset(names)
+    return _ALL_STDLIB_CACHE
+
+
+_POLICY_MODULE = []
+
+
+def _resolve_fm_bin_dir(filename="fm-review-record.py", required_siblings=()):
+    def _has_all(d):
+        return (d / filename).is_file() and all((d / sib).is_file() for sib in required_siblings)
+
+    if _has_all(BIN):
+        return BIN
+    cands = []
+    for env_key in ("FM_PREPUSH_PRIMARY_TOP", "FM_ROOT_OVERRIDE", "FM_HOME"):
+        val = (os.environ.get(env_key) or "").strip()
+        if val:
+            cands.append(Path(val) / "bin")
+    try:
+        b_info = _resolve_git_dirs_pure(BIN)
+        cands.append(b_info["primary_top"] / "bin")
+    except (OSError, ObjectIntegrityError):
+        pass
+    for c in cands:
+        if _has_all(c):
+            return c
+    if (BIN / filename).is_file():
+        return BIN
+    for c in cands:
+        if (c / filename).is_file():
+            return c
+    return BIN
+
+
+def load_policy_module():
+    _load_extended_stdlib()
+    if not _POLICY_MODULE:
+        bdir = _resolve_fm_bin_dir("fm_review_policy.py")
+        p_file = bdir / "fm_review_policy.py"
+        if p_file.is_file():
+            spec = importlib.util.spec_from_file_location("fm_review_policy_gr", p_file)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            _POLICY_MODULE.append(module)
+    return _POLICY_MODULE[0] if _POLICY_MODULE else None
+
+
 def load_record_module():
     _load_extended_stdlib()
     if not _RECORD_MODULE:
-        spec = importlib.util.spec_from_file_location("fm_review_record", BIN / "fm-review-record.py")
+        bdir = _resolve_fm_bin_dir("fm-review-record.py", required_siblings=("fm_review_policy.py", "fm_dod_store.py", "fm_slack.py"))
+        spec = importlib.util.spec_from_file_location("fm_review_record", bdir / "fm-review-record.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         _RECORD_MODULE.append(module)
     return _RECORD_MODULE[0]
 
 
+_BUILTIN_FAMILIES = {
+    "anthropic": "anthropic", "claude": "anthropic",
+    "opus": "anthropic", "sonnet": "anthropic", "haiku": "anthropic",
+    "openai": "openai", "gpt": "openai", "chatgpt": "openai", "codex": "openai",
+    "google": "google", "gemini": "google", "gemma": "google",
+    "deepseek": "deepseek", "xai": "xai", "grok": "xai",
+    "moonshot": "moonshot", "kimi": "moonshot", "meta": "meta", "llama": "meta",
+    "glm": "zhipu",
+}
+_BUILTIN_PROVIDER_FAMILIES = {
+    **{fam: fam for fam in set(_BUILTIN_FAMILIES.values())},
+    "zai": "zhipu", "z-ai": "zhipu", "zhipuai": "zhipu",
+}
+
+
+def _builtin_served_name(model, provider=None):
+    if model == "<synthetic>":
+        return ""
+    if not isinstance(model, str) or not model.strip() or not (provider is None or (isinstance(provider, str) and provider.strip())):
+        return None
+    return f"{provider}/{model}" if provider else model
+
+
+def _builtin_derive_model_family(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[^\s\x00]+", value) or not value.isascii():
+        return "unknown"
+    segments = value.casefold().split("/")
+    prefixes = [re.match(r"[a-z]*", seg).group(0) for seg in segments]
+    if any(_BUILTIN_FAMILIES.get(nm) == "zhipu" or _BUILTIN_PROVIDER_FAMILIES.get(nm) == "zhipu" for nm in (*segments, *prefixes)):
+        tail = segments[-1]
+        if _BUILTIN_FAMILIES.get(re.match(r"([a-z]*)", tail).group(1)) != "zhipu" or not re.fullmatch(r"[a-z0-9]+(?:[._:-][a-z0-9]+)*", tail):
+            return "unknown"
+    tail = segments[-1]
+    match = re.match(r"([a-z]*)(\d*)", tail)
+    if match.group(1) == "o" and match.group(2):
+        return "openai"
+    return _BUILTIN_FAMILIES.get(match.group(1), "unknown")
+
+
 def load_runner_module():
     _load_extended_stdlib()
     if not _RUNNER_MODULE:
-        spec = importlib.util.spec_from_file_location("fm_review_runner", BIN / "fm-review-runner.py")
+        bdir = _resolve_fm_bin_dir("fm-review-runner.py")
+        r_file = bdir / "fm-review-runner.py"
+        if not r_file.is_file():
+            return None
+        spec = importlib.util.spec_from_file_location("fm_review_runner", r_file)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         _RUNNER_MODULE.append(module)
@@ -128,7 +992,16 @@ def load_runner_module():
 
 
 def derive_model_family(model_id):
-    mod = load_record_module()
+    pol = load_policy_module()
+    if pol is not None:
+        try:
+            return pol.derive_model_family(model_id, "model")
+        except Exception:
+            return "unknown"
+    try:
+        mod = load_record_module()
+    except Exception:
+        return _builtin_derive_model_family(model_id)
     try:
         return mod.model(model_id, "model")
     except Exception:
@@ -136,35 +1009,33 @@ def derive_model_family(model_id):
 
 
 def clean_git_env():
-    strip_exact = {
-        "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
-        "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_CONFIG_GLOBAL",
-        "GIT_CONFIG_SYSTEM",
-    }
-    env = {
-        k: v for k, v in os.environ.items()
-        if k not in strip_exact and not k.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))
-    }
-    env["GIT_NO_REPLACE_OBJECTS"] = "1"
-    env["GIT_GRAFT_FILE"] = os.devnull
-    return env
+    return _scrubbed_exec_env({
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_SYSTEM": os.devnull,
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_NO_REPLACE_OBJECTS": "1",
+        "GIT_GRAFT_FILE": os.devnull,
+    })
 
 
 def git_run(repo_dir, *args):
     _load_extended_stdlib()
-    return subprocess.run(
-        ["git", "-C", str(repo_dir), *args],
-        capture_output=True, text=True, check=False, env=clean_git_env(),
-    )
+    try:
+        wt_cmds = {"status", "ls-files"}
+        need_wt = bool(args and args[0] in wt_cmds)
+        return _isolated_git_run(repo_dir, *args, work_tree=need_wt, index_file=need_wt, text=True)
+    except (OSError, ObjectIntegrityError):
+        return subprocess.CompletedProcess(args=["/usr/bin/git", *args], returncode=128, stdout="", stderr="isolated git failed")
 
 
 def git_run_bytes(repo_dir, *args):
     _load_extended_stdlib()
-    return subprocess.run(
-        ["git", "-C", str(repo_dir), *args],
-        capture_output=True, check=False, env=clean_git_env(),
-    )
+    try:
+        wt_cmds = {"status", "ls-files"}
+        need_wt = bool(args and args[0] in wt_cmds)
+        return _isolated_git_run(repo_dir, *args, work_tree=need_wt, index_file=need_wt, text=False)
+    except (OSError, ObjectIntegrityError):
+        return subprocess.CompletedProcess(args=["/usr/bin/git", *args], returncode=128, stdout=b"", stderr=b"isolated git failed")
 
 
 def read_regular_file_stat(path):
@@ -391,28 +1262,26 @@ def normalize_repo_path(raw_path):
     return p.lower()
 
 
-def _iter_repo_tree(repo_dir, ref):
-    res = git_run_bytes(repo_dir, "ls-tree", "-r", "-z", ref)
-    if res.returncode != 0:
-        err = res.stderr.decode("utf-8", errors="replace").strip()
-        return None, f"git ls-tree failed for {ref}: {err or f'exit {res.returncode}'}"
-    tree = {}
-    for entry in res.stdout.split(b"\x00"):
-        if not entry:
-            continue
-        head_part, sep, raw_path_b = entry.partition(b"\t")
-        if not sep:
-            return None, f"malformed ls-tree entry at {ref}"
-        parts = head_part.decode("ascii", errors="replace").split(" ")
-        if len(parts) != 3:
-            return None, f"malformed ls-tree metadata at {ref}"
-        mode, obj_type, oid = parts
-        raw_path = raw_path_b.decode("utf-8", errors="surrogateescape")
-        tree[normalize_repo_path(raw_path)] = (mode, obj_type, oid, raw_path)
-    return tree, None
+def _iter_repo_tree(repo_dir, ref, store=None):
+    _load_extended_stdlib()
+    try:
+        info = store.repo_info if store is not None else _resolve_git_dirs_pure(repo_dir)
+        vstore = store if store is not None else _VerifiedObjectStore(info)
+        res = _isolated_git_run(repo_dir, "rev-parse", "--verify", f"{ref}^{{commit}}", repo_info=info)
+        if res.returncode != 0 or not COMMIT_SHA_RE.match(res.stdout.strip()):
+            tr = _isolated_git_run(repo_dir, "rev-parse", "--verify", f"{ref}^{{tree}}", repo_info=info)
+            if tr.returncode != 0 or not COMMIT_SHA_RE.match(tr.stdout.strip()):
+                return None, f"git rev-parse failed for {ref}: {res.stderr.strip() or f'exit {res.returncode}'}"
+            tree_oid = tr.stdout.strip().lower()
+        else:
+            tree_oid, _, _ = vstore.read_commit(res.stdout.strip().lower())
+        files, _ = vstore.walk_tree_closure(tree_oid, max_entries=MAX_REPO_TREE_ENTRIES, materialize_blobs=False)
+        return files, None
+    except (OSError, ObjectIntegrityError) as exc:
+        return None, str(exc)
 
 
-def _read_blob_from_entry(repo_dir, ref, entry):
+def _read_blob_from_entry(repo_dir, ref, entry, store=None):
     if entry is None:
         return None, None
     mode, obj_type, oid, orig_path = entry
@@ -420,30 +1289,25 @@ def _read_blob_from_entry(repo_dir, ref, entry):
         return None, f"{ref}:{orig_path} is a symlink (mode 120000)"
     if obj_type != "blob":
         return None, f"{ref}:{orig_path} is not a blob (type={obj_type})"
-    cat = git_run_bytes(repo_dir, "cat-file", "blob", oid)
-    if cat.returncode != 0:
-        err = cat.stderr.decode("utf-8", errors="replace").strip()
-        return None, f"git cat-file blob failed for {ref}:{orig_path} ({oid}): {err or f'exit {cat.returncode}'}"
-    return cat.stdout, None
+    try:
+        vstore = store if store is not None else _VerifiedObjectStore(_resolve_git_dirs_pure(repo_dir))
+        otype, data = vstore.get(oid)
+        if otype != "blob":
+            return None, f"{ref}:{orig_path} ({oid}) is not a blob (got {otype})"
+        return data, None
+    except (OSError, ObjectIntegrityError) as exc:
+        return None, f"git object verification failed for {ref}:{orig_path} ({oid}): {exc}"
 
 
-def _read_git_path_strict(repo_dir, ref, rel_path):
-    res = git_run_bytes(repo_dir, "ls-tree", "-z", ref, "--", rel_path)
-    if res.returncode != 0:
-        err = res.stderr.decode("utf-8", errors="replace").strip()
-        return False, None, f"git ls-tree failed on {ref}:{rel_path}: {err or f'exit {res.returncode}'}"
-    if not res.stdout:
+def _read_git_path_strict(repo_dir, ref, rel_path, store=None):
+    tree, err = _iter_repo_tree(repo_dir, ref, store=store)
+    if err:
+        return False, None, f"cannot inspect {ref}:{rel_path}: {err}"
+    entry = tree.get(normalize_repo_path(rel_path))
+    if entry is None:
         return False, None, None
-    first = next((item for item in res.stdout.split(b"\x00") if item), None)
-    if not first or b"\t" not in first:
-        return True, None, f"malformed ls-tree output on {ref}:{rel_path}"
-    meta_b, _, orig_b = first.partition(b"\t")
-    parts = meta_b.decode("ascii", errors="replace").split(" ")
-    if len(parts) != 3:
-        return True, None, f"malformed ls-tree entry on {ref}:{rel_path}"
-    mode, obj_type, oid = parts
-    raw_bytes, err = _read_blob_from_entry(repo_dir, ref, (mode, obj_type, oid, orig_b.decode("utf-8", errors="replace")))
-    return True, raw_bytes, err
+    raw_bytes, berr = _read_blob_from_entry(repo_dir, ref, entry, store=store)
+    return True, raw_bytes, berr
 
 
 def _is_strict_guard_entry(entry):
@@ -457,6 +1321,8 @@ def _is_strict_guard_entry(entry):
 
 
 def _is_dynamic_row1_guard(entry):
+    if not isinstance(entry, dict):
+        return False
     if _is_strict_guard_entry(entry):
         return True
     dec = entry.get("decision")
@@ -484,8 +1350,7 @@ def parse_scope_token(raw_scope):
     return parse_row_scope_token(raw_scope, "guard_design_scope", VALID_SCOPES)
 
 
-def registry_has_strict_diff(repo_dir, merge_base, head):
-    """True when merge_base..head adds or deletes an irreversible or tier-A guard in docs/guards/registry.json, or changes a non-routine contract field on one."""
+def registry_has_strict_diff(repo_dir, merge_base, head, store=None):
     _load_extended_stdlib()
     diff = git_run_bytes(repo_dir, "diff", "--name-only", "-z", "--no-renames", merge_base, head, "--", "docs/guards/registry.json")
     if diff.returncode != 0:
@@ -493,7 +1358,7 @@ def registry_has_strict_diff(repo_dir, merge_base, head):
     if not diff.stdout:
         return False, None
     base_guards = {}
-    base_found, base_raw, base_err = _read_git_path_strict(repo_dir, merge_base, "docs/guards/registry.json")
+    base_found, base_raw, base_err = _read_git_path_strict(repo_dir, merge_base, "docs/guards/registry.json", store=store)
     if base_err:
         return True, f"base docs/guards/registry.json at merge-base unreadable: {base_err}"
     if base_found:
@@ -507,11 +1372,11 @@ def registry_has_strict_diff(repo_dir, merge_base, head):
                 return True, "base docs/guards/registry.json at merge-base could not be parsed as strict JSON"
         except (ValueError, UnicodeError, TypeError, AttributeError):
             return True, "base docs/guards/registry.json at merge-base could not be parsed as strict JSON"
-    head_found, head_raw, head_err = _read_git_path_strict(repo_dir, head, "docs/guards/registry.json")
+    head_found, head_raw, head_err = _read_git_path_strict(repo_dir, head, "docs/guards/registry.json", store=store)
     if head_err:
         return True, f"modified docs/guards/registry.json at head unreadable: {head_err}"
     if not head_found:
-        if any(_is_strict_guard_entry(bentry) for bentry in base_guards.values()):
+        if any(_is_dynamic_row1_guard(bentry) for bentry in base_guards.values()):
             return True, None
         return False, None
     try:
@@ -545,172 +1410,355 @@ def registry_has_strict_diff(repo_dir, merge_base, head):
             return True, f"modified docs/guards/registry.json guard {gid!r} has missing or invalid tier classification {tier_raw!r}"
         if _guard_contract(base_entry) == _guard_contract(entry):
             continue
-        if _is_strict_guard_entry(entry) or _is_strict_guard_entry(base_entry):
+        if _is_dynamic_row1_guard(entry) or _is_dynamic_row1_guard(base_entry):
             strict_found = True
     for gid, bentry in base_guards.items():
-        if gid not in head_guards and _is_strict_guard_entry(bentry):
+        if gid not in head_guards and _is_dynamic_row1_guard(bentry):
             strict_found = True
     return strict_found, None
 
 
-def _is_hook_manifest_path(norm_path):
-    if norm_path in HOOK_MANIFEST_EXACT:
-        return True
-    return any(p.match(norm_path) for p in HOOK_MANIFEST_RE)
+_load_gr_slice("fm_gr_yaml.py")
 
+_load_gr_slice("fm_gr_graph_scan.py")
 
-def _strip_script_comments(text, parent_norm):
-    """Drop comment-only lines so prose references (for example `# ... bin/fm-spawn.sh`) do not pollute helper discovery."""
-    low = parent_norm.lower()
-    if low.endswith((".sh", ".bash", ".py", ".yaml", ".yml", ".toml", ".conf")):
-        return "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
-    if low.endswith((".mjs", ".js", ".ts")):
-        return "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("//"))
-    return text
-
-
-def _extract_script_tokens(text, parent_norm):
-    """Extract repo-relative script or helper paths referenced in a manifest or wrapper script."""
-    _load_extended_stdlib()
-    text = _strip_script_comments(text, parent_norm)
+def _extract_enforcement_plane_paths(blob_bytes):
     out = set()
-    parent_dir = str(PurePosixPath(parent_norm).parent)
-    for m in re.finditer(r"(?:\$\{?(?:ROOT|FM_ROOT|SCRIPT_DIR|BIN|FM_HOME|CLAUDE_PROJECT_DIR)[^/\"'\s]*\}?/)?(bin/[A-Za-z0-9_.-]+\.(?:sh|py|mjs|js|ts|pl))", text):
-        out.add(normalize_repo_path(m.group(1)))
-    for m in re.finditer(r"(?:\$\{?(?:SCRIPT_DIR|BIN)\}?|dirname[^)]*\))[)\"'\s]*/([A-Za-z0-9_.-]+\.(?:sh|py|mjs|js|ts|pl))", text):
-        cand = f"{parent_dir}/{m.group(1)}" if parent_dir != "." else m.group(1)
-        out.add(normalize_repo_path(cand))
-    for m in re.finditer(r"(?:^|[\s\"'=(])(\.(?:/|\.\./)[A-Za-z0-9_./-]+\.(?:sh|py|mjs|js|ts|pl))", text):
-        joined = str(PurePosixPath(parent_dir).joinpath(m.group(1))) if parent_dir != "." else m.group(1)
-        parts = []
-        for seg in joined.split("/"):
-            if seg in ("", "."):
-                continue
-            if seg == ".." and parts:
-                parts.pop()
-            elif seg != "..":
-                parts.append(seg)
-        if parts:
-            out.add(normalize_repo_path("/".join(parts)))
-    for m in re.finditer(r"(?:^|[\s\"'=(])([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+\.(?:sh|py|mjs|js|ts|pl))", text):
-        cand = normalize_repo_path(m.group(1))
-        if not cand.startswith("tests/"):
-            out.add(cand)
+    try:
+        ptree = ast.parse(blob_bytes.decode("utf-8"))
+    except (SyntaxError, UnicodeError):
+        return out
+    for node in ast.walk(ptree):
+        if isinstance(node, ast.Assign):
+            if any(isinstance(t, ast.Name) and t.id == "FM_PROTECTED_FILES" for t in node.targets):
+                for sub in ast.walk(node.value):
+                    if isinstance(sub, ast.Constant) and isinstance(sub.value, str) and "/" in sub.value:
+                        out.add(normalize_repo_path(sub.value))
     return out
 
 
-def _collect_json_strings(obj, out):
-    if isinstance(obj, str):
-        out.append(obj)
-    elif isinstance(obj, list):
-        for item in obj:
-            _collect_json_strings(item, out)
-    elif isinstance(obj, dict):
-        for v in obj.values():
-            _collect_json_strings(v, out)
+EXECUTABLE_SCRIPT_EXTS = (".sh", ".bash", ".py", ".mjs", ".js", ".ts", ".pl")
 
 
-def _expand_one_hop_helpers(repo_dir, ref, tree, seed_paths):
-    expanded = set(seed_paths)
-    for norm_p in sorted(seed_paths):
-        entry = tree.get(norm_p)
-        if entry is None:
+def _resolve_inrepo_symlink(parent_norm, target_bytes, tree):
+    try:
+        raw_t = target_bytes.decode("utf-8")
+    except UnicodeError:
+        return None
+    if not raw_t or raw_t.startswith("/") or "\x00" in raw_t:
+        return None
+    parent_dir = str(PurePosixPath(parent_norm).parent)
+    joined = f"{parent_dir}/{raw_t}" if parent_dir not in ("", ".") else raw_t
+    parts = []
+    for seg in joined.replace("\\", "/").split("/"):
+        if seg in ("", "."):
             continue
-        blob, err = _read_blob_from_entry(repo_dir, ref, entry)
-        if err:
-            return None, err
-        text = blob.decode("utf-8", errors="replace")
-        for tok in _extract_script_tokens(text, norm_p):
-            if tok in tree or tok.startswith("bin/"):
-                expanded.add(tok)
+        if seg == "..":
+            if not parts:
+                return None
+            parts.pop()
+        else:
+            parts.append(seg)
+    resolved = normalize_repo_path("/".join(parts))
+    entry = tree.get(resolved)
+    if entry is None or entry[0] == "120000" or entry[1] != "blob":
+        return None
+    return resolved
+
+
+def _expand_transitive_helpers(repo_dir, ref, tree, store, seed_paths, eval_gens_in=(), strict_seeds=(), changed_paths=(), analysis_cache=None, stop_at=()):
+    expanded = set(seed_paths)
+    strict_set = set(strict_seeds)
+    changed_set = set(changed_paths)
+    stop_set = set(stop_at)
+    cache = {} if analysis_cache is None else analysis_cache
+    frontier = list(sorted(seed_paths))
+    visited = set()
+    eval_gens = set(eval_gens_in)
+    while frontier:
+        to_fetch = []
+        active = []
+        for norm_p in frontier:
+            if norm_p in visited:
+                continue
+            visited.add(norm_p)
+            if not norm_p.endswith(EXECUTABLE_SCRIPT_EXTS):
+                continue
+            if norm_p in stop_set:
+                continue
+            if norm_p in TEST_CATALOG_FILES and norm_p != "ci/pr-gate.py":
+                continue
+            entry = tree.get(norm_p)
+            if entry is None:
+                continue
+            if entry[0] == "120000":
+                if norm_p in changed_set or not norm_p.startswith(".pi/extensions/"):
+                    return None, f"{ref}:{entry[3]} is a symlink (mode 120000)"
+                _, link_target = store.get(entry[2])
+                resolved = _resolve_inrepo_symlink(norm_p, link_target, tree)
+                if not resolved:
+                    return None, f"{ref}:{entry[3]} is an unsafe or dangling symlink (mode 120000)"
+                expanded.add(resolved)
+                if resolved not in visited:
+                    frontier.append(resolved)
+                continue
+            if entry[1] != "blob":
+                continue
+            to_fetch.append(entry[2])
+            active.append((norm_p, entry))
+        if to_fetch:
+            try:
+                store.fetch_batch(to_fetch)
+            except (OSError, ObjectIntegrityError) as exc:
+                return None, str(exc)
+        next_frontier = []
+        for norm_p, entry in active:
+            is_strict = (
+                (norm_p in strict_set)
+                and not norm_p.startswith(("bin/fm-", "bin/fm_", "bin/backends/", "tests/fm-", "ci/tests/", "skills/"))
+                and norm_p not in TEST_CATALOG_FILES
+            )
+            cache_key = (norm_p, is_strict, norm_p in eval_gens)
+            if cache_key in cache:
+                targets, new_ev_gens, aerr = cache[cache_key]
+            else:
+                blob, err = _read_blob_from_entry(repo_dir, ref, entry, store=store)
+                if err:
+                    return None, err
+                if b"\x00" in blob:
+                    return None, f"{ref}:{norm_p} contains NUL byte"
+                try:
+                    text = blob.decode("utf-8")
+                except UnicodeError as exc:
+                    return None, f"{ref}:{norm_p} is not valid UTF-8: {exc}"
+                if norm_p in eval_gens:
+                    ev_err = _check_eval_generator_source(text, norm_p)
+                    if ev_err:
+                        return None, ev_err
+                targets, new_ev_gens, aerr = _analyze_script_body(text, norm_p, tree, store, ref, strict_dynamic=is_strict)
+                cache[cache_key] = (targets, new_ev_gens, aerr)
+            if aerr:
+                return None, aerr
+            eval_gens.update(new_ev_gens)
+            for tok in sorted(targets):
+                if tok in tree or tok.startswith("bin/"):
+                    if tok not in expanded:
+                        expanded.add(tok)
+                    if is_strict:
+                        strict_set.add(tok)
+                    if tok not in visited:
+                        next_frontier.append(tok)
+        frontier = next_frontier
     return expanded, None
 
 
-def _dynamic_inventory_at_ref(repo_dir, ref):
+def _dynamic_inventory_at_ref(repo_dir, ref, store=None, preloaded_tree=None, changed_paths=()):
     _load_extended_stdlib()
-    tree, err = _iter_repo_tree(repo_dir, ref)
-    if err:
-        return None, None, err
-    row1, row3 = set(), set()
-    reg_entry = tree.get("docs/guards/registry.json")
-    if reg_entry is not None:
-        raw, rerr = _read_blob_from_entry(repo_dir, ref, reg_entry)
-        if rerr:
-            return None, None, rerr
-        try:
-            reg = strict_json_loads(raw.decode("utf-8"))
-        except (ValueError, UnicodeError) as exc:
-            return None, None, f"{ref}:docs/guards/registry.json invalid JSON: {exc}"
-        if not isinstance(reg, dict) or not isinstance(reg.get("guards"), list):
-            return None, None, f"{ref}:docs/guards/registry.json missing guards list"
-        for entry in reg["guards"]:
-            if not isinstance(entry, dict) or not _is_dynamic_row1_guard(entry):
-                continue
-            owner = entry.get("owner")
-            if isinstance(owner, str):
-                for part in owner.split(","):
-                    tok = normalize_repo_path(part.strip())
-                    if tok:
-                        row1.add(tok)
-            for key in ("sites", "emitters"):
-                items = entry.get(key)
-                if isinstance(items, list):
-                    for item in items:
-                        fp = item.get("file") if isinstance(item, dict) else (item if isinstance(item, str) else None)
-                        if isinstance(fp, str) and fp.strip():
-                            row1.add(normalize_repo_path(fp.strip()))
-    for norm_m, m_entry in tree.items():
-        if not _is_hook_manifest_path(norm_m):
-            continue
-        m_raw, merr = _read_blob_from_entry(repo_dir, ref, m_entry)
-        if merr:
-            return None, None, merr
-        m_text = m_raw.decode("utf-8", errors="replace")
-        if norm_m.endswith(".json"):
-            try:
-                parsed = strict_json_loads(m_text)
-            except (ValueError, UnicodeError) as exc:
-                return None, None, f"{ref}:{norm_m} invalid JSON: {exc}"
-            strings = []
-            _collect_json_strings(parsed, strings)
-            for s in strings:
-                row3.update(_extract_script_tokens(s, norm_m))
+    owns_store = store is None
+    try:
+        info = store.repo_info if store is not None else _resolve_git_dirs_pure(repo_dir)
+        vstore = store if store is not None else _VerifiedObjectStore(info)
+    except (OSError, ObjectIntegrityError) as exc:
+        return None, None, None, str(exc)
+    try:
+        if preloaded_tree is not None:
+            tree, err = preloaded_tree, None
         else:
-            row3.update(_extract_script_tokens(m_text, norm_m))
-    row1, err1 = _expand_one_hop_helpers(repo_dir, ref, tree, row1)
-    if err1:
-        return None, None, err1
-    row3, err3 = _expand_one_hop_helpers(repo_dir, ref, tree, row3)
-    if err3:
-        return None, None, err3
-    return row1, row3, None
+            tree, err = _iter_repo_tree(repo_dir, ref, store=vstore)
+        if err:
+            return None, None, None, err
+        row1, row2, row3 = set(), set(), set()
+        wf_strict_seeds = set()
+        eval_gens = set()
+
+        pre_oids = []
+        for k, entry in tree.items():
+            if entry[1] != "blob" or entry[0] == "120000":
+                continue
+            if (
+                k in ("docs/guards/registry.json", "docs/defaults/registry.json", ".agents/skills/agent-skill-trigger-index/triggers.json", "bin/fm-enforcement-plane.py")
+                or re.match(r"^\.github/workflows/[^/]+\.ya?ml$", k)
+                or k.endswith(("/action.yml", "/action.yaml"))
+                or _is_hook_manifest_path(k)
+                or re.search(r"(^|/)(eval-plan\.json|check_evidence\.py)$", k)
+                or re.match(r"^docs/cold-verifier-backtest-.*\.json$", k)
+            ):
+                pre_oids.append(entry[2])
+        if pre_oids:
+            try:
+                vstore.fetch_batch(pre_oids)
+            except (OSError, ObjectIntegrityError) as exc:
+                return None, None, None, str(exc)
+
+        reg_entry = tree.get("docs/guards/registry.json")
+        if reg_entry is not None:
+            raw, rerr = _read_blob_from_entry(repo_dir, ref, reg_entry, store=vstore)
+            if rerr:
+                return None, None, None, rerr
+            try:
+                reg = strict_json_loads(raw.decode("utf-8"))
+            except (ValueError, UnicodeError) as exc:
+                return None, None, None, f"{ref}:docs/guards/registry.json invalid JSON: {exc}"
+            if not isinstance(reg, dict) or not isinstance(reg.get("guards"), list):
+                return None, None, None, f"{ref}:docs/guards/registry.json missing guards list"
+            for entry in reg["guards"]:
+                if not isinstance(entry, dict) or not _is_dynamic_row1_guard(entry):
+                    continue
+                owner = entry.get("owner")
+                if isinstance(owner, str):
+                    for part in owner.split(","):
+                        tok = normalize_repo_path(part.strip())
+                        if tok:
+                            row1.add(tok)
+                for key in ("sites", "emitters"):
+                    items = entry.get(key)
+                    if isinstance(items, list):
+                        for item in items:
+                            fp = item.get("file") if isinstance(item, dict) else (item if isinstance(item, str) else None)
+                            if isinstance(fp, str) and fp.strip():
+                                row1.add(normalize_repo_path(fp.strip()))
+
+        def_entry = tree.get("docs/defaults/registry.json")
+        if def_entry is not None:
+            raw, derr = _read_blob_from_entry(repo_dir, ref, def_entry, store=vstore)
+            if derr:
+                return None, None, None, derr
+            try:
+                dreg = strict_json_loads(raw.decode("utf-8"))
+            except (ValueError, UnicodeError) as exc:
+                return None, None, None, f"{ref}:docs/defaults/registry.json invalid JSON: {exc}"
+            if not isinstance(dreg, dict):
+                return None, None, None, f"{ref}:docs/defaults/registry.json root must be an object"
+            row1.add("docs/defaults/registry.json")
+            dstrings = []
+            _collect_json_strings(dreg, dstrings)
+            for s in dstrings:
+                for tok in _extract_script_tokens(s, "docs/defaults/registry.json", include_tests=True):
+                    if tok in tree:
+                        row1.add(tok)
+
+        trig_entry = tree.get(".agents/skills/agent-skill-trigger-index/triggers.json")
+        if trig_entry is not None:
+            raw, terr = _read_blob_from_entry(repo_dir, ref, trig_entry, store=vstore)
+            if terr:
+                return None, None, None, terr
+            try:
+                strict_json_loads(raw.decode("utf-8"))
+            except (ValueError, UnicodeError) as exc:
+                return None, None, None, f"{ref}:triggers.json invalid JSON: {exc}"
+            row1.add(".agents/skills/agent-skill-trigger-index/triggers.json")
+
+        ep_entry = tree.get("bin/fm-enforcement-plane.py")
+        if ep_entry is not None:
+            raw, eperr = _read_blob_from_entry(repo_dir, ref, ep_entry, store=vstore)
+            if eperr:
+                return None, None, None, eperr
+            row1.update(p for p in _extract_enforcement_plane_paths(raw) if p in tree)
+
+        visited_calls = set()
+        for norm_wf in sorted(tree):
+            if re.match(r"^\.github/workflows/[^/]+\.ya?ml$", norm_wf):
+                before_r1 = set(row1)
+                werr = _walk_workflow_or_action(repo_dir, ref, tree, vstore, norm_wf, {}, visited_calls, row1, row2, eval_gens)
+                if werr:
+                    return None, None, None, werr
+                wf_strict_seeds.update(row1 - before_r1)
+
+        for norm_p, entry in sorted(tree.items()):
+            if (
+                re.search(r"(^|/)(eval-plan\.json|check_evidence\.py)$", norm_p)
+                or re.match(r"^docs/cold-verifier-backtest-.*\.json$", norm_p)
+            ):
+                raw, eerr = _read_blob_from_entry(repo_dir, ref, entry, store=vstore)
+                if eerr:
+                    return None, None, None, eerr
+                row2.add(norm_p)
+                if norm_p.endswith(".json"):
+                    try:
+                        parsed = strict_json_loads(raw.decode("utf-8"))
+                    except (ValueError, UnicodeError) as exc:
+                        return None, None, None, f"{ref}:{norm_p} invalid JSON: {exc}"
+                    if norm_p.endswith("eval-plan.json"):
+                        estr = []
+                        _collect_json_strings(parsed, estr)
+                        for s in estr:
+                            for tok in _extract_script_tokens(s, norm_p, include_tests=True):
+                                if tok in tree:
+                                    row2.add(tok)
+
+        for norm_m, m_entry in sorted(tree.items()):
+            if not _is_hook_manifest_path(norm_m):
+                continue
+            m_raw, merr = _read_blob_from_entry(repo_dir, ref, m_entry, store=vstore)
+            if merr:
+                return None, None, None, merr
+            m_text = m_raw.decode("utf-8", errors="replace")
+            if norm_m.endswith(".json"):
+                try:
+                    parsed = strict_json_loads(m_text)
+                except (ValueError, UnicodeError) as exc:
+                    return None, None, None, f"{ref}:{norm_m} invalid JSON: {exc}"
+                strings = []
+                _collect_json_strings(parsed, strings)
+                for s in strings:
+                    row3.update(_extract_script_tokens(s, norm_m, include_tests=True))
+            elif norm_m.endswith((".yaml", ".yml")):
+                try:
+                    parsed = _parse_yaml_strict(m_text, f"{ref}:{norm_m}")
+                except YamlParseError as exc:
+                    return None, None, None, str(exc)
+                strings = []
+                _collect_json_strings(parsed, strings)
+                for s in strings:
+                    row3.update(_extract_script_tokens(s, norm_m, include_tests=True))
+            else:
+                row3.update(_extract_script_tokens(m_text, norm_m, include_tests=True))
+
+        analysis_cache = {}
+        row1, err1 = _expand_transitive_helpers(repo_dir, ref, tree, vstore, row1, eval_gens_in=eval_gens, strict_seeds=wf_strict_seeds, changed_paths=changed_paths, analysis_cache=analysis_cache)
+        if err1:
+            return None, None, None, err1
+        row2, err2 = _expand_transitive_helpers(repo_dir, ref, tree, vstore, row2, strict_seeds=row2, changed_paths=changed_paths, analysis_cache=analysis_cache)
+        if err2:
+            return None, None, None, err2
+        row3, err3 = _expand_transitive_helpers(repo_dir, ref, tree, vstore, row3, strict_seeds=row3, changed_paths=changed_paths, analysis_cache=analysis_cache, stop_at=ROW3_STOP_ENTRYPOINTS)
+        if err3:
+            return None, None, None, err3
+        return row1, row2, row3, None
+    finally:
+        if owns_store:
+            vstore.close()
 
 
 def _is_non_test_non_doc_path(norm_p):
-    if norm_p.startswith("tests/") or "/templates/" in f"/{norm_p}" or norm_p.startswith("templates/"):
+    if norm_p.startswith(("tests/", "ci/tests/")) or "/templates/" in f"/{norm_p}" or norm_p.startswith("templates/"):
         return False
     return not norm_p.endswith(".md")
 
 
 def _is_excluded_repo_path(norm_p):
-    return norm_p.startswith("tests/") or "/templates/" in f"/{norm_p}" or norm_p.startswith("templates/")
+    return norm_p.startswith(("tests/", "ci/tests/")) or "/templates/" in f"/{norm_p}" or norm_p.startswith("templates/")
 
 
-def _classify_single_path(norm_p, row1_dyn, row3_dyn, strict_reg_diff):
-    """Classify one normalized repo path into triggered design-gate rows."""
-    if norm_p.startswith("tests/") or "/templates/" in f"/{norm_p}" or norm_p.startswith("templates/"):
-        return set()
+def _classify_single_path(norm_p, row1_dyn, row3_dyn, strict_reg_diff, row2_dyn=_EMPTY_SET):
     rows = set()
-    # Row 1: guard-design
     if norm_p in row1_dyn:
         rows.add("guard")
-    elif norm_p == "docs/guards/registry.json":
+    if norm_p in row2_dyn:
+        rows.add("eval")
+    if norm_p in row3_dyn:
+        rows.add("hook")
+    if _is_excluded_repo_path(norm_p):
+        return rows
+    if norm_p == "docs/guards/registry.json":
         if strict_reg_diff:
             rows.add("guard")
     elif (
         re.match(r"^\.github/(workflows|v3)/", norm_p)
         or norm_p.startswith("scripts/ci/")
         or norm_p.startswith("docs/guards/")
+        or norm_p == "docs/defaults/registry.json"
+        or norm_p == "ci/pr-gate.py"
         or re.match(r"^bin/fm-.*guard.*\.(py|sh|mjs|js|ts)$", norm_p)
         or re.match(
             r"^bin/fm-(prepush-check\.sh|pr-auto-review\.py|pr-merge\.sh|merge-local\.sh|"
@@ -740,7 +1788,7 @@ def _classify_single_path(norm_p, row1_dyn, row3_dyn, strict_reg_diff):
     ):
         rows.add("eval")
     # Row 3: hook-design
-    if norm_p in row3_dyn or (
+    if (
         re.match(r"^\.pre-commit-(config|hooks)\.ya?ml$", norm_p)
         or norm_p.startswith(".githooks/")
         or re.match(r"^\.(claude|codex|cursor|gemini|grok|agents)/hooks(\.json|/)", norm_p)
@@ -753,39 +1801,79 @@ def _classify_single_path(norm_p, row1_dyn, row3_dyn, strict_reg_diff):
     return rows
 
 
-def classify_diff_paths(repo_dir, merge_base, head):
-    """Classify merge_base..head changed/renamed/deleted paths into Rows 1-3 using clean Git env, dot-preserving normalization, and dynamic inventory."""
+def classify_diff_paths(repo_dir, merge_base, head, *, preverified_store=None, repo_info=None, skip_integrity=False):
     _load_extended_stdlib()
-    diff = git_run_bytes(repo_dir, "diff", "--name-only", "-z", "--no-renames", merge_base, head, "--")
-    if diff.returncode != 0:
-        err = diff.stderr.decode("utf-8", errors="replace").strip()
-        return {"ok": False, "error": f"git diff failed: {err or f'exit {diff.returncode}'}"}
-    raw_paths = [p.decode("utf-8", errors="surrogateescape") for p in diff.stdout.split(b"\x00") if p]
-    if not raw_paths:
-        return {
-            "ok": True,
-            "paths": [],
-            "rows": [],
-            "by_row": {"guard": [], "eval": [], "hook": []},
-            "strict_registry_diff": False,
-        }
-    strict_reg_diff, reg_err = registry_has_strict_diff(repo_dir, merge_base, head)
-    if reg_err:
-        return {"ok": False, "error": reg_err}
-    b_r1, b_r3, b_err = _dynamic_inventory_at_ref(repo_dir, merge_base)
-    if b_err:
-        return {"ok": False, "error": b_err}
-    h_r1, h_r3, h_err = _dynamic_inventory_at_ref(repo_dir, head)
-    if h_err:
-        return {"ok": False, "error": h_err}
+    if not skip_integrity:
+        int_err = _verify_repo_object_integrity(repo_dir, check_commits=(merge_base, head), repo_info=repo_info)
+        if int_err:
+            return {"ok": False, "error": int_err}
+    try:
+        info = repo_info or _resolve_git_dirs_pure(repo_dir)
+        own_store = preverified_store is None
+        vstore = preverified_store or _VerifiedObjectStore(info)
+        try:
+            mb_tree_oid, _, _ = vstore.read_commit(merge_base)
+            hd_tree_oid, _, _ = vstore.read_commit(head)
+            mb_files, _ = vstore.walk_tree_closure(mb_tree_oid, max_entries=MAX_REPO_TREE_ENTRIES, materialize_blobs=False)
+            hd_files, _ = vstore.walk_tree_closure(hd_tree_oid, max_entries=MAX_REPO_TREE_ENTRIES, materialize_blobs=False)
+            all_keys = sorted(set(mb_files) | set(hd_files))
+            raw_paths = []
+            for k in all_keys:
+                m_e = mb_files.get(k)
+                h_e = hd_files.get(k)
+                if m_e is None:
+                    raw_paths.append(h_e[3])
+                elif h_e is None:
+                    raw_paths.append(m_e[3])
+                elif m_e[0] != h_e[0] or m_e[2] != h_e[2]:
+                    raw_paths.append(h_e[3])
+            if not raw_paths:
+                return {
+                    "ok": True,
+                    "paths": [],
+                    "rows": [],
+                    "by_row": {"guard": [], "eval": [], "hook": []},
+                    "strict_registry_diff": False,
+                }
+            norm_changed = {normalize_repo_path(rp) for rp in raw_paths}
+            if "docs/guards/registry.json" in norm_changed:
+                strict_reg_diff, reg_err = registry_has_strict_diff(repo_dir, merge_base, head, store=vstore)
+                if reg_err:
+                    return {"ok": False, "error": reg_err}
+            else:
+                strict_reg_diff = False
+            b_r1, b_r2, b_r3, b_err = _dynamic_inventory_at_ref(repo_dir, merge_base, store=vstore, preloaded_tree=mb_files, changed_paths=norm_changed)
+            if b_err:
+                return {"ok": False, "error": b_err}
+            graph_relevant_change = any(
+                p in ("docs/guards/registry.json", "docs/defaults/registry.json", ".agents/skills/agent-skill-trigger-index/triggers.json", "bin/fm-enforcement-plane.py")
+                or p.startswith((".github/workflows/", "docs/cold-verifier-backtest-"))
+                or p.endswith(("/action.yml", "/action.yaml", "eval-plan.json", "check_evidence.py") + EXECUTABLE_SCRIPT_EXTS)
+                or _is_hook_manifest_path(p)
+                or mb_files.get(p, ("",))[0] == "120000"
+                or hd_files.get(p, ("",))[0] == "120000"
+                for p in norm_changed
+            )
+            if not graph_relevant_change:
+                h_r1, h_r2, h_r3 = b_r1, b_r2, b_r3
+            else:
+                h_r1, h_r2, h_r3, h_err = _dynamic_inventory_at_ref(repo_dir, head, store=vstore, preloaded_tree=hd_files, changed_paths=norm_changed)
+                if h_err:
+                    return {"ok": False, "error": h_err}
+        finally:
+            if own_store:
+                vstore.close()
+    except (OSError, ObjectIntegrityError) as exc:
+        return {"ok": False, "error": f"git diff failed: {exc}"}
     row1_dyn = b_r1 | h_r1
+    row2_dyn = b_r2 | h_r2
     row3_dyn = b_r3 | h_r3
     by_row = {"guard": [], "eval": [], "hook": []}
     norm_paths = []
     for rp in raw_paths:
         np = normalize_repo_path(rp)
         norm_paths.append(np)
-        for row in _classify_single_path(np, row1_dyn, row3_dyn, strict_reg_diff):
+        for row in _classify_single_path(np, row1_dyn, row3_dyn, strict_reg_diff, row2_dyn=row2_dyn):
             by_row[row].append(np)
     rows = sorted(r for r, plist in by_row.items() if plist)
     return {
@@ -797,1157 +1885,9 @@ def classify_diff_paths(repo_dir, merge_base, head):
     }
 
 
-def _extract_intake_text(brief_text, contract_text):
-    """Extract only Captain's intent, Firstmate spec (before Out of scope), Design gates, and contract Scope."""
-    chunks = []
-    lines = brief_text.splitlines()
-    section = None
-    for raw in lines:
-        s = raw.strip()
-        if s.startswith("# ") or s == "## Definition Of Done (task)":
-            if s != "# Task":
-                section = None
-            continue
-        if s == "## Captain's intent":
-            section = "intent"
-            continue
-        if s == "## Firstmate spec":
-            section = "spec"
-            continue
-        if s.startswith("### Out of scope") or s.startswith("Egress needs:"):
-            if section in ("intent", "spec"):
-                section = None
-            continue
-        if s.startswith("Design gates:"):
-            chunks.append(s)
-            continue
-        if section in ("intent", "spec") and s not in ("{TASK}", "{FIRSTMATE_SPEC}"):
-            chunks.append(raw)
-    if contract_text:
-        in_scope = False
-        for raw in contract_text.splitlines():
-            s = raw.strip()
-            if s.startswith("### Out of scope"):
-                in_scope = False
-                continue
-            if re.match(r"^(?:-\s*)?Scope\s*:", s, re.IGNORECASE) or re.match(r"^##\s+Scope\b", s, re.IGNORECASE):
-                if "### Out of scope" in s and "is outside this task" in s:
-                    continue
-                in_scope = True
-                chunks.append(raw)
-                continue
-            if s.startswith("## "):
-                in_scope = False
-                continue
-            if in_scope:
-                chunks.append(raw)
-    return "\n".join(chunks)
+_load_gr_slice("fm_gr_intake_state.py")
 
-
-def _extract_design_gate_markers(brief_text):
-    declared = {}
-    for line in brief_text.splitlines():
-        if line.startswith("Design gates:"):
-            for key in ("guard", "eval", "hook"):
-                m = re.search(rf"\b{key}=(strict|standard|exempt-p12)\b", line)
-                if m:
-                    declared[key] = m.group(1).lower()
-    return declared
-
-
-_TRIGGERS_ROW_MAP = {
-    "guard-design-gate": "guard",
-    "eval-design-gate": "eval",
-    "hook-design-gate": "hook",
-}
-_FALLBACK_DESIGN_TRIGGERS = {
-    "guard": (
-        r"\bguard-design\b|--guard-design\b|docs/guards/|\.github/(workflows|v3)/|scripts/ci/|triggers\.json|"
-        r"\b(add|change|create|design|establish|fix|harden|modify|refactor|update|tighten|weaken|remove|loosen|enforce|implement|ship|build|write)\b"
-        r"[^\n]{0,80}\b(guards?|ratchets?|enforcement[- ]gates?|merge[- ]gates?|pre-?push|allowlists?|deny[- ]?lists?|baseline)\b",
-        "i",
-    ),
-    "eval": (
-        r"\beval-design\b|--eval-design\b|check_evidence\.py|eval-plan\.json|eval-custody|"
-        r"\b(eval[-_ ]?(suite|plan|scorer|rubric|benchmark|gate)|calibration\s+witness(?:es)?|min_itt_pass_rate)\b|"
-        r"\b(benchmarks?|scorers?|rubrics?)\b[^\n]{0,80}\b(add|build|change|create|design|establish|fix|harden|update|modify|refactor|calibrate|promot(?:e|ion)|gate|regression|ship|tune|write|implement)\b|"
-        r"\b(add|build|change|create|design|establish|fix|harden|update|modify|refactor|calibrate|write|implement|ship|tune|wire)\b"
-        r"[^\n]{0,80}\b(eval(?:uation)?s?\b|benchmarks?|scorers?|rubrics?|evals?/)",
-        "i",
-    ),
-    "hook": (
-        r"\bhook-design\b|--hook-design\b|\.pre-commit-(?:config|hooks)\.ya?ml|\.githooks/|"
-        r"\.(?:claude|codex|cursor|gemini|grok|agents)/hooks(?:\.json|/)|\.claude/(?:settings(?:\.local)?\.json|mods/[^\s]+/hooks/)|"
-        r"\.(?:omp|pi)/extensions/|\.opencode/plugins/|bin/fm-agy-rewake\.sh|"
-        r"\b(add|build|change|create|design|establish|fix|harden|implement|modify|refactor|register|ship|update|wire|write)\b"
-        r"[^\n]{0,80}\b(hooks?|PreToolUse|PostToolUse|SessionStart|SessionEnd|TurnEnd|UserPromptSubmit|rewake|autoarm|hold-release)\b",
-        "i",
-    ),
-}
-
-
-def _load_design_gate_triggers():
-    """Compile Row 1-3 mandatory trigger regexes from triggers.json (or embedded fallback when triggers.json is absent)."""
-    if not os.path.lexists(str(TRIGGERS_JSON)):
-        return {
-            row: re.compile(pat, re.I if "i" in flags else 0)
-            for row, (pat, flags) in _FALLBACK_DESIGN_TRIGGERS.items()
-        }, None
-    try:
-        raw, _ = read_regular_file(TRIGGERS_JSON)
-        doc = strict_json_loads(raw.decode("utf-8"))
-    except (OSError, UnicodeError, ValueError) as exc:
-        return None, f"triggers.json unavailable or invalid: {exc}"
-    if not isinstance(doc, dict) or doc.get("schema") != "fm-mandatory-triggers.v1" or not isinstance(doc.get("triggers"), list):
-        return None, "triggers.json must declare schema 'fm-mandatory-triggers.v1' with a triggers list"
-    compiled = {}
-    for entry in doc["triggers"]:
-        if not isinstance(entry, dict):
-            continue
-        row = _TRIGGERS_ROW_MAP.get(entry.get("id"))
-        if not row:
-            continue
-        pat = entry.get("pattern")
-        flags_raw = entry.get("flags", "")
-        if not isinstance(pat, str) or not pat.strip() or not isinstance(flags_raw, str):
-            return None, f"triggers.json entry {entry.get('id')!r} has invalid pattern or flags"
-        try:
-            compiled[row] = re.compile(pat, re.I if "i" in flags_raw else 0)
-        except re.error as exc:
-            return None, f"triggers.json entry {entry.get('id')!r} failed to compile: {exc}"
-    missing = [tid for tid, row in _TRIGGERS_ROW_MAP.items() if row not in compiled]
-    if missing:
-        return None, f"triggers.json missing required design-gate trigger(s): {', '.join(missing)}"
-    return compiled, None
-
-
-_INTAKE_SLASH_PATH_RE = re.compile(r"[`\s\"'(]([A-Za-z0-9_.*-]+(?:/[A-Za-z0-9_.*-]+)+)[`\s\"'),;.]?")
-_INTAKE_PATH_TRIGGERS = (
-    ("guard", re.compile(r"\bguard-design\b|--guard-design\b|docs/guards/|\.github/(workflows|v3)/|scripts/ci/|triggers\.json|\b(guard|ratchet|enforcement[- ]plane|enforcement[- ]gate|merge[- ]gate|pre-?push check|allowlist|deny[- ]?list|pre-code seal)\b", re.I)),
-    ("eval", re.compile(r"\beval-design\b|--eval-design\b|check_evidence\.py|eval-plan\.json|eval-custody|review-rubric\.md|cold-verifier-constitution\.md|\b(eval[-_ ]?(suite|plan|scorer|rubric|benchmark|gate)|calibration witness(?:es)?|min_itt_pass_rate|held[-_ ]out (?:corpus|cases|dataset))\b|\b(?:a|an|the|new|custom|model|release|eval(?:uation)?)\s+(?:benchmarks?|scorers?|rubrics?)\b|\b(?:benchmark|scorer|rubric)\s+(?:for|suite|harness|runner|pipeline)\b", re.I)),
-    ("hook", re.compile(r"\bhook-design\b|--hook-design\b|\.pre-commit-(?:config|hooks)\.ya?ml|\.githooks/|\.(?:claude|codex|cursor|gemini|grok|agents)/hooks|\.(?:claude/settings|claude/mods/[^/\s]+/hooks)|\.omp/extensions/|\.pi/extensions/|\.opencode/plugins/|bin/fm-agy-rewake\.sh|\b(PreToolUse|PostToolUse|SessionStart|SessionEnd|TurnEnd|UserPromptSubmit|hook handler|harness hook)\b|\b(?:a|an|the|new|custom|pre[- ]?commit|post[- ]?commit|pre[- ]?push|git|harness|claude|codex|omp|pi|opencode|turn[- ]?end|session[- ]?start|session[- ]?end)\s+hooks?\b|\bhooks?\s+(?:to|that|for)\s+(?:intercept|block|deny|enforce|rewake|arm|validate|guard)\b", re.I)),
-)
-
-
-def classify_intake(brief_path, contract_path=None, repo_dir=None, owned_paths=()):
-    """Classify a pending ship brief/contract/owned_paths into Rows 1-3 before worktree allocation."""
-    trigger_rxs, trig_err = _load_design_gate_triggers()
-    if trig_err:
-        return {"ok": False, "error": trig_err}
-    try:
-        brief_bytes, _ = read_regular_file(brief_path)
-        brief_text = brief_bytes.decode("utf-8")
-    except (OSError, UnicodeError) as exc:
-        return {"ok": False, "error": f"brief unreadable: {exc}"}
-    contract_text = ""
-    if contract_path and os.path.lexists(str(contract_path)):
-        try:
-            cbytes, _ = read_regular_file(contract_path)
-            contract_text = cbytes.decode("utf-8")
-        except (OSError, UnicodeError) as exc:
-            return {"ok": False, "error": f"contract unreadable: {exc}"}
-    elif not contract_path:
-        m_con = re.search(r"^contract=(.+)$", brief_text, re.MULTILINE)
-        if m_con:
-            c_cand = Path(m_con.group(1).strip())
-            if os.path.lexists(str(c_cand)):
-                try:
-                    cbytes, _ = read_regular_file(c_cand)
-                    contract_text = cbytes.decode("utf-8")
-                except (OSError, UnicodeError) as exc:
-                    return {"ok": False, "error": f"contract {c_cand} unreadable: {exc}"}
-    declared = _extract_design_gate_markers(brief_text)
-    intake_text = _extract_intake_text(brief_text, contract_text)
-    owned_norm = [normalize_repo_path(op) for op in owned_paths]
-    text_norm = [normalize_repo_path(m.group(1)) for m in _INTAKE_SLASH_PATH_RE.finditer(intake_text)]
-    # Only query git HEAD^{tree} and dynamic inventory when owned_paths has a non-excluded path
-    # or intake_text names a slash path not already decided by static prefix/pattern rules.
-    need_dynamic = any(not _is_excluded_repo_path(np) for np in owned_norm) or any(
-        not _is_excluded_repo_path(np) and not _classify_single_path(np, _EMPTY_SET, _EMPTY_SET, True)
-        for np in text_norm
-    )
-    row1_dyn, row3_dyn = _EMPTY_SET, _EMPTY_SET
-    if need_dynamic and repo_dir and git_run(repo_dir, "cat-file", "-e", "HEAD^{tree}").returncode == 0:
-        r1, r3, derr = _dynamic_inventory_at_ref(repo_dir, "HEAD")
-        if derr:
-            return {"ok": False, "error": derr}
-        row1_dyn, row3_dyn = r1, r3
-    matched = {"guard": [], "eval": [], "hook": []}
-    for np in owned_norm:
-        for r in _classify_single_path(np, row1_dyn, row3_dyn, True):
-            matched[r].append(np)
-    for np in text_norm:
-        for r in _classify_single_path(np, row1_dyn, row3_dyn, True):
-            if np not in matched[r]:
-                matched[r].append(np)
-    for row in ("guard", "eval", "hook"):
-        hit = trigger_rxs[row].search(intake_text)
-        if hit and hit.group(0) not in matched[row]:
-            matched[row].append(hit.group(0))
-    for row, rx in _INTAKE_PATH_TRIGGERS:
-        hit = rx.search(intake_text)
-        if hit and hit.group(0) not in matched[row]:
-            matched[row].append(hit.group(0))
-    rows = sorted(r for r, mlist in matched.items() if mlist)
-    return {"ok": True, "rows": rows, "declared_scopes": declared, "matched_tokens": matched}
-
-
-def reconcile_intake_scopes(doc, task_id="", guard_scope="", eval_scope="", hook_scope=""):
-    """Reconcile detected Rows 1-3 intake surfaces against declared brief and CLI scopes."""
-    if not doc.get("ok"):
-        return False, "", doc.get("error") or "classify-intake failed", "classify"
-    declared = doc.get("declared_scopes") or {}
-    detected = set(doc.get("rows") or [])
-    matched = doc.get("matched_tokens") or {}
-    out = {}
-    problems = []
-    specs = (
-        ("guard", guard_scope, declared.get("guard", ""), "--guard-design", "--guard-design-scope", "Row 1 guard-design"),
-        ("eval", eval_scope, declared.get("eval", ""), "--eval-design", "--eval-design-scope", "Row 2 eval-design"),
-        ("hook", hook_scope, declared.get("hook", ""), "--hook-design", "--hook-design-scope", "Row 3 hook-design"),
-    )
-    for row, cli_val, br_val, bflag, sflag, label in specs:
-        if cli_val and br_val and cli_val != br_val:
-            problems.append(f"{label} scope mismatch for {task_id}: brief declares {br_val!r} while spawn passed {cli_val!r}")
-        eff = cli_val or br_val
-        if row in detected:
-            exempt = row == "guard" and eff == "exempt-p12"
-            if not eff or (eff == "standard" and not exempt):
-                toks = ", ".join(matched.get(row) or [])
-                problems.append(
-                    f"{label} surface detected ({toks}) without strict declaration (got {eff or 'unset'!r}); "
-                    f"re-scaffold mutating ship work with bin/fm-brief.sh ... {bflag} strict and spawn with {sflag} strict "
-                    f"(or use a read-only --scout brief with guard-design + hook-audit skills delivering data/{task_id}/report.md; "
-                    f"or --guard-design-scope exempt-p12 for approved P12)"
-                )
-        out[row] = eff
-    if problems:
-        return False, "", "; ".join(problems), "reconcile"
-    return True, f"{out['guard']}|{out['eval']}|{out['hook']}", "", ""
-
-
-def _canon_path(p):
-    return os.path.realpath(os.path.abspath(str(p)))
-
-
-def _derive_repo_state_groups(repo_dir_str, repo_real):
-    """Return (enclosed_states, repo_states, has_pool_seg, error)."""
-    enclosed, enc_keys = [], set()
-    repo_states, rep_keys = [], set()
-    has_pool_seg = False
-    if repo_real:
-        for par in Path(repo_real).parents:
-            if par.name in (".pool", ".treehouse"):
-                has_pool_seg = True
-                cand = par.parent / "state"
-                if os.path.islink(str(cand)):
-                    return [], [], has_pool_seg, f"enclosing worker state directory {cand} must not be a symlink"
-                if os.path.isdir(str(cand)):
-                    k = _canon_path(cand)
-                    if k not in enc_keys:
-                        enc_keys.add(k)
-                        enclosed.append(cand)
-            elif par.name == ".repair-worktrees":
-                cand = par.parent / "state"
-                if os.path.islink(str(cand)):
-                    return [], [], has_pool_seg, f"derived state directory {cand} must not be a symlink"
-                if os.path.isdir(str(cand)):
-                    k = _canon_path(cand)
-                    if k not in enc_keys and k not in rep_keys:
-                        rep_keys.add(k)
-                        repo_states.append(cand)
-        if repo_dir_str and git_run(repo_dir_str, "rev-parse", "--is-inside-work-tree").returncode == 0:
-            cd_res = git_run(repo_dir_str, "rev-parse", "--path-format=absolute", "--git-common-dir")
-            if cd_res.returncode == 0 and cd_res.stdout.strip():
-                c_parent = Path(cd_res.stdout.strip()).parent
-                for cand in (c_parent / "state", c_parent.parent.parent / "state" if c_parent.parent.name == "projects" else None):
-                    if cand is None:
-                        continue
-                    if os.path.islink(str(cand)):
-                        return [], [], has_pool_seg, f"derived state directory {cand} must not be a symlink"
-                    if os.path.isdir(str(cand)):
-                        k = _canon_path(cand)
-                        if k not in enc_keys and k not in rep_keys:
-                            rep_keys.add(k)
-                            repo_states.append(cand)
-    return enclosed, repo_states, has_pool_seg, None
-
-
-def _derive_repo_state_candidates(repo_dir_str, repo_real):
-    enc, rep, _, _ = _derive_repo_state_groups(repo_dir_str, repo_real)
-    return enc + rep
-
-
-def _co_resident_downgrade_error(repo_real, probe_match, matches):
-    """Return an error string if selecting probe_match beside co-resident matches relaxes kind or Row 1-3 scope."""
-    _, ptid, _, pvals = probe_match
-    pkind = (pvals.get("kind") or "").strip().lower()
-    pguard = (pvals.get("guard_design_scope") or "").strip().lower()
-    peval = (pvals.get("eval_design_scope") or "").strip().lower()
-    phook = (pvals.get("hook_design_scope") or "").strip().lower()
-    for _, otid, _, ovals in matches:
-        if otid == ptid:
-            continue
-        okind = (ovals.get("kind") or "").strip().lower()
-        oguard = (ovals.get("guard_design_scope") or "").strip().lower()
-        oeval = (ovals.get("eval_design_scope") or "").strip().lower()
-        ohook = (ovals.get("hook_design_scope") or "").strip().lower()
-        if pkind == "scout" and okind != "scout":
-            return f"multiple state/*.meta entries claim worktree {repo_real}"
-        if (
-            (oguard == "strict" and pguard != "strict")
-            or (oeval == "strict" and peval != "strict")
-            or (ohook == "strict" and phook != "strict")
-        ):
-            return f"multiple state/*.meta entries claim worktree {repo_real}"
-        if pguard == "exempt-p12" and okind != "scout" and oguard != "exempt-p12":
-            return f"multiple state/*.meta entries claim worktree {repo_real}"
-    return None
-
-
-def _is_unrelaxed_ship_meta(vals):
-    kind = (vals.get("kind") or "").strip().lower()
-    guard = (vals.get("guard_design_scope") or "").strip().lower()
-    ev = (vals.get("eval_design_scope") or "").strip().lower()
-    hk = (vals.get("hook_design_scope") or "").strip().lower()
-    return kind in ("", "ship") and guard not in ("standard", "exempt-p12") and ev != "standard" and hk != "standard"
-
-
-def _scan_state_dir_for_worktree(st_dir, repo_real, allow_same_home_tid=""):
-    """Return ([(st_dir, tid, meta_path, vals)], error)."""
-    if not st_dir or os.path.islink(str(st_dir)) or not os.path.isdir(str(st_dir)) or not repo_real:
-        return [], None
-    matches = []
-    first_unreadable_other = None
-    for fn in sorted(os.listdir(str(st_dir))):
-        if not fn.endswith(".meta"):
-            continue
-        tid = fn[:-5]
-        cand_m = Path(st_dir) / fn
-        is_probe = bool(allow_same_home_tid and tid == allow_same_home_tid)
-        if os.path.islink(str(cand_m)):
-            if is_probe:
-                return [], f"task metadata {cand_m} must not be a symlink"
-            try:
-                raw_txt = cand_m.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                raw_txt = ""
-            if any(ln.startswith("worktree=") and _canon_path(ln.split("=", 1)[1].strip()) == repo_real for ln in raw_txt.splitlines()):
-                return [], f"task metadata {cand_m} must not be a symlink"
-            continue
-        vals, verr = _read_meta_scopes_strict(cand_m)
-        if verr or not vals:
-            if verr:
-                if is_probe:
-                    return [], verr
-                try:
-                    raw, _ = read_regular_file(cand_m)
-                    for ln in raw.decode("utf-8", errors="replace").splitlines():
-                        if ln.startswith("worktree=") and os.path.realpath(ln.split("=", 1)[1].strip()) == repo_real:
-                            return [], verr
-                except OSError:
-                    if first_unreadable_other is None:
-                        first_unreadable_other = verr
-            continue
-        mw = vals.get("worktree", "")
-        if mw and os.path.realpath(mw) == repo_real:
-            matches.append((Path(st_dir), tid, cand_m, vals))
-    if not allow_same_home_tid:
-        if first_unreadable_other is not None:
-            return [], first_unreadable_other
-        if len(matches) > 1:
-            return [], f"multiple state/*.meta entries claim worktree {repo_real}"
-        return matches, None
-    probe_match = next((m for m in matches if m[1] == allow_same_home_tid), None)
-    if probe_match is None:
-        if first_unreadable_other is not None:
-            return [], first_unreadable_other
-        if len(matches) > 1:
-            return [], f"multiple state/*.meta entries claim worktree {repo_real}"
-        return matches, None
-    if first_unreadable_other is not None and not _is_unrelaxed_ship_meta(probe_match[3]):
-        return [], first_unreadable_other
-    if len(matches) > 1:
-        dw_err = _co_resident_downgrade_error(repo_real, probe_match, matches)
-        if dw_err:
-            return [], dw_err
-    return [probe_match], None
-
-
-def _resolve_state_context(args):
-    """Resolve (state_dir, config_dir, task_id, seal_path, meta_path, receipt_path, require_seal, error)."""
-    rdir_raw = str(getattr(args, "record_dir", "") or "").strip()
-    rdir = Path(rdir_raw)
-    arg_tid = (getattr(args, "task_id", "") or "").strip()
-    env_tid = (os.environ.get("FM_TASK_ID") or "").strip()
-    explicit_state = (getattr(args, "state_dir", "") or "").strip()
-    explicit_meta = (getattr(args, "meta_file", "") or "").strip()
-    explicit_seal = (getattr(args, "seal_file", "") or "").strip()
-    explicit_receipt = (getattr(args, "trusted_eval_receipt", "") or "").strip()
-    req_seal_flag = bool(getattr(args, "require_seal", False))
-    require_scope = bool(getattr(args, "require_scope", False))
-    repo_dir_str = (getattr(args, "repo_dir", "") or "").strip()
-    repo_real = os.path.realpath(repo_dir_str) if repo_dir_str and os.path.exists(repo_dir_str) else ""
-    in_confined_wt = bool(os.environ.get("FM_WRITE_CONFINEMENT", "").strip()) or (
-        bool(repo_real) and any(seg in (".pool", ".treehouse") for seg in Path(repo_real).parts)
-    )
-
-    state_ovr = (os.environ.get("FM_STATE_OVERRIDE") or "").strip()
-    fm_home = (os.environ.get("FM_HOME") or "").strip()
-    data_ovr = (os.environ.get("FM_DATA_OVERRIDE") or "").strip()
-    cfg_ovr = (os.environ.get("FM_CONFIG_OVERRIDE") or "").strip()
-    fm_home_st = str(Path(fm_home) / "state") if fm_home else ""
-    env_st = state_ovr or fm_home_st
-    derived_from_record = rdir.parent.name[:-len(".readiness-verified")] if rdir.parent.name.endswith(".readiness-verified") else (
-        rdir.name if rdir.parent.name == "data" else ""
-    )
-    probe_tid = arg_tid or env_tid or derived_from_record
-    rec_sib_st = rdir.parent.parent if rdir.parent.name.endswith(".readiness-verified") else (
-        rdir.parent.parent / "state" if rdir.parent.name == "data" else None
-    )
-
-    context_error = None
-    state_dir = None
-    auth_tid = ""
-    auth_meta = None
-    auth_state = None
-    auth_home = None
-
-    if not require_scope:
-        enc_states, rep_states, has_pool_seg, drv_err = _derive_repo_state_groups(repo_dir_str, repo_real)
-        if drv_err:
-            context_error = drv_err
-        existing_state_keys = set()
-        for c in (
-            explicit_state,
-            state_ovr,
-            fm_home_st,
-            str(rec_sib_st) if rec_sib_st is not None else "",
-            *(str(s) for s in rep_states),
-        ):
-            if not c:
-                continue
-            c_abs = os.path.abspath(str(c))
-            if os.path.islink(c_abs):
-                existing_state_keys.add(f"symlink:{c_abs}")
-            elif os.path.isdir(c_abs):
-                existing_state_keys.add(_canon_path(c_abs))
-        same_home_tid = probe_tid if (not has_pool_seg and not enc_states and probe_tid and len(existing_state_keys) <= 1) else ""
-        enc_matches, rep_matches = [], []
-        if not context_error:
-            for st in enc_states:
-                ms, merr = _scan_state_dir_for_worktree(st, repo_real, allow_same_home_tid="")
-                if merr:
-                    context_error = merr
-                    break
-                enc_matches.extend(ms)
-        if not context_error:
-            for st in rep_states:
-                ms, merr = _scan_state_dir_for_worktree(st, repo_real, allow_same_home_tid=same_home_tid)
-                if merr:
-                    context_error = merr
-                    break
-                rep_matches.extend(ms)
-        if not context_error and len({(_canon_path(m[0]), m[1]) for m in (enc_matches + rep_matches)}) > 1:
-            context_error = f"conflicting state/*.meta entries claim worktree {repo_real}"
-
-        if not context_error:
-            if enc_states:
-                auth_state = enc_matches[0][0] if enc_matches else enc_states[0]
-                auth_home = auth_state.parent
-                if enc_matches:
-                    auth_tid, auth_meta = enc_matches[0][1], enc_matches[0][2]
-                elif rep_matches:
-                    context_error = f"repository state metadata conflicts with enclosing worker state {auth_state}"
-            elif has_pool_seg:
-                context_error = f"enclosing worker worktree {repo_real} lacks authoritative supervisor state directory"
-            elif rep_matches:
-                auth_state = rep_matches[0][0]
-                auth_home = auth_state.parent
-                auth_tid, auth_meta = rep_matches[0][1], rep_matches[0][2]
-
-        if not context_error and auth_state is not None:
-            auth_st_real = _canon_path(auth_state)
-            auth_home_real = _canon_path(auth_home)
-            auth_data_real = _canon_path(auth_home / "data")
-            auth_cfg_real = _canon_path(auth_home / "config")
-            if explicit_state and _canon_path(explicit_state) != auth_st_real:
-                context_error = f"--state-dir {explicit_state!r} mismatches authoritative supervisor state {auth_state}"
-            elif state_ovr and _canon_path(state_ovr) != auth_st_real:
-                context_error = f"FM_STATE_OVERRIDE {state_ovr!r} mismatches authoritative supervisor state {auth_state}"
-            elif fm_home and _canon_path(fm_home) != auth_home_real:
-                context_error = f"FM_HOME {fm_home!r} mismatches authoritative supervisor home {auth_home}"
-            elif data_ovr and _canon_path(data_ovr) != auth_data_real:
-                context_error = f"FM_DATA_OVERRIDE {data_ovr!r} mismatches authoritative supervisor data {auth_home / 'data'}"
-            elif cfg_ovr and _canon_path(cfg_ovr) != auth_cfg_real:
-                context_error = f"FM_CONFIG_OVERRIDE {cfg_ovr!r} mismatches authoritative supervisor config {auth_home / 'config'}"
-            elif env_tid and arg_tid and env_tid != arg_tid:
-                context_error = f"FM_TASK_ID {env_tid!r} mismatches --task-id {arg_tid!r}"
-            elif auth_tid and arg_tid and arg_tid != auth_tid:
-                context_error = f"--task-id {arg_tid!r} mismatches authoritative worktree task {auth_tid!r}"
-            elif auth_tid and env_tid and env_tid != auth_tid:
-                context_error = f"FM_TASK_ID {env_tid!r} mismatches authoritative worktree task {auth_tid!r}"
-            elif explicit_meta:
-                em_real = _canon_path(explicit_meta)
-                if str(Path(em_real).parent) != auth_st_real or (auth_meta is not None and em_real != _canon_path(auth_meta)):
-                    context_error = f"--meta-file {explicit_meta!r} is outside authoritative supervisor state {auth_state}"
-            elif explicit_seal:
-                es_real = _canon_path(explicit_seal)
-                eff_t = auth_tid or arg_tid or env_tid
-                if str(Path(es_real).parent) != auth_st_real or (eff_t and Path(es_real).name != f"{eff_t}.pre-code-seal.json"):
-                    context_error = f"--seal-file {explicit_seal!r} is outside authoritative supervisor state {auth_state}"
-            elif explicit_receipt:
-                er_real = _canon_path(explicit_receipt)
-                eff_t = auth_tid or arg_tid or env_tid
-                if str(Path(er_real).parent) != auth_st_real or (eff_t and Path(er_real).name != f"{eff_t}.eval-runner-receipt.json"):
-                    context_error = f"--trusted-eval-receipt {explicit_receipt!r} is outside authoritative supervisor state {auth_state}"
-            if not context_error and rdir_raw:
-                eff_t = auth_tid or arg_tid or env_tid
-                rdir_real = _canon_path(rdir)
-                rdir_p = Path(rdir_real)
-                sentinel_real = _canon_path(Path(repo_real) / ".git" / "fm-nonexistent-design-gate-record") if repo_real else ""
-                is_data_child = (rdir_p.parent == Path(auth_data_real)) and (not eff_t or rdir_p.name == eff_t)
-                is_rv_pack = (
-                    rdir_p.parent == (Path(auth_st_real) / f"{eff_t}.readiness-verified")
-                    if eff_t else (rdir_p.parent.parent == Path(auth_st_real) and rdir_p.parent.name.endswith(".readiness-verified"))
-                )
-                is_sentinel = bool(sentinel_real) and rdir_real == sentinel_real and not os.path.lexists(str(rdir))
-                if not (is_data_child or is_rv_pack or is_sentinel):
-                    context_error = f"--record-dir {args.record_dir!r} is outside authoritative supervisor home {auth_home}"
-                elif rec_sib_st is not None and _canon_path(rec_sib_st) != auth_st_real:
-                    context_error = f"--record-dir sibling state {rec_sib_st} mismatches authoritative supervisor state {auth_state}"
-            state_dir = auth_state
-        elif not context_error:
-            if explicit_state and state_ovr and _canon_path(explicit_state) != _canon_path(state_ovr):
-                context_error = f"--state-dir {explicit_state!r} mismatches FM_STATE_OVERRIDE {state_ovr!r}"
-            elif rep_states:
-                rep_key_set = {_canon_path(s) for s in rep_states}
-                for label, sval in (("--state-dir", explicit_state), ("FM_STATE_OVERRIDE", state_ovr), ("FM_HOME state", fm_home_st), ("--record-dir sibling state", str(rec_sib_st) if rec_sib_st else "")):
-                    if sval and os.path.isdir(sval) and _canon_path(sval) not in rep_key_set:
-                        context_error = f"{label} {sval!r} conflicts with repository state {rep_states[0]}"
-                        break
-            if not context_error and repo_real and not explicit_meta:
-                cand_dirs, seen_keys = [], set()
-                for cand in (explicit_state, state_ovr, fm_home_st, str(rec_sib_st) if rec_sib_st is not None else "", *(str(s) for s in rep_states)):
-                    if not cand:
-                        continue
-                    if os.path.islink(os.path.abspath(cand)):
-                        context_error = f"state directory {cand!r} must not be a symlink"
-                        break
-                    k = _canon_path(cand)
-                    if k not in seen_keys:
-                        seen_keys.add(k)
-                        cand_dirs.append(Path(cand))
-                if not context_error:
-                    wt_matches = []
-                    for st_cand in cand_dirs:
-                        ms, merr = _scan_state_dir_for_worktree(st_cand, repo_real, allow_same_home_tid=same_home_tid)
-                        if merr:
-                            context_error = merr
-                            break
-                        wt_matches.extend(ms)
-                    if not context_error:
-                        if len(wt_matches) > 1:
-                            context_error = f"multiple state/*.meta entries claim worktree {repo_real}"
-                        elif len(wt_matches) == 1:
-                            matched_st, auth_tid, auth_meta = wt_matches[0][0], wt_matches[0][1], wt_matches[0][2]
-                            m_key = _canon_path(matched_st)
-                            if explicit_state and _canon_path(explicit_state) != m_key:
-                                context_error = f"--state-dir {explicit_state!r} mismatches authoritative worktree state {matched_st}"
-                            elif state_ovr and _canon_path(state_ovr) != m_key:
-                                context_error = f"FM_STATE_OVERRIDE {state_ovr!r} mismatches authoritative worktree state {matched_st}"
-                            elif rec_sib_st is not None and os.path.isdir(str(rec_sib_st)) and _canon_path(rec_sib_st) != m_key:
-                                context_error = f"--record-dir sibling state {rec_sib_st} mismatches authoritative worktree state {matched_st}"
-                            elif arg_tid and arg_tid != auth_tid:
-                                context_error = f"--task-id {arg_tid!r} mismatches authoritative worktree task {auth_tid!r}"
-                            elif env_tid and env_tid != auth_tid:
-                                context_error = f"FM_TASK_ID {env_tid!r} mismatches authoritative worktree task {auth_tid!r}"
-                            state_dir = matched_st
-
-    if state_dir is None:
-        state_dir = Path(explicit_state) if explicit_state else None
-        if state_dir is None:
-            if rdir.parent.name.endswith(".readiness-verified"):
-                state_dir = rdir.parent.parent
-            elif rdir.parent.name == "data":
-                sib_st = rdir.parent.parent / "state"
-                if env_st and any(
-                    os.path.lexists(str(Path(env_st) / f"{probe_tid}{suf}"))
-                    for suf in (".meta", ".pre-code-seal.json", ".eval-runner-receipt.json", ".readiness-verified")
-                ):
-                    state_dir = Path(env_st)
-                elif os.path.isdir(str(sib_st)):
-                    state_dir = sib_st
-                elif env_st and (req_seal_flag or arg_tid or env_tid or os.path.isdir(env_st)):
-                    state_dir = Path(env_st)
-            elif env_st and (os.path.isdir(env_st) or req_seal_flag or arg_tid or env_tid):
-                state_dir = Path(env_st)
-            else:
-                repo_cands = _derive_repo_state_candidates(repo_dir_str, repo_real)
-                if repo_cands:
-                    state_dir = repo_cands[0]
-
-    if not context_error and env_tid and arg_tid and env_tid != arg_tid and not explicit_meta and not require_scope:
-        context_error = f"FM_TASK_ID {env_tid!r} mismatches --task-id {arg_tid!r}"
-
-    task_id = auth_tid or arg_tid or env_tid or derived_from_record
-    meta_path = Path(explicit_meta) if explicit_meta else (
-        auth_meta if auth_meta is not None else (state_dir / f"{task_id}.meta" if state_dir and task_id else None)
-    )
-    if (
-        not context_error
-        and not explicit_meta
-        and not require_scope
-        and auth_meta is None
-        and (arg_tid or env_tid)
-        and meta_path is not None
-        and os.path.lexists(str(meta_path))
-        and repo_real
-    ):
-        vals, verr = _read_meta_scopes_strict(meta_path)
-        if verr:
-            context_error = verr
-        elif vals and vals.get("worktree") and os.path.realpath(vals["worktree"]) != repo_real:
-            context_error = f"task {task_id!r} metadata belongs to worktree {vals['worktree']!r}, not {repo_real!r}"
-
-    seal_path = Path(explicit_seal) if explicit_seal else (state_dir / f"{task_id}.pre-code-seal.json" if state_dir and task_id else None)
-    receipt_path = Path(explicit_receipt) if explicit_receipt else (state_dir / f"{task_id}.eval-runner-receipt.json" if state_dir and task_id else None)
-    config_dir = Path(cfg_ovr) if cfg_ovr else (
-        state_dir.parent / "config" if state_dir is not None else (
-            Path(fm_home) / "config" if fm_home else None
-        )
-    )
-    seal_needed = bool(
-        req_seal_flag
-        or explicit_seal
-        or explicit_meta
-        or bool(arg_tid)
-        or bool(env_tid)
-        or in_confined_wt
-        or (meta_path is not None and os.path.lexists(str(meta_path)))
-        or (seal_path is not None and os.path.lexists(str(seal_path)))
-    )
-    return {
-        "task_id": task_id,
-        "state_dir": state_dir,
-        "config_dir": config_dir,
-        "meta_path": meta_path,
-        "seal_path": seal_path,
-        "receipt_path": receipt_path,
-        "require_seal": seal_needed,
-        "error": context_error,
-    }
-
-
-def _read_meta_scopes_strict(meta_path):
-    """Read guard/eval/hook scope and pre_code_seal/pr keys from regular non-symlink state/<id>.meta."""
-    if meta_path is None or not os.path.lexists(str(meta_path)):
-        return {}, None
-    try:
-        raw, _ = read_regular_file(meta_path)
-        lines = raw.decode("utf-8").splitlines()
-    except (OSError, UnicodeError) as exc:
-        return None, f"task metadata {meta_path} unavailable: {exc}"
-    vals = {}
-    for key in ("guard_design_scope", "eval_design_scope", "hook_design_scope", "pre_code_seal", "pr", "kind", "mode", "worktree"):
-        matches = [ln.split("=", 1)[1].strip() for ln in lines if ln.startswith(f"{key}=")]
-        if key in ("guard_design_scope", "eval_design_scope", "hook_design_scope", "pre_code_seal", "pr"):
-            if len(matches) > 1:
-                return None, f"task metadata {meta_path} has duplicate or conflicting {key} entries"
-        if matches:
-            vals[key] = matches[-1]
-    return vals, None
-
-
-def resolve_active_rows(args, record_dir, repo_dir, merge_base, head, snap_fn, meta_vals=None):
-    """Reconcile Row 1-3 scope declarations, P12 exemptions, scope conflicts, and diff-triggered rows."""
-    scope_token, scope_err = parse_scope_token(getattr(args, "scope", "") or (meta_vals or {}).get("guard_design_scope", ""))
-    if scope_err:
-        return False, True, set(), {}, [scope_err]
-    eval_raw = getattr(args, "eval_scope", "") or (meta_vals or {}).get("eval_design_scope", "")
-    eval_token, eval_err = parse_row_scope_token(eval_raw, "eval_design_scope", VALID_EVAL_HOOK_SCOPES)
-    if eval_err:
-        return False, True, set(), {}, [eval_err]
-    hook_raw = getattr(args, "hook_scope", "") or (meta_vals or {}).get("hook_design_scope", "")
-    hook_token, hook_err = parse_row_scope_token(hook_raw, "hook_design_scope", VALID_EVAL_HOOK_SCOPES)
-    if hook_err:
-        return False, True, set(), {}, [hook_err]
-
-    diff_info = classify_diff_paths(repo_dir, merge_base, head)
-    if not diff_info.get("ok"):
-        return False, True, set(), {}, [diff_info.get("error") or "diff classification failed"]
-    diff_rows = set(diff_info["rows"])
-    strict_reg_diff = bool(diff_info.get("strict_registry_diff"))
-
-    if scope_token == "standard" and ("guard" in diff_rows or strict_reg_diff):
-        return False, True, set(), {}, [
-            "conflicting scope: guard_design_scope declares standard while diff adds, modifies, or deletes a Row 1 strict guard, workflow, or gate"
-        ]
-    if eval_token == "standard" and "eval" in diff_rows:
-        return False, True, set(), {}, [
-            "conflicting scope: eval_design_scope declares standard while diff touches Row 2 eval/benchmark/scorer surface"
-        ]
-    if hook_token == "standard" and "hook" in diff_rows:
-        return False, True, set(), {}, [
-            "conflicting scope: hook_design_scope declares standard while diff touches Row 3 harness hook surface"
-        ]
-
-    eval_plan_exists = os.path.lexists(str(Path(record_dir) / "eval-plan.json"))
-    active = set()
-    if scope_token != "exempt-p12" and (scope_token == "strict" or "guard" in diff_rows or strict_reg_diff):
-        active.add("guard")
-    if eval_token == "strict" or "eval" in diff_rows or eval_plan_exists:
-        active.add("eval")
-    if hook_token == "strict" or "hook" in diff_rows:
-        active.add("hook")
-
-    # P12 exempts only Row 1 (guard-design); never suppress Row 2 or Row 3 diff gates or readiness checks when active.
-    if args.auto and scope_token == "exempt-p12" and not active:
-        return True, False, set(), {"guard": scope_token, "eval": eval_token, "hook": hook_token, "diff": diff_info}, []
-
-    readiness_snap = snap_fn("readiness")
-    has_readiness = readiness_snap[0]
-    require_scope = bool(getattr(args, "require_scope", False))
-    if require_scope and not has_readiness and scope_token not in VALID_SCOPES and eval_token != "strict" and hook_token != "strict":
-        return False, True, set(), {}, [
-            "cross-home landing requires originating readiness_dir with readiness.json or explicit guard_design_scope=standard|exempt-p12"
-        ]
-
-    if has_readiness and not active:
-        active.add("guard")
-
-    if args.auto and not active:
-        return True, False, set(), {"guard": scope_token, "eval": eval_token, "hook": hook_token, "diff": diff_info}, []
-    if not args.auto and not active:
-        active.add("guard")
-    return True, True, active, {"guard": scope_token, "eval": eval_token, "hook": hook_token, "diff": diff_info}, []
-
-
-def _leading_indent_cols(s):
-    col = 0
-    for ch in s:
-        if ch == " ":
-            col += 1
-        elif ch == "\t":
-            col += 4 - (col % 4)
-        else:
-            break
-    return col
-
-
-def _parse_single_header_block(lines, start_idx):
-    header_re = re.compile(r"^\s*(Model|Verdict|Plan-SHA256|Eval-Plan-SHA256|Design-SHA256|Round):\s*(.+?)\s*$", re.IGNORECASE)
-    heading_re = re.compile(r"^[ ]{0,3}#{1,6}(?:[ \t]+.*|[ \t]*)$")
-    idx = start_idx
-    started = False
-    fields = {"model": [], "verdict": [], "plan-sha256": [], "eval-plan-sha256": [], "design-sha256": [], "round": []}
-    while idx < len(lines):
-        raw_line = lines[idx]
-        s = raw_line.strip()
-        if not s:
-            idx += 1
-            if started:
-                break
-            continue
-        if not started and _leading_indent_cols(raw_line) >= 4:
-            break
-        if not started and heading_re.match(raw_line):
-            idx += 1
-            continue
-        m = header_re.match(raw_line)
-        if not m:
-            break
-        started = True
-        idx += 1
-        key = m.group(1).lower()
-        val = m.group(2).strip()
-        fields[key].append(val)
-    return fields, idx, started
-
-
-def parse_pre_code_headers(
-    pre_check_path,
-    expected_plan_sha,
-    design_path,
-    check_snap=None,
-    design_snap=None,
-    expected_eval_sha=None,
-    return_meta=False,
-):
-    """Parse 1-round or append-only 2-round (Round 1/2 -> Round 2/2) pre-code-check.md."""
-    _load_extended_stdlib()
-    def _ret(reasons_list, models_list, mtime_val, extra=None):
-        if return_meta:
-            return reasons_list, models_list, mtime_val, extra or {}
-        return reasons_list, models_list, mtime_val
-
-    try:
-        if check_snap is not None:
-            exists, raw, check_mtime, exc, _ = check_snap
-            if not exists:
-                raise FileNotFoundError(str(pre_check_path))
-            if exc is not None or raw is None:
-                raise exc or OSError("unreadable")
-        else:
-            raw, check_mtime = read_regular_file(pre_check_path)
-        text = raw.decode("utf-8")
-    except (OSError, UnicodeError) as exc:
-        return _ret([f"pre-code-check.md unavailable: {exc}"], [], None)
-
-    lines = text.splitlines()
-    r1_fields, r1_body_start, r1_started = _parse_single_header_block(lines, 0)
-    fence_re = re.compile(r"^\s*(?:```|~~~)")
-    col0_round_re = re.compile(r"^Round:\s*([0-9]+)\s*/\s*([0-9]+)\s*$", re.IGNORECASE)
-    any_round_re = re.compile(r"^\s*Round:\s*([0-9]+)\s*/\s*([0-9]+)\s*$", re.IGNORECASE)
-    body_verdict_re = re.compile(r"^Verdict:\s*(.+?)\s*$", re.IGNORECASE)
-
-    # Reject fenced Round headers anywhere after r1_body_start or before.
-    in_fence = False
-    round_markers = []
-    for i, raw_line in enumerate(lines):
-        if fence_re.match(raw_line):
-            in_fence = not in_fence
-            continue
-        if i >= r1_body_start:
-            rm_any = any_round_re.match(raw_line)
-            if rm_any:
-                if in_fence or not col0_round_re.match(raw_line):
-                    return _ret([f"pre-code-check.md has indented or fenced Round header at line {i + 1}"], [], check_mtime)
-                round_markers.append((i, int(rm_any.group(1)), int(rm_any.group(2))))
-
-    reasons = []
-    rounds_to_check = []
-    if r1_started and r1_fields["round"]:
-        if len(r1_fields["round"]) != 1:
-            return _ret(["pre-code-check.md Round 1 header has duplicate Round: lines"], [], check_mtime)
-        rm1 = col0_round_re.match(f"Round: {r1_fields['round'][0]}")
-        if not rm1 or int(rm1.group(1)) != 1 or int(rm1.group(2)) != 2:
-            return _ret([f"pre-code-check.md initial Round header must be 'Round: 1/2', got {r1_fields['round'][0]!r}"], [], check_mtime)
-        if not round_markers:
-            rounds_to_check.append((1, r1_fields, lines[r1_body_start:], True))
-        else:
-            if len(round_markers) > 1 or round_markers[0][1] != 2 or round_markers[0][2] != 2:
-                return _ret(["pre-code-check.md only permits append-only Round 1/2 followed by Round 2/2"], [], check_mtime)
-            r2_marker = round_markers[0][0]
-            header_re = re.compile(r"^\s*(Model|Verdict|Plan-SHA256|Eval-Plan-SHA256|Design-SHA256|Round):\s*(.+?)\s*$", re.IGNORECASE)
-            r2_start = r2_marker
-            while r2_start > r1_body_start and lines[r2_start - 1].strip() and header_re.match(lines[r2_start - 1]):
-                r2_start -= 1
-            rounds_to_check.append((1, r1_fields, lines[r1_body_start:r2_start], False))
-            r2_fields, r2_body_start, r2_started = _parse_single_header_block(lines, r2_start)
-            if not r2_started or len(r2_fields["round"]) != 1:
-                return _ret(["pre-code-check.md Round 2/2 header block malformed"], [], check_mtime)
-            rounds_to_check.append((2, r2_fields, lines[r2_body_start:], True))
-    else:
-        if round_markers:
-            return _ret(["pre-code-check.md cannot append Round 2/2 without leading Round: 1/2 header"], [], check_mtime)
-        rounds_to_check.append((1, r1_fields, lines[r1_body_start:], True))
-
-    auth_models = []
-    auth_verdict = None
-    auth_round = 1
-    for rnum, fields, body_lines, is_final in rounds_to_check:
-        models = fields["model"]
-        h_verdicts = [v.upper() for v in fields["verdict"]]
-        b_verdicts = []
-        for ln in body_lines:
-            vm = body_verdict_re.match(ln.strip())
-            if vm:
-                b_verdicts.append(vm.group(1).strip().upper())
-        p_shas = [v.lower() for v in fields["plan-sha256"]]
-        e_shas = [v.lower() for v in fields["eval-plan-sha256"]]
-        d_shas = [v.lower() for v in fields["design-sha256"]]
-        if not models:
-            reasons.append("pre-code-check.md missing Model: header")
-        if not h_verdicts:
-            reasons.append("pre-code-check.md missing Verdict: header")
-        else:
-            all_v = h_verdicts + b_verdicts
-            allowed_v = VALID_VERDICTS if is_final else (VALID_VERDICTS | {"FAIL"})
-            bad = [v for v in all_v if v not in allowed_v]
-            if bad or len(set(all_v)) > 1:
-                reasons.append(f"pre-code-check.md has invalid or conflicting Verdict headers: {all_v}")
-        if is_final:
-            if not p_shas or len(set(p_shas)) != 1 or (expected_plan_sha and p_shas[0] != expected_plan_sha):
-                reasons.append("pre-code-check.md Plan-SHA256 header missing or does not match case-plan.json")
-            if expected_eval_sha:
-                if not e_shas or len(set(e_shas)) != 1 or e_shas[0] != expected_eval_sha:
-                    reasons.append("pre-code-check.md Eval-Plan-SHA256 header missing or does not match eval-plan.json")
-            design_exists = design_snap[0] if design_snap is not None else os.path.lexists(str(design_path))
-            if design_exists:
-                try:
-                    if design_snap is not None:
-                        _, dbytes, _, dexc, _ = design_snap
-                        if dexc is not None or dbytes is None:
-                            raise dexc or OSError("unreadable")
-                    else:
-                        dbytes, _ = read_regular_file(design_path)
-                    exp_d = hashlib.sha256(dbytes).hexdigest()
-                    if not d_shas or len(set(d_shas)) != 1 or d_shas[0] != exp_d:
-                        reasons.append("pre-code-check.md Design-SHA256 header missing or does not match design.md")
-                except OSError as exc:
-                    reasons.append(f"design.md unreadable: {exc}")
-            auth_models = models
-            auth_verdict = h_verdicts[0] if h_verdicts else None
-            auth_round = rnum
-        else:
-            if not p_shas or any(not SHA256_RE.match(s) for s in p_shas):
-                reasons.append("pre-code-check.md Round 1 Plan-SHA256 header missing or invalid")
-    return _ret(reasons, auth_models, check_mtime, {"round": auth_round, "verdict": auth_verdict})
-
-
-def verify_plan_hash(record_dir, readiness, plan_snap=None, sha_snap=None):
-    """Check case-plan.json, case-plan.sha256, and readiness.plan_sha256 match exactly."""
-    _load_extended_stdlib()
-    reasons = []
-    plan_path = Path(record_dir) / "case-plan.json"
-    sha_path = Path(record_dir) / "case-plan.sha256"
-    plan_obj, actual_sha, sha_mtime = None, None, None
-    try:
-        if plan_snap is not None:
-            exists, plan_bytes, _, exc, _ = plan_snap
-            if not exists:
-                raise FileNotFoundError(str(plan_path))
-            if exc is not None or plan_bytes is None:
-                raise exc or OSError("unreadable")
-        else:
-            plan_bytes, _ = read_regular_file(plan_path)
-        actual_sha = hashlib.sha256(plan_bytes).hexdigest()
-        parsed = strict_json_loads(plan_bytes.decode("utf-8"))
-        if not isinstance(parsed, dict):
-            reasons.append("case-plan.json top-level value must be a JSON object")
-        elif parsed.get("schema") != "fm-case-plan.v1":
-            reasons.append(f"case-plan.json schema must be 'fm-case-plan.v1', got {parsed.get('schema')!r}")
-        else:
-            plan_obj = parsed
-    except (OSError, UnicodeError, ValueError) as exc:
-        reasons.append(f"case-plan.json unavailable or invalid: {exc}")
-    try:
-        if sha_snap is not None:
-            exists, sha_bytes, sha_mtime, exc, _ = sha_snap
-            if not exists:
-                raise FileNotFoundError(str(sha_path))
-            if exc is not None or sha_bytes is None:
-                raise exc or OSError("unreadable")
-        else:
-            sha_bytes, sha_mtime = read_regular_file(sha_path)
-        tokens = sha_bytes.decode("utf-8").split()
-        recorded = tokens[0].lower() if tokens else ""
-        if not SHA256_RE.match(recorded):
-            reasons.append("case-plan.sha256 does not contain a valid 64-hex SHA-256 digest")
-        elif actual_sha and recorded != actual_sha:
-            reasons.append("case-plan.sha256 does not match case-plan.json bytes")
-    except (OSError, UnicodeError) as exc:
-        reasons.append(f"case-plan.sha256 unavailable: {exc}")
-    declared_sha = readiness.get("plan_sha256")
-    if not isinstance(declared_sha, str) or not SHA256_RE.match(declared_sha):
-        reasons.append("readiness.json plan_sha256 must be a 64-hex lowercase SHA-256")
-    elif actual_sha and declared_sha != actual_sha:
-        reasons.append("readiness.json plan_sha256 does not match case-plan.json")
-    return reasons, plan_obj, actual_sha, sha_mtime
-
-
-def verify_config_hash(readiness, config_path, explicit, config_snap=None):
-    reasons = []
-    declared = readiness.get("config_sha256")
-    if not isinstance(declared, str) or not SHA256_RE.match(declared):
-        reasons.append("readiness.json config_sha256 must be a 64-hex lowercase SHA-256")
-        return reasons
-    if config_path is None:
-        return reasons
-    try:
-        if config_snap is not None:
-            exists, raw, _, exc, _ = config_snap
-            if not exists:
-                if not explicit:
-                    return reasons
-                raise FileNotFoundError(str(config_path))
-            if exc is not None or raw is None:
-                raise exc or OSError("unreadable")
-        else:
-            if not explicit and not os.path.lexists(str(config_path)):
-                return reasons
-            raw, _ = read_regular_file(config_path)
-    except OSError as exc:
-        if explicit:
-            reasons.append(f"effective config file unavailable: {exc}")
-        else:
-            reasons.append(f"default guard-design config unreadable: {exc}")
-        return reasons
-    actual = hashlib.sha256(raw).hexdigest()
-    if declared != actual:
-        reasons.append("readiness.json config_sha256 does not match effective guard-design skill digest")
-    return reasons
-
-
-def verify_head_binding(readiness, head):
-    declared = readiness.get("head_sha")
-    if not isinstance(declared, str) or declared != head:
-        return [f"readiness.json head_sha ({declared!r}) does not match target head {head}"]
-    return []
-
-
-def verify_base_binding(readiness, merge_base):
-    declared = readiness.get("base_sha")
-    if not isinstance(declared, str) or declared != merge_base:
-        return [f"readiness.json base_sha ({declared!r}) does not match merge-base {merge_base}"]
-    return []
-
-
-def verify_plan_timing(sha_mtime, earliest_author_epoch, readiness, plan_obj):
-    if sha_mtime is None or earliest_author_epoch is None:
-        return []
-    late_plan = readiness.get("late_plan")
-    if late_plan is not None and not isinstance(late_plan, bool):
-        return ["readiness.json late_plan must be a boolean"]
-    if sha_mtime <= earliest_author_epoch:
-        return []
-    if late_plan is True:
-        reason = readiness.get("late_reason")
-        if not isinstance(reason, str) or not reason.strip():
-            return ["late_plan is true but readiness.json late_reason is missing or empty"]
-        if not isinstance(plan_obj, dict) or plan_obj.get("late_plan_disclosed") is not True:
-            return ["late_plan is true but case-plan.json does not set late_plan_disclosed: true"]
-        return []
-    return [f"case-plan.sha256 mtime ({int(sha_mtime)}) is after earliest commit author time ({earliest_author_epoch}); set late_plan=true with late_reason and late_plan_disclosed=true in case-plan.json"]
-
-
-def verify_pre_code_timing(check_mtime, earliest_author_epoch, readiness, plan_obj):
-    if check_mtime is None or earliest_author_epoch is None or check_mtime <= earliest_author_epoch:
-        return []
-    reason = readiness.get("late_reason")
-    if (
-        readiness.get("late_plan") is True
-        and isinstance(reason, str)
-        and reason.strip()
-        and isinstance(plan_obj, dict)
-        and plan_obj.get("late_plan_disclosed") is True
-    ):
-        return []
-    return [f"pre-code-check.md mtime ({int(check_mtime)}) is after earliest commit author time ({earliest_author_epoch}); pre-code check must run before first implementation commit unless late_plan=true with late_reason and late_plan_disclosed=true in case-plan.json"]
-
-
-def verify_reviewer_independence(reviewer_models, author_models, derived_author_families):
-    reasons = []
-    if not isinstance(author_models, list) or not author_models:
-        return ["readiness.json author_models must be a non-empty list"]
-    known_author_families = set()
-    has_unknown_author = False
-    for am in author_models:
-        if not isinstance(am, str) or not am.strip():
-            reasons.append("readiness.json author_models contains empty or non-string entry")
-            continue
-        fam = derive_model_family(am)
-        if fam == "unknown":
-            has_unknown_author = True
-        else:
-            known_author_families.add(fam)
-    for df in derived_author_families:
-        df_clean = df.strip().lower()
-        if not df_clean:
-            continue
-        if df_clean == "unknown":
-            has_unknown_author = True
-        elif df_clean not in known_author_families:
-            reasons.append(f"readiness.json author_models omits derived author family {df_clean!r}")
-            known_author_families.add(df_clean)
-    if not reviewer_models:
-        return reasons
-    reviewer_families = set()
-    for rm in reviewer_models:
-        fam = derive_model_family(rm)
-        if fam == "unknown":
-            reasons.append(f"pre-code-check.md Model {rm!r} has unknown model family")
-        else:
-            reviewer_families.add(fam)
-    qualifying = reviewer_families - known_author_families
-    if has_unknown_author:
-        if len(qualifying) < 2:
-            reasons.append("unknown author family requires at least two distinct known pre-code reviewer families outside all known author families")
-    else:
-        if not qualifying:
-            reasons.append("pre-code-check.md requires at least one known reviewer family outside all known author families")
-    return reasons
-
-
-def _extract_session_served_models_and_prompts(jsonl_bytes):
-    """Parse child session-record.jsonl extracting non-<synthetic> served models and user prompt strings."""
-    try:
-        text = jsonl_bytes.decode("utf-8")
-    except UnicodeError:
-        return None, None, "session-record.jsonl is not valid UTF-8"
-    entries = []
-    for raw_ln in text.splitlines():
-        if not raw_ln.strip():
-            continue
-        try:
-            obj = strict_json_loads(raw_ln)
-        except ValueError as exc:
-            return None, None, f"session-record.jsonl contains malformed line: {exc}"
-        if not isinstance(obj, dict):
-            return None, None, "session-record.jsonl line is not a JSON object"
-        entries.append(obj)
-    if not entries:
-        return None, None, "session-record.jsonl is empty"
-
-    rr = load_runner_module()
-    served = set()
-    prompts = []
-    saw_model_field = False
-    has_missing_model = False
-
-    for entry in entries:
-        etype = entry.get("type")
-        msg = entry.get("message") if isinstance(entry.get("message"), dict) else {}
-        if etype == "user" or msg.get("role") == "user":
-            content = msg.get("content")
-            if isinstance(content, str):
-                prompts.append(content)
-            elif isinstance(content, list):
-                for blk in content:
-                    if isinstance(blk, dict) and isinstance(blk.get("text"), str):
-                        prompts.append(blk["text"])
-        if etype == "assistant" and not entry.get("isSidechain"):
-            saw_model_field = True
-            nm = rr.served_name(msg.get("model"))
-            if nm is None:
-                has_missing_model = True
-            elif nm:
-                served.add(nm)
-        elif etype == "message" and msg.get("role") == "assistant":
-            saw_model_field = True
-            nm = rr.served_name(msg.get("model"), msg.get("provider"))
-            if nm is None:
-                has_missing_model = True
-            elif nm:
-                served.add(nm)
-        elif etype == "PLANNER_RESPONSE" and entry.get("source") == "MODEL":
-            saw_model_field = True
-            nm = rr.served_name(entry.get("model"))
-            if nm is None:
-                has_missing_model = True
-            elif nm:
-                served.add(nm)
-            if isinstance(entry.get("prompt"), str):
-                prompts.append(entry["prompt"])
-        elif etype == "assistant/message":
-            saw_model_field = True
-            src = ((entry.get("data") or {}).get("message") or {}).get("source") or {}
-            prov = src.get("provider")
-            if prov == "deepseek-official":
-                prov = "deepseek"
-            nm = rr.served_name(src.get("model"), prov)
-            if nm is None:
-                has_missing_model = True
-            elif nm:
-                served.add(nm)
-        if isinstance(entry.get("prompt"), str):
-            prompts.append(entry["prompt"])
-
-    if not saw_model_field or has_missing_model or not served:
-        return None, None, "session-record.jsonl lacks authenticated non-<synthetic> served model entries"
-    return sorted(served), prompts, None
-
+_load_gr_slice("fm_gr_precode_headers.py")
 
 def verify_pre_code_seal_and_timing(
     repo_dir,
@@ -2006,10 +1946,13 @@ def verify_pre_code_seal_and_timing(
             reasons.append("pre-code-seal pre_code_check_sha256 does not match pre-code-check.md")
 
     seal_kind = seal.get("seal_kind")
-    if seal_kind not in ("pre-code", "late-plan"):
-        reasons.append(f"pre-code-seal seal_kind must be 'pre-code' or 'late-plan', got {seal_kind!r}")
+    if seal_kind != "pre-code":
+        reasons.append(f"pre-code-seal seal_kind must be 'pre-code' (late-plan is retired), got {seal_kind!r}")
+    if readiness.get("late_plan") is True:
+        reasons.append("readiness.json late_plan=true is retired and refused")
 
     base_at_seal = seal.get("base_sha_at_seal", "")
+    base_tree_sha = ""
     if not isinstance(base_at_seal, str) or not COMMIT_SHA_RE.match(base_at_seal):
         reasons.append("pre-code-seal missing valid base_sha_at_seal")
     else:
@@ -2018,6 +1961,13 @@ def verify_pre_code_seal_and_timing(
             anc_h = git_run(repo_dir, "merge-base", "--is-ancestor", base_at_seal, head)
             if anc_h.returncode != 0:
                 reasons.append(f"pre-code-seal base_sha_at_seal {base_at_seal[:12]} is not an ancestor of {merge_base[:12]}")
+        bt_res = git_run(repo_dir, "rev-parse", "--verify", f"{base_at_seal}^{{tree}}")
+        if bt_res.returncode == 0:
+            base_tree_sha = bt_res.stdout.strip().lower()
+
+    wt_tree_sha = str(seal.get("worktree_tree_sha") or "").strip().lower()
+    if base_tree_sha and wt_tree_sha != base_tree_sha:
+        reasons.append(f"pre-code-seal worktree_tree_sha ({wt_tree_sha[:12]}) does not match base_tree_sha ({base_tree_sha[:12]})")
 
     sealed_epoch = seal.get("sealed_epoch")
     if not _strict_int_nonneg(sealed_epoch):
@@ -2027,13 +1977,6 @@ def verify_pre_code_seal_and_timing(
             reasons.append("pre-code-seal must record head_commits_at_seal=0 and pre_code_clean_worktree=true for seal_kind='pre-code'")
         if min_commit_epoch < sealed_epoch:
             reasons.append(f"commit timestamp ({min_commit_epoch}) predates supervisor pre-code seal ({sealed_epoch})")
-        if readiness.get("late_plan") is True:
-            reasons.append("readiness.json sets late_plan=true while supervisor seal is 'pre-code'")
-    elif seal_kind == "late-plan":
-        if readiness.get("late_plan") is not True or not isinstance(readiness.get("late_reason"), str) or not readiness["late_reason"].strip():
-            reasons.append("supervisor seal is 'late-plan' but readiness.json omits late_plan=true or late_reason")
-        if not isinstance(plan_obj, dict) or plan_obj.get("late_plan_disclosed") is not True:
-            reasons.append("supervisor seal is 'late-plan' but case-plan.json omits late_plan_disclosed=true")
 
     state_dir = ctx["state_dir"]
     rec_rel_str = seal.get("session_receipt_path")
@@ -2317,815 +2260,9 @@ def _check_repo_symlink_entry(
     return None
 
 
-def _load_eval_custody(custody_root, eval_id, repo_dir, record_dir, head):
-    """Verify symlink-free config/eval-custody/<eval_id>, compute custody digests, and check anti-contamination."""
-    _load_extended_stdlib()
-    if not eval_id or not ID_RE.match(eval_id):
-        return None, f"invalid eval_id {eval_id!r}"
-    if custody_root is None:
-        return None, "missing config/eval-custody directory"
-    ok_root, err_root = _is_symlink_free_dir(custody_root, root_boundary=custody_root.parent)
-    if not ok_root:
-        return None, f"unsafe eval-custody root: {err_root}"
-    cdir = custody_root / eval_id
-    ok_cdir, err_cdir = _is_symlink_free_dir(cdir, root_boundary=custody_root)
-    if not ok_cdir:
-        return None, f"unsafe eval custody directory {cdir}: {err_cdir}"
-    digests = {}
-    raws = {}
-    for key, fname in (("held_out_digest", "held-out-cases.jsonl"), ("answer_key_sha256", "answer-key.json"), ("rubric_sha256", "rubric.md")):
-        fp = cdir / fname
-        try:
-            st = os.lstat(str(fp))
-        except OSError as exc:
-            return None, f"eval custody missing {fp}: {exc}"
-        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
-            return None, f"eval custody file {fp} must be a single-link regular non-symlink file"
-        try:
-            raw, _ = read_regular_file(fp)
-        except OSError as exc:
-            return None, f"eval custody file unreadable {fp}: {exc}"
-        digests[key] = hashlib.sha256(raw).hexdigest()
-        raws[key] = raw
-    calib_sha, calib_err = _hash_calibration_dir(cdir / "calibration")
-    if calib_err:
-        return None, calib_err
-    digests["calibration_digest"] = calib_sha
-    forbidden_hashes = {digests["held_out_digest"], digests["answer_key_sha256"], digests["rubric_sha256"]}
+_load_gr_slice("fm_gr_custody_checks.py")
 
-    hd_res = git_run(repo_dir, "rev-parse", "--verify", f"{head}^{{commit}}")
-    resolved_head = hd_res.stdout.strip()
-    if hd_res.returncode != 0 or not COMMIT_SHA_RE.match(resolved_head):
-        err = hd_res.stderr.strip()
-        return None, f"cannot resolve head commit {head!r} for eval custody check: {err or f'exit {hd_res.returncode}'}"
-
-    tree, terr = _iter_repo_tree(repo_dir, resolved_head)
-    if terr:
-        return None, terr
-    ls_t = git_run_bytes(repo_dir, "--literal-pathspecs", "ls-tree", "-r", "-t", "-z", resolved_head)
-    if ls_t.returncode != 0:
-        err = ls_t.stderr.decode("utf-8", errors="replace").strip()
-        return None, f"git ls-tree failed for {resolved_head}: {err or f'exit {ls_t.returncode}'}"
-    exact_tree = {}
-    norm_entries = {}
-    for raw_rec in ls_t.stdout.split(b"\x00"):
-        if not raw_rec:
-            continue
-        head_part, sep, raw_path_b = raw_rec.partition(b"\t")
-        if not sep:
-            return None, f"malformed ls-tree entry at {resolved_head}"
-        parts = head_part.decode("ascii", errors="replace").split(" ")
-        if len(parts) != 3:
-            return None, f"malformed ls-tree metadata at {resolved_head}"
-        mode, obj_type, oid = parts
-        try:
-            orig_path = raw_path_b.decode("utf-8", errors="strict")
-        except UnicodeError:
-            return None, f"anti-contamination refusal: non-UTF8 repository path at {resolved_head}"
-        if not orig_path:
-            return None, f"malformed ls-tree path at {resolved_head}"
-        entry = (mode, obj_type, oid, orig_path)
-        if orig_path in exact_tree:
-            return None, f"anti-contamination refusal: duplicate repository path at {orig_path}"
-        exact_tree[orig_path] = entry
-        norm_entries.setdefault(normalize_repo_path(orig_path), []).append(entry)
-
-    # Pass 1: custody path prefixes and all mode-120000 symlinks, driven strictly by exact_tree.
-    for orig_path, item in sorted(exact_tree.items()):
-        norm_p = normalize_repo_path(orig_path)
-        if "config/eval-custody" in norm_p or "eval-custody/" in norm_p:
-            return None, f"anti-contamination refusal: custody path committed in repo at {norm_p}"
-        if item[0] == "120000":
-            if len({e[3] for e in norm_entries.get(norm_p, ())}) > 1:
-                return None, f"anti-contamination refusal: ambiguous normalized symlink collision at {orig_path}"
-            serr = _check_repo_symlink_entry(
-                repo_dir, norm_p, item, forbidden_hashes,
-                head=resolved_head, tree=tree, exact_tree=exact_tree, norm_entries=norm_entries,
-            )
-            if serr:
-                return None, serr
-
-    # Pass 2: all non-120000, non-040000 entries via _read_blob_from_entry (preserves 160000 & missing checks).
-    blob_digests = {}
-    for orig_path, item in sorted(exact_tree.items()):
-        mode, obj_type, oid, _ = item
-        if mode in ("120000", "040000"):
-            continue
-        norm_p = normalize_repo_path(orig_path)
-        if obj_type == "blob" and oid in blob_digests:
-            digest = blob_digests[oid]
-        else:
-            blob, berr = _read_blob_from_entry(repo_dir, resolved_head, item)
-            if berr:
-                return None, berr
-            digest = hashlib.sha256(blob).hexdigest()
-            if obj_type == "blob":
-                blob_digests[oid] = digest
-        if digest in forbidden_hashes:
-            return None, f"anti-contamination refusal: custody file contents committed at {norm_p}"
-    for item in Path(record_dir).iterdir():
-        if os.path.lexists(str(item)) and not item.is_dir():
-            try:
-                rbytes, _ = read_regular_file(item)
-            except OSError:
-                continue
-            if hashlib.sha256(rbytes).hexdigest() in forbidden_hashes:
-                return None, f"anti-contamination refusal: custody contents leaked into {item}"
-    return {"dir": cdir, "digests": digests, "raws": raws}, None
-
-
-def _load_pinned_checker_sha(config_dir, explicit_sha, seal):
-    _load_extended_stdlib()
-    pins = []
-    if explicit_sha:
-        if not SHA256_RE.match(explicit_sha.lower()):
-            return None, "--eval-checker-sha256 must be 64-hex"
-        pins.append(explicit_sha.lower())
-    if config_dir is not None:
-        pin_file = config_dir / "eval-checker.sha256"
-        if os.path.lexists(str(pin_file)):
-            try:
-                pbytes, _ = read_regular_file(pin_file)
-                tok = pbytes.decode("utf-8").split()[0].lower()
-                if not SHA256_RE.match(tok):
-                    return None, f"{pin_file} does not hold a valid 64-hex sha256"
-                pins.append(tok)
-            except (OSError, UnicodeError, IndexError) as exc:
-                return None, f"config/eval-checker.sha256 unreadable: {exc}"
-    if isinstance(seal, dict) and seal.get("eval_checker_sha256"):
-        pins.append(str(seal["eval_checker_sha256"]).lower())
-    if len(set(pins)) > 1:
-        return None, f"conflicting eval_checker_sha256 pins: {sorted(set(pins))}"
-    return (pins[0] if pins else None), None
-
-
-def verify_eval_readiness(args, record_dir, repo_dir, head, ctx, readiness, seal_obj):
-    """Verify Row 2 eval-design pre-code plan, held-out custody, anti-contamination, supervisor receipt, and protected check_evidence.py."""
-    _load_extended_stdlib()
-    reasons = []
-    ep_path = Path(record_dir) / "eval-plan.json"
-    ep_sha_path = Path(record_dir) / "eval-plan.sha256"
-    try:
-        ep_bytes, _ = read_regular_file(ep_path)
-        ep_sha = hashlib.sha256(ep_bytes).hexdigest()
-        eval_plan = strict_json_loads(ep_bytes.decode("utf-8"))
-        if not isinstance(eval_plan, dict):
-            raise ValueError("eval-plan.json must be a JSON object")
-    except (OSError, UnicodeError, ValueError) as exc:
-        return [f"eval-plan.json unavailable or invalid: {exc}"], None
-    try:
-        sh_bytes, _ = read_regular_file(ep_sha_path)
-        rec_sha = sh_bytes.decode("utf-8").split()[0].lower()
-        if rec_sha != ep_sha:
-            reasons.append("eval-plan.sha256 does not match eval-plan.json bytes")
-    except (OSError, UnicodeError, IndexError) as exc:
-        reasons.append(f"eval-plan.sha256 unavailable: {exc}")
-        rec_sha = ""
-    if readiness.get("eval_plan_sha256") != ep_sha:
-        reasons.append("readiness.json eval_plan_sha256 does not match eval-plan.json")
-
-    pw_tmp = str(Path(pwd.getpwuid(os.getuid()).pw_dir) / "tmp")
-    data_dir = record_dir.parent if record_dir.parent.name == "data" else None
-    custody_dir_arg = getattr(args, "eval_custody_dir", "") or ""
-    custody_root = Path(custody_dir_arg) if custody_dir_arg else (
-        (ctx["config_dir"] / "eval-custody") if ctx["config_dir"] is not None else None
-    )
-    if custody_dir_arg and _is_under_any(custody_dir_arg, [repo_dir, record_dir, data_dir, "/tmp", "/private/tmp", "/var/tmp", os.environ.get("TMPDIR", ""), pw_tmp]):
-        reasons.append("standalone --eval-custody-dir cannot reside inside worker-writable or temporary directories")
-    pinned_checker_sha, pin_err = _load_pinned_checker_sha(
-        ctx["config_dir"], getattr(args, "eval_checker_sha256", "") or "", seal_obj
-    )
-    if pin_err:
-        reasons.append(pin_err)
-    elif ctx["require_seal"] and not pinned_checker_sha:
-        reasons.append("Row 2 strict verification requires config/eval-checker.sha256 pin")
-
-    checker_path, checker_sha, chk_err = _resolve_protected_eval_checker(
-        repo_dir, record_dir, data_dir=data_dir,
-        expected_sha=pinned_checker_sha,
-    )
-    if chk_err:
-        reasons.append(chk_err)
-
-    custody_info, cust_err = _load_eval_custody(custody_root, eval_plan.get("eval_id"), repo_dir, record_dir, head)
-    if cust_err:
-        reasons.append(cust_err)
-    else:
-        dig = custody_info["digests"]
-        for k in ("held_out_digest", "answer_key_sha256", "rubric_sha256", "calibration_digest"):
-            if eval_plan.get(k) != dig[k]:
-                reasons.append(f"eval-plan.json {k} does not match supervisor custody")
-            if isinstance(seal_obj, dict) and seal_obj.get(k) != dig[k]:
-                reasons.append(f"pre-code-seal {k} does not match supervisor custody")
-
-    receipt_path = ctx["receipt_path"]
-    if receipt_path is None or not os.path.lexists(str(receipt_path)):
-        reasons.append("supervisor eval runner receipt (state/<id>.eval-runner-receipt.json) is missing")
-        return reasons, ep_sha
-    explicit_rec = bool(getattr(args, "trusted_eval_receipt", "") or "")
-    live_data_dir = getattr(args, "live_data_dir", "") or ""
-    if _is_forbidden_eval_receipt(
-        receipt_path, ctx, repo_dir, record_dir, data_dir, pw_tmp, explicit_rec, live_data_dir=live_data_dir
-    ):
-        reasons.append(f"eval runner receipt {receipt_path} cannot sit inside worker-writable or temp paths")
-        return reasons, ep_sha
-    try:
-        rec_bytes, _ = read_regular_file(receipt_path)
-        receipt = strict_json_loads(rec_bytes.decode("utf-8"))
-        if not isinstance(receipt, dict):
-            raise ValueError("receipt must be a JSON object")
-    except (OSError, UnicodeError, ValueError) as exc:
-        reasons.append(f"eval runner receipt unavailable or invalid: {exc}")
-        return reasons, ep_sha
-
-    # Reject worker-forged data/<id>/runner-receipt.json mismatching supervisor receipt.
-    local_rec = Path(record_dir) / "runner-receipt.json"
-    if os.path.lexists(str(local_rec)):
-        try:
-            lr_bytes, _ = read_regular_file(local_rec)
-            if hashlib.sha256(lr_bytes).hexdigest() != hashlib.sha256(rec_bytes).hexdigest():
-                reasons.append("data/<id>/runner-receipt.json diverges from authoritative supervisor eval-runner-receipt.json")
-        except OSError:
-            reasons.append("data/<id>/runner-receipt.json is unreadable or a symlink")
-
-    tree_proc = git_run(repo_dir, "rev-parse", "--verify", f"{head}^{{tree}}")
-    head_tree = tree_proc.stdout.strip() if tree_proc.returncode == 0 else ""
-    if receipt.get("exit_status") != 0:
-        reasons.append(f"eval runner receipt recorded non-zero candidate exit_status {receipt.get('exit_status')!r}")
-    if receipt.get("surface_tree_sha") != head_tree:
-        reasons.append("eval runner receipt surface_tree_sha does not match target head tree")
-    neg_ctrls = receipt.get("calibration_negative_controls")
-    if not isinstance(neg_ctrls, dict) or neg_ctrls.get("ok") is not True:
-        reasons.append("eval runner receipt failed calibration_negative_controls")
-    expected_cfg = eval_plan.get("expected_config") or receipt.get("config")
-    expected_run = getattr(args, "expect_eval_run", "") or readiness.get("eval_run_id")
-    if not isinstance(expected_run, str) or not expected_run.strip():
-        reasons.append("readiness.json missing eval_run_id (or --expect-eval-run)")
-    elif receipt.get("run_id") != expected_run:
-        reasons.append(f"eval runner receipt run_id ({receipt.get('run_id')!r}) does not match expected {expected_run!r}")
-    if not isinstance(expected_cfg, str) or not expected_cfg.strip() or receipt.get("config") != expected_cfg:
-        reasons.append("eval runner receipt config does not match expected_config")
-
-    if not reasons and checker_path is not None and custody_info is not None:
-        cmd = [
-            sys.executable, str(checker_path), str(ep_path), str(receipt_path),
-            "--expect-plan", ep_sha,
-            "--expect-revision", head,
-            "--expect-config", expected_cfg,
-            "--expect-held-out", custody_info["digests"]["held_out_digest"],
-            "--expect-run", expected_run,
-        ]
-        chk = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        if chk.returncode != 0:
-            msg = (chk.stderr or chk.stdout).strip().replace("\n", "; ")
-            reasons.append(f"check_evidence.py blocked Row 2 readiness: {msg[:300]}")
-    return reasons, ep_sha
-
-
-def verify_hook_surface(plan_obj, readiness):
-    """Enforce pre-code Row 3 hook_surface metadata and failure-mode criteria trace in case-plan.json."""
-    if not isinstance(plan_obj, dict):
-        return ["case-plan.json unavailable for hook_surface check"]
-    hs = plan_obj.get("hook_surface")
-    if not isinstance(hs, dict):
-        return ["Row 3 hook-design requires case-plan.json hook_surface object"]
-    reasons = []
-    for k in ("harness", "event", "registration", "role", "timeout_disposition"):
-        val = hs.get(k)
-        if not isinstance(val, str) or not val.strip():
-            reasons.append(f"case-plan.json hook_surface.{k} must be a non-empty string")
-    fmc = hs.get("failure_mode_cases")
-    nar = hs.get("not_applicable_reasons") if isinstance(hs.get("not_applicable_reasons"), dict) else {}
-    if not isinstance(fmc, dict):
-        reasons.append("case-plan.json hook_surface.failure_mode_cases must be an object")
-        return reasons
-    declared_cases = {
-        c.get("id") for c in (plan_obj.get("required_cases") or []) if isinstance(c, dict) and isinstance(c.get("id"), str)
-    }
-    passing_rows = {
-        t.get("plan_row")
-        for t in (readiness.get("criteria_trace") or [])
-        if isinstance(t, dict) and t.get("result") == "pass" and isinstance(t.get("plan_row"), str)
-    }
-    for cat in HOOK_MODES_REQ:
-        na_msg = nar.get(cat)
-        if isinstance(na_msg, str) and na_msg.strip():
-            continue
-        ref = fmc.get(cat)
-        ids = [ref] if isinstance(ref, str) else (ref if isinstance(ref, list) else [])
-        ids = [x for x in ids if isinstance(x, str) and x.strip()]
-        if not ids:
-            reasons.append(f"hook_surface.failure_mode_cases missing case or not_applicable_reasons for {cat!r}")
-            continue
-        for cid in ids:
-            if cid not in declared_cases:
-                reasons.append(f"hook_surface.failure_mode_cases[{cat}] references undeclared required_case {cid!r}")
-            elif cid not in passing_rows:
-                reasons.append(f"hook_surface.failure_mode_cases[{cat}] case {cid!r} lacks passing criteria_trace")
-    return reasons
-
-
-def check_criteria_trace(plan_obj, readiness):
-    """Reconcile criteria_trace against all contract_criteria IDs and required_cases IDs in case-plan.json."""
-    reasons = []
-    if not isinstance(plan_obj, dict):
-        return ["case-plan.json invalid; cannot reconcile criteria_trace"]
-    for key in ("callers", "routes", "states"):
-        items = plan_obj.get(key)
-        if not isinstance(items, list) or not items or not all(
-            (isinstance(it, str) and it.strip()) or (isinstance(it, dict) and any(isinstance(v, str) and v.strip() for v in it.values()))
-            for it in items
-        ):
-            reasons.append(f"case-plan.json {key} must be a non-empty list of non-empty entries")
-    raw_criteria = plan_obj.get("contract_criteria")
-    raw_cases = plan_obj.get("required_cases")
-    if not isinstance(raw_criteria, list) or not raw_criteria:
-        reasons.append("case-plan.json contract_criteria must be a non-empty list")
-        raw_criteria = []
-    if not isinstance(raw_cases, list) or not raw_cases:
-        reasons.append("case-plan.json required_cases must be a non-empty list")
-        raw_cases = []
-    declared_criteria, seen_c = [], set()
-    for idx, item in enumerate(raw_criteria):
-        cid = item.get("id") if isinstance(item, dict) else None
-        if not isinstance(cid, str) or not ID_RE.match(cid):
-            reasons.append(f"case-plan.json contract_criteria[{idx}] has invalid id {cid!r}")
-            continue
-        if cid in seen_c:
-            reasons.append(f"case-plan.json contract_criteria contains duplicate id {cid!r}")
-            continue
-        seen_c.add(cid)
-        declared_criteria.append(cid)
-    declared_cases, seen_r = [], set()
-    for idx, item in enumerate(raw_cases):
-        rid = item.get("id") if isinstance(item, dict) else None
-        if not isinstance(rid, str) or not ID_RE.match(rid):
-            reasons.append(f"case-plan.json required_cases[{idx}] has invalid id {rid!r}")
-            continue
-        if rid in seen_r:
-            reasons.append(f"case-plan.json required_cases contains duplicate id {rid!r}")
-            continue
-        seen_r.add(rid)
-        declared_cases.append(rid)
-
-    trace = readiness.get("criteria_trace")
-    if not isinstance(trace, list) or not trace:
-        reasons.append("readiness.json criteria_trace must be a non-empty list")
-        return reasons
-    seen_pairs, covered_criteria, covered_cases = set(), set(), set()
-    case_set = set(declared_cases)
-    for idx, item in enumerate(trace):
-        if not isinstance(item, dict):
-            reasons.append(f"criteria_trace[{idx}] must be an object")
-            continue
-        cid, prow, cmd, obs, res = item.get("id"), item.get("plan_row"), item.get("test_command"), item.get("observed"), item.get("result")
-        for fname, fval in (("id", cid), ("plan_row", prow), ("test_command", cmd), ("observed", obs)):
-            if not isinstance(fval, str) or not fval.strip():
-                reasons.append(f"criteria_trace[{idx}].{fname} must be a non-empty string")
-        if res != "pass":
-            reasons.append(f"criteria_trace[{idx}] ({cid}/{prow}) result is {res!r}, must be 'pass'")
-            continue
-        if isinstance(cid, str) and isinstance(prow, str):
-            pair = (cid, prow)
-            if pair in seen_pairs:
-                reasons.append(f"criteria_trace contains duplicate (id, plan_row) pair {pair}")
-            seen_pairs.add(pair)
-            if case_set and prow not in case_set:
-                reasons.append(f"criteria_trace[{idx}] references undeclared plan_row {prow!r}")
-            else:
-                covered_cases.add(prow)
-            covered_criteria.add(cid)
-    missing_criteria = [c for c in declared_criteria if c not in covered_criteria]
-    if missing_criteria:
-        reasons.append(f"criteria_trace omits declared contract criteria: {', '.join(missing_criteria)}")
-    missing_cases = [r for r in declared_cases if r not in covered_cases]
-    if missing_cases:
-        reasons.append(f"criteria_trace omits declared required case rows: {', '.join(missing_cases)}")
-    return reasons
-
-
-def blob_contains_symbol(path_str, content, symbol):
-    _load_extended_stdlib()
-    if path_str.endswith(".py"):
-        try:
-            tree = ast.parse(content)
-        except SyntaxError:
-            return False
-        return any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == symbol for n in ast.walk(tree))
-    return re.search(rf"(?<![A-Za-z0-9_]){re.escape(symbol)}(?![A-Za-z0-9_])", content) is not None
-
-
-def check_decision_faults(plan_obj, readiness, repo_dir, merge_base, head):
-    reasons = []
-    if not isinstance(plan_obj, dict):
-        return ["case-plan.json invalid; cannot reconcile decision_point_faults"]
-    raw_dps = plan_obj.get("decision_points")
-    if not isinstance(raw_dps, list) or not raw_dps:
-        reasons.append("case-plan.json decision_points must be a non-empty list")
-        raw_dps = []
-    declared = {}
-    for idx, item in enumerate(raw_dps):
-        if not isinstance(item, dict):
-            reasons.append(f"case-plan.json decision_points[{idx}] must be an object")
-            continue
-        did, loc = item.get("id"), item.get("location")
-        if not isinstance(did, str) or not ID_RE.match(did):
-            reasons.append(f"case-plan.json decision_points[{idx}] has invalid id {did!r}")
-            continue
-        if did in declared:
-            reasons.append(f"case-plan.json declares duplicate decision id {did!r}")
-            continue
-        if not isinstance(loc, str) or not LOCATION_RE.match(loc):
-            reasons.append(f"case-plan.json decision {did!r} location {loc!r} must use '<repo-relative-path>::<symbol>'")
-            continue
-        declared[did] = loc
-    faults = readiness.get("decision_point_faults")
-    if not isinstance(faults, list) or not faults:
-        reasons.append("readiness.json decision_point_faults must be a non-empty list")
-        return reasons
-    diff = git_run_bytes(repo_dir, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=AM", merge_base, head)
-    if diff.returncode != 0:
-        return ["cannot compute changed files in merge_base..head"]
-    changed_files = {p.decode("utf-8", errors="surrogateescape") for p in diff.stdout.split(b"\x00") if p}
-    blob_cache = {}
-    covered = set()
-    for idx, item in enumerate(faults):
-        if not isinstance(item, dict):
-            reasons.append(f"decision_point_faults[{idx}] must be an object")
-            continue
-        did, loc, branch, fkind = item.get("decision_id"), item.get("location"), item.get("branch"), item.get("fault_kind")
-        tcmd, obs, res, ccmd, cobs = item.get("test_command"), item.get("observed"), item.get("result"), item.get("control_command"), item.get("control_observed")
-        entry_ok = True
-        for fname, fval in (("decision_id", did), ("location", loc), ("branch", branch), ("test_command", tcmd), ("observed", obs), ("control_command", ccmd), ("control_observed", cobs)):
-            if not isinstance(fval, str) or not fval.strip():
-                reasons.append(f"decision_point_faults[{idx}].{fname} must be a non-empty string")
-                entry_ok = False
-        if not isinstance(fkind, str) or fkind not in VALID_FAULT_KINDS:
-            reasons.append(f"decision_point_faults[{idx}].fault_kind ({fkind!r}) must be one of {sorted(VALID_FAULT_KINDS)}")
-            entry_ok = False
-        if res != "pass":
-            reasons.append(f"decision_point_faults[{idx}] ({did}) result is {res!r}, must be 'pass'")
-            continue
-        if not isinstance(did, str) or did not in declared:
-            reasons.append(f"decision_point_faults[{idx}] references undeclared decision_id {did!r}")
-            continue
-        if loc != declared[did]:
-            reasons.append(f"decision_point_faults[{idx}] location {loc!r} does not match declared {declared[did]!r} for {did!r}")
-            continue
-        m = LOCATION_RE.match(loc)
-        rel_path, symbol = m.group(1), m.group(2)
-        if rel_path not in changed_files:
-            reasons.append(f"decision {did!r} path {rel_path!r} is not added or modified in {merge_base[:12]}..{head[:12]}")
-            continue
-        if rel_path not in blob_cache:
-            found, blob_b, berr = _read_git_path_strict(repo_dir, head, rel_path)
-            blob_cache[rel_path] = None if (not found or berr) else blob_b.decode("utf-8", errors="replace")
-        blob = blob_cache[rel_path]
-        if blob is None:
-            reasons.append(f"decision {did!r} path {rel_path!r} unreadable or missing in {head[:12]}")
-            continue
-        if not blob_contains_symbol(rel_path, blob, symbol):
-            reasons.append(f"decision {did!r} symbol {symbol!r} not found in {head[:12]}:{rel_path}")
-            continue
-        if entry_ok:
-            covered.add(did)
-    missing = [d for d in declared if d not in covered]
-    if missing:
-        reasons.append(f"decision_point_faults omits declared decision points: {', '.join(missing)}")
-    return reasons
-
-
-def _load_ledger_rows_for_pr(state_dir, pr_url):
-    ledger_path = Path(state_dir) / "review-records.jsonl"
-    if not os.path.lexists(str(ledger_path)):
-        return [], None
-    try:
-        raw, _ = read_regular_file(ledger_path)
-        text = raw.decode("utf-8")
-    except (OSError, UnicodeError) as exc:
-        return None, f"review-records.jsonl unreadable: {exc}"
-    canon = pr_url.rstrip("/")
-    rows = []
-    for ln in text.splitlines():
-        if not ln.strip():
-            continue
-        try:
-            obj = strict_json_loads(ln)
-        except ValueError as exc:
-            return None, f"review-records.jsonl malformed row: {exc}"
-        if not isinstance(obj, dict):
-            return None, "review-records.jsonl non-object row"
-        if str(obj.get("pr", "")).rstrip("/") == canon:
-            rows.append(obj)
-    return rows, None
-
-
-def _gh_pr_view_live(pr_url):
-    _load_extended_stdlib()
-    gh_bin = os.environ.get("FM_PR_GH_BIN") or "gh"
-    proc = subprocess.run(
-        [gh_bin, "pr", "view", pr_url, "--json", "state,isDraft,mergeStateStatus,headRefOid,baseRefOid"],
-        capture_output=True, text=True, check=False,
-    )
-    if proc.returncode != 0:
-        return None, f"gh pr view failed for {pr_url}: {(proc.stderr or proc.stdout).strip()[:160]}"
-    try:
-        view = strict_json_loads(proc.stdout)
-    except ValueError as exc:
-        return None, f"gh pr view returned invalid JSON: {exc}"
-    if not isinstance(view, dict) or not COMMIT_SHA_RE.match(str(view.get("headRefOid", ""))):
-        return None, "gh pr view missing valid headRefOid"
-    return view, None
-
-
-def _load_committed_revoked_pending(rv_dir, sha):
-    committed_pairs = set()
-    committed_p = rv_dir / f"{sha}.committed.json"
-    if os.path.lexists(str(committed_p)):
-        try:
-            cb, _ = read_regular_file(committed_p)
-            cobj = strict_json_loads(cb.decode("utf-8"))
-            entries = cobj.get("entries") if isinstance(cobj, dict) else (cobj if isinstance(cobj, list) else None)
-            if not isinstance(entries, list):
-                return None, None, None, f"{committed_p} invalid committed entries list"
-            for item in entries:
-                if not isinstance(item, dict) or not SHA256_RE.match(str(item.get("report_sha256", ""))) or not SHA256_RE.match(str(item.get("snapshot_sha256", ""))):
-                    return None, None, None, f"{committed_p} malformed entry"
-                committed_pairs.add((item["report_sha256"], item["snapshot_sha256"]))
-        except (OSError, UnicodeError, ValueError) as exc:
-            return None, None, None, f"{committed_p} unreadable or corrupt: {exc}"
-    revoked_shas = set()
-    revoked_p = rv_dir / f"{sha}.revoked.json"
-    if os.path.lexists(str(revoked_p)):
-        try:
-            rb, _ = read_regular_file(revoked_p)
-            robj = strict_json_loads(rb.decode("utf-8"))
-            entries = robj.get("entries") if isinstance(robj, dict) else (robj if isinstance(robj, list) else None)
-            if not isinstance(entries, list):
-                return None, None, None, f"{revoked_p} invalid revoked entries list"
-            for item in entries:
-                if isinstance(item, dict) and isinstance(item.get("report_sha256"), str):
-                    revoked_shas.add(item["report_sha256"])
-        except (OSError, UnicodeError, ValueError) as exc:
-            return None, None, None, f"{revoked_p} unreadable or corrupt: {exc}"
-    pending_shas = set()
-    pending_uncommitted = False
-    for pfile in sorted(rv_dir.glob(f"{sha}.pending.*.json")):
-        pending_uncommitted = True
-        try:
-            pb, _ = read_regular_file(pfile)
-            pobj = strict_json_loads(pb.decode("utf-8"))
-            if isinstance(pobj, dict) and isinstance(pobj.get("report_sha256"), str):
-                pending_shas.add(pobj["report_sha256"])
-        except (OSError, UnicodeError, ValueError) as exc:
-            return None, None, None, f"{pfile} unreadable or corrupt: {exc}"
-    return committed_pairs, revoked_shas, (pending_shas, pending_uncommitted), None
-
-
-def _resolve_head_tree_sha(repo_dir, head):
-    """Resolve commit head's tree SHA under clean Git env, returning (sha, error)."""
-    tree_proc = git_run(repo_dir, "rev-parse", "--verify", f"{head}^{{tree}}")
-    head_tree = tree_proc.stdout.strip()
-    if tree_proc.returncode != 0 or not COMMIT_SHA_RE.match(head_tree):
-        return "", "cannot resolve surface_tree_sha at head"
-    return head_tree, None
-
-
-def verify_readiness_snapshot(
-    ctx,
-    repo_dir,
-    record_dir,
-    base_arg,
-    merge_base,
-    head,
-    active_rows,
-    meta_vals,
-    freeze_path=None,
-    args=None,
-    built_result=None,
-):
-    """Freeze immutable <head>.json snapshot or verify snapshot, live gh pr view base, and all contributing read_head PASS rows."""
-    if freeze_path:
-        head_tree, tree_err = _resolve_head_tree_sha(repo_dir, head)
-        if tree_err:
-            return [tree_err]
-        snap_nonce = (getattr(args, "snapshot_nonce", "") or "") or secrets.token_hex(16)
-        pr_url = (getattr(args, "pr_url", "") or (meta_vals or {}).get("pr", "")).strip()
-        base_tip = (getattr(args, "base_tip", "") or base_arg).strip()
-        pack_real = os.path.realpath(str(record_dir))
-        pack_digests = {}
-        for item in sorted(Path(pack_real).iterdir()):
-            if os.path.lexists(str(item)):
-                if item.is_symlink() or not item.is_file():
-                    return [f"frozen pack contains invalid entry {item}"]
-                b, _ = read_regular_file(item)
-                pack_digests[item.name] = hashlib.sha256(b).hexdigest()
-        live_dir = (getattr(args, "live_data_dir", "") or "").strip()
-        live_digests = {}
-        if live_dir:
-            for k in sorted((built_result or {}).get("input_digests", {}).keys()):
-                if k == "config":
-                    continue
-                fname = {
-                    "case_plan": "case-plan.json",
-                    "case_plan_md": "case-plan.md",
-                    "case_plan_sha": "case-plan.sha256",
-                    "eval_plan": "eval-plan.json",
-                    "eval_plan_sha": "eval-plan.sha256",
-                    "design": "design.md",
-                    "pre_code_check": "pre-code-check.md",
-                    "readiness": "readiness.json",
-                }.get(k)
-                if fname:
-                    _, _, _, _, dmark = snapshot_input(Path(live_dir) / fname, include_mtime=k in ("case_plan_sha", "pre_code_check"))
-                    live_digests[k] = dmark
-        snap_doc = {
-            "schema": "fm-readiness-snapshot.v1",
-            "task_id": ctx["task_id"],
-            "pr_url": pr_url,
-            "snapshot_nonce": snap_nonce,
-            "base_tip_sha": base_tip,
-            "base_sha": merge_base,
-            "head_sha": head,
-            "surface_tree_sha": head_tree,
-            "pack_dir": pack_real,
-            "pack_digests": pack_digests,
-            "live_data_dir": live_dir,
-            "input_digests": dict((built_result or {}).get("input_digests") or {}),
-            "live_input_digests": live_digests,
-            "active_rows": sorted(active_rows),
-        }
-        snap_bytes = (json.dumps(snap_doc, sort_keys=True, indent=2) + "\n").encode("utf-8")
-        _atomic_write_readonly(freeze_path, snap_bytes, mode=0o444)
-        built_result["snapshot_sha256"] = hashlib.sha256(snap_bytes).hexdigest()
-        built_result["snapshot_nonce"] = snap_nonce
-        return []
-
-    state_dir = ctx["state_dir"]
-    task_id = ctx["task_id"]
-    if state_dir is None or not task_id:
-        return []
-    rv_dir = state_dir / f"{task_id}.readiness-verified"
-    rv_exists = os.path.lexists(str(rv_dir))
-    if not rv_exists and not bool(active_rows):
-        return []
-    head_tree, tree_err = _resolve_head_tree_sha(repo_dir, head)
-    if tree_err:
-        return [tree_err]
-    pr_meta = ((meta_vals or {}).get("pr") or "").strip()
-    pr_is_gh = bool(PR_URL_RE.match(pr_meta))
-    all_rows, lerr = _load_ledger_rows_for_pr(state_dir, pr_meta) if pr_is_gh else ([], None)
-    if lerr:
-        return [lerr]
-    if getattr(args, "pre_push", False) and not any(
-        r.get("kind") == "review" and r.get("head") == head for r in all_rows
-    ):
-        # Before a push, a head no review has read has no snapshot to verify: the review lane
-        # freezes and verifies one before it requests any read, and the snapshot is checked
-        # against the live PR head, which only a pushed head can match.
-        return []
-    read_head = head
-    if any(r.get("kind") == "review" and r.get("head") == head and not r.get("repair_lane") for r in all_rows):
-        read_head = head
-    else:
-        prev = next((r for r in reversed(all_rows) if r.get("kind") == "review" and not r.get("repair_lane")), None)
-        if prev and isinstance(prev.get("head"), str) and prev["head"] != head:
-            prev_head = prev["head"]
-            if git_run(repo_dir, "cat-file", "-e", f"{prev_head}^{{commit}}").returncode == 0:
-                mt = git_run(repo_dir, "merge-tree", "--write-tree", "--no-messages", merge_base, prev_head)
-                if mt.returncode == 0 and mt.stdout.strip() == head_tree:
-                    read_head = prev_head
-    pass_rows = [
-        r for r in all_rows
-        if r.get("kind") == "review" and r.get("head") == read_head and r.get("verdict") == "PASS" and not r.get("repair_lane")
-    ]
-    if not rv_exists and not (bool(active_rows) and pr_is_gh and bool(pass_rows)):
-        return []
-
-    ok_rv, err_rv = _is_symlink_free_dir(rv_dir, root_boundary=state_dir)
-    if not ok_rv:
-        return [f"readiness-verified custody error: {err_rv}"]
-    snap_path = rv_dir / f"{head}.json"
-    if not os.path.lexists(str(snap_path)):
-        return [f"missing frozen readiness snapshot {snap_path}"]
-    try:
-        snap_bytes, _ = read_regular_file(snap_path)
-        snap = strict_json_loads(snap_bytes.decode("utf-8"))
-        if not isinstance(snap, dict) or snap.get("schema") != "fm-readiness-snapshot.v1":
-            raise ValueError("invalid snapshot schema")
-    except (OSError, UnicodeError, ValueError) as exc:
-        return [f"readiness snapshot {snap_path} unreadable or invalid: {exc}"]
-    snap_sha = hashlib.sha256(snap_bytes).hexdigest()
-    if snap.get("head_sha") != head or snap.get("base_sha") != merge_base or snap.get("surface_tree_sha") != head_tree:
-        return ["readiness snapshot head_sha, base_sha, or surface_tree_sha does not match current target"]
-
-    pr_url = str(snap.get("pr_url") or pr_meta or "").strip()
-    if not PR_URL_RE.match(pr_url):
-        return ["readiness snapshot missing valid GitHub pr_url"]
-    view, verr = _gh_pr_view_live(pr_url)
-    if verr:
-        return [verr]
-    live_head = str(view.get("headRefOid", ""))
-    live_base = str(view.get("baseRefOid", ""))
-    if live_head != head:
-        return [f"live PR head {live_head} moved away from snapshot head {head}"]
-    if live_base != snap.get("base_tip_sha") or (COMMIT_SHA_RE.match(base_arg) and live_base != base_arg):
-        return [f"live PR base {live_base} moved after snapshot capture (expected {snap.get('base_tip_sha')})"]
-
-    pack_dir = Path(str(snap.get("pack_dir") or ""))
-    expected_pack = os.path.realpath(str(rv_dir / f"{head}.pack"))
-    if os.path.realpath(str(pack_dir)) != expected_pack or not _is_symlink_free_dir(pack_dir, root_boundary=rv_dir)[0]:
-        return [f"snapshot pack_dir {pack_dir} is missing or outside {expected_pack}"]
-    for fname, exp_dig in (snap.get("pack_digests") or {}).items():
-        fp = pack_dir / fname
-        try:
-            fb, _ = read_regular_file(fp)
-        except OSError as exc:
-            return [f"snapshot pack file {fp} missing or unreadable: {exc}"]
-        if hashlib.sha256(fb).hexdigest() != exp_dig:
-            return [f"snapshot pack file {fp} digest changed"]
-
-    live_root = Path(str(snap.get("live_data_dir") or "")) if snap.get("live_data_dir") else (
-        record_dir if record_dir.parent.name == "data" else None
-    )
-    if live_root and os.path.lexists(str(live_root)):
-        if os.path.islink(str(live_root)):
-            return [f"live task data directory {live_root} cannot be a symlink"]
-        file_map = {
-            "case_plan": "case-plan.json",
-            "case_plan_md": "case-plan.md",
-            "case_plan_sha": "case-plan.sha256",
-            "eval_plan": "eval-plan.json",
-            "eval_plan_sha": "eval-plan.sha256",
-            "design": "design.md",
-            "pre_code_check": "pre-code-check.md",
-            "readiness": "readiness.json",
-        }
-        for key, exp_val in (snap.get("input_digests") or {}).items():
-            if key not in file_map:
-                continue
-            _, _, _, _, live_val = snapshot_input(live_root / file_map[key], include_mtime=key in ("case_plan_sha", "pre_code_check"))
-            if live_val != exp_val:
-                return [f"live data input {file_map[key]} changed after readiness snapshot was frozen"]
-
-    read_snap_path = rv_dir / f"{read_head}.json"
-    if not os.path.lexists(str(read_snap_path)):
-        return [f"missing readiness snapshot {read_snap_path} for reviewed head {read_head}"]
-    try:
-        rs_bytes, _ = read_regular_file(read_snap_path)
-        read_snap = strict_json_loads(rs_bytes.decode("utf-8"))
-        read_snap_sha = hashlib.sha256(rs_bytes).hexdigest()
-    except (OSError, UnicodeError, ValueError) as exc:
-        return [f"reviewed head snapshot {read_snap_path} unreadable: {exc}"]
-
-    committed_pairs, revoked_shas, pending_info, st_err = _load_committed_revoked_pending(rv_dir, read_head)
-    if st_err:
-        return [st_err]
-    pending_shas, pending_uncommitted = pending_info
-    if pending_uncommitted and not pass_rows:
-        return [f"pending uncommitted review transaction present for {read_head}"]
-
-    if not pass_rows:
-        return []
-
-    expected_rep_dir = os.path.realpath(str(rv_dir / read_head))
-    reasons = []
-    for row in pass_rows:
-        rep_str = str(row.get("report") or "")
-        row_rep_sha = str(row.get("report_sha256") or "")
-        if not rep_str or not SHA256_RE.match(row_rep_sha):
-            reasons.append(f"PASS row at {read_head[:12]} missing report path or digest")
-            continue
-        rep_p = Path(rep_str)
-        if rep_p.is_symlink() or os.path.realpath(str(rep_p.parent)) != expected_rep_dir:
-            reasons.append(f"PASS report {rep_str} sits outside kernel-denied {expected_rep_dir}")
-            continue
-        try:
-            rep_bytes, _ = read_regular_file(rep_p)
-        except OSError as exc:
-            reasons.append(f"PASS report {rep_str} unreadable: {exc}")
-            continue
-        actual_rep_sha = hashlib.sha256(rep_bytes).hexdigest()
-        if actual_rep_sha != row_rep_sha:
-            reasons.append(f"PASS report {rep_str} digest mismatch against review-records.jsonl")
-            continue
-        if actual_rep_sha in pending_shas:
-            reasons.append(f"PASS report {rep_p.name} is still uncommitted in pending transaction")
-            continue
-        if actual_rep_sha in revoked_shas:
-            reasons.append(f"PASS report {rep_p.name} was revoked due to snapshot drift")
-            continue
-        if (actual_rep_sha, read_snap_sha) not in committed_pairs:
-            reasons.append(f"PASS report {rep_p.name} is missing post-record authorization in {read_head}.committed.json")
-            continue
-        emb = re.search(r"<!--\s*verified-snapshot:\s*([0-9a-f]{64})\s+nonce=([A-Za-z0-9._-]+)\s*-->", rep_bytes.decode("utf-8", errors="replace"))
-        if not emb or emb.group(1) != read_snap_sha or emb.group(2) != str(read_snap.get("snapshot_nonce", "")):
-            reasons.append(f"PASS report {rep_p.name} lacks matching verified-snapshot attestation")
-            continue
-        if read_head == head and read_snap_sha != snap_sha:
-            reasons.append(f"PASS report {rep_p.name} snapshot digest does not match live head snapshot")
-    return reasons
-
+_load_gr_slice("fm_gr_snapshot_verify.py")
 
 def run_check(args):
     _load_extended_stdlib()
@@ -3205,16 +2342,21 @@ def run_check(args):
         if meta_err:
             return build_result(False, True, [meta_err], watch_keys=())
 
-    for label, ref in (("base", base), ("head", head)):
-        if git_run(repo_dir, "cat-file", "-e", f"{ref}^{{commit}}").returncode != 0:
-            return build_result(False, True, [f"{label} commit {ref} is not reachable in {repo_dir}"], watch_keys=())
-    mb_res = git_run(repo_dir, "merge-base", base, head)
-    if mb_res.returncode != 0 or not COMMIT_SHA_RE.match(mb_res.stdout.strip()):
-        return build_result(False, True, [f"cannot compute merge-base of {base} and {head} in {repo_dir}"], watch_keys=())
-    merge_base = mb_res.stdout.strip()
+    verified_mb = getattr(args, "_verified_merge_base", None)
+    precomputed_diff = getattr(args, "_precomputed_diff", None)
+    if verified_mb:
+        merge_base = verified_mb
+    else:
+        for label, ref in (("base", base), ("head", head)):
+            if git_run(repo_dir, "cat-file", "-e", f"{ref}^{{commit}}").returncode != 0:
+                return build_result(False, True, [f"{label} commit {ref} is not reachable in {repo_dir}"], watch_keys=())
+        mb_res = git_run(repo_dir, "merge-base", base, head)
+        if mb_res.returncode != 0 or not COMMIT_SHA_RE.match(mb_res.stdout.strip()):
+            return build_result(False, True, [f"cannot compute merge-base of {base} and {head} in {repo_dir}"], watch_keys=())
+        merge_base = mb_res.stdout.strip()
 
     ok_res, in_scope, active_rows, _, row_reasons = resolve_active_rows(
-        args, record_dir, repo_dir, merge_base, head, get_snap, meta_vals=meta_vals
+        args, record_dir, repo_dir, merge_base, head, get_snap, meta_vals=meta_vals, precomputed_diff=precomputed_diff
     )
     ok_watch = ("readiness",) if "readiness" in start_digests else ()
     if not ok_res:
@@ -3336,10 +2478,13 @@ def run_check(args):
 
 
 def _ensure_unconfined_supervisor(state_dir, task_id):
-    if sys.platform == "darwin" and (BIN / "fm-write-confinement.py").is_file() and state_dir and task_id:
+    if os.environ.get("FM_TASK_ID") or os.environ.get("FM_WRITE_CONFINEMENT"):
+        return "worker environment detected (FM_TASK_ID/FM_WRITE_CONFINEMENT); pre-code seals and eval runs are supervisor-only"
+    _wc_bin = _resolve_fm_bin_dir("fm-write-confinement.py")
+    if sys.platform == "darwin" and (_wc_bin / "fm-write-confinement.py").is_file() and state_dir and task_id:
         chk = subprocess.run(
-            [sys.executable, str(BIN / "fm-write-confinement.py"), "--check-active", str(state_dir), task_id],
-            capture_output=True, text=True, check=False,
+            ["/usr/bin/python3", "-I", "-B", str(_wc_bin / "fm-write-confinement.py"), "--check-active", str(state_dir), task_id],
+            capture_output=True, text=True, check=False, env=_scrubbed_exec_env(),
         )
         if chk.returncode == 0:
             return "worker write confinement is active; pre-code seals and eval runs are supervisor-only"
@@ -3347,6 +2492,9 @@ def _ensure_unconfined_supervisor(state_dir, task_id):
         return "supervisor state_dir missing or symlinked"
     try:
         Path(state_dir).mkdir(parents=True, exist_ok=True, mode=0o700)
+        st = os.lstat(str(state_dir))
+        if (st.st_mode & 0o002) != 0:
+            return f"state_dir {state_dir} is world-writable"
         probe = Path(state_dir) / f".sup-probe-{os.getpid()}-{secrets.token_hex(4)}"
         fd = os.open(str(probe), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         os.close(fd)
@@ -3356,23 +2504,168 @@ def _ensure_unconfined_supervisor(state_dir, task_id):
     return None
 
 
-def _check_pre_code_worktree_clean(repo_dir, record_dir, allow_late=False):
+ALLOWED_PRECODE_RECORD_FILES = frozenset({
+    "brief.md", "launch-brief.md", "case-plan.json", "case-plan.md", "case-plan.sha256",
+    "eval-plan.json", "eval-plan.sha256", "design.md", "contract.md",
+    "pre-code-check.md", "dispatch-resolution.json", "report.md",
+})
+EMBEDDED_PATCH_DIFF_RE = re.compile(r"(?m)^diff --git a/\S+ b/\S+")
+EMBEDDED_PATCH_UNIFIED_RE = re.compile(r"(?m)^--- a/\S+\n\+\+\+ b/\S+\n@@ ")
+EMBEDDED_B64_PAYLOAD_RE = re.compile(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{256,}={0,2}(?![A-Za-z0-9+/=])")
+
+
+def _validate_and_hash_precode_record_dir(record_dir):
     _load_extended_stdlib()
-    if allow_late:
-        return None
+    rec = Path(record_dir)
+    if not rec.is_dir() or rec.is_symlink():
+        return None, f"record_dir {record_dir} missing or symlinked"
+    digests = {}
+    for entry in sorted(rec.iterdir(), key=lambda p: p.name):
+        if entry.name not in ALLOWED_PRECODE_RECORD_FILES:
+            return None, f"unexpected file or directory in pre-code record_dir: {entry.name}"
+        try:
+            st = entry.lstat()
+        except OSError as exc:
+            return None, f"cannot stat {entry}: {exc}"
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+            return None, f"pre-code record_dir entry {entry.name} must be a regular non-symlink file"
+        if (st.st_mode & 0o111) != 0:
+            return None, f"pre-code record_dir entry {entry.name} must not be executable"
+        try:
+            raw, _ = _read_no_follow_bytes(entry)
+            text = raw.decode("utf-8")
+        except (OSError, UnicodeError) as exc:
+            return None, f"pre-code record_dir entry {entry.name} unreadable or invalid UTF-8: {exc}"
+        if "\x00" in text:
+            return None, f"pre-code record_dir entry {entry.name} contains NUL byte"
+        if entry.name != "pre-code-check.md":
+            if EMBEDDED_PATCH_DIFF_RE.search(text) or EMBEDDED_PATCH_UNIFIED_RE.search(text):
+                return None, f"pre-code record_dir entry {entry.name} contains an embedded unified diff or patch"
+            if EMBEDDED_B64_PAYLOAD_RE.search(text):
+                return None, f"pre-code record_dir entry {entry.name} contains a >=256-char base64 payload"
+        digests[entry.name] = hashlib.sha256(raw).hexdigest()
+    return digests, None
+
+
+def _hash_logs_head(repo_info):
+    _load_extended_stdlib()
+    lh = repo_info["gitdir"] / "logs" / "HEAD"
+    if not os.path.lexists(str(lh)):
+        return "ABSENT"
+    if os.path.islink(str(lh)):
+        raise ObjectIntegrityError(f"logs/HEAD is a symlink: {lh}")
+    raw, _ = _read_no_follow_bytes(lh)
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _check_pre_code_worktree_clean(repo_dir, record_dir, base_sha="", task_id="", return_state=False):
+    _load_extended_stdlib()
+    try:
+        info = _resolve_git_dirs_pure(repo_dir)
+    except (OSError, ObjectIntegrityError) as exc:
+        err = f"cannot resolve git worktree {repo_dir}: {exc}"
+        return (None, err) if return_state else err
+
+    rec_digests, rec_err = _validate_and_hash_precode_record_dir(record_dir)
+    if rec_err:
+        return (None, rec_err) if return_state else rec_err
+
+    try:
+        logs_head_digest = _hash_logs_head(info)
+    except (OSError, ObjectIntegrityError) as exc:
+        err = str(exc)
+        return (None, err) if return_state else err
+
+    stash_res = _isolated_git_run(repo_dir, "stash", "list", repo_info=info)
+    if stash_res.returncode != 0 or stash_res.stdout.strip():
+        err = "pre-code seal refuses worktree with non-empty git stash list"
+        return (None, err) if return_state else err
+    if os.path.lexists(str(info["common_dir"] / "refs" / "stash")) or os.path.lexists(str(info["common_dir"] / "logs" / "refs" / "stash")):
+        err = "pre-code seal refuses existing refs/stash or stash reflog"
+        return (None, err) if return_state else err
+
+    if base_sha and task_id:
+        refs_res = _isolated_git_run(repo_dir, "for-each-ref", "--format=%(refname) %(objectname)", repo_info=info)
+        if refs_res.returncode != 0:
+            err = "cannot enumerate git refs before seal"
+            return (None, err) if return_state else err
+        for ln in refs_res.stdout.splitlines():
+            parts = ln.strip().split()
+            if len(parts) != 2:
+                continue
+            rname, roid = parts
+            if task_id in rname:
+                anc = _isolated_git_run(repo_dir, "merge-base", "--is-ancestor", roid, base_sha, repo_info=info)
+                if anc.returncode != 0:
+                    err = f"ref {rname} ({roid[:12]}) is not an ancestor of merge-base {base_sha[:12]}"
+                    return (None, err) if return_state else err
+        logs_root = info["common_dir"] / "logs" / "refs" / "heads"
+        if logs_root.is_dir():
+            for lroot, _, lfiles in os.walk(str(logs_root), followlinks=False):
+                for lfn in lfiles:
+                    lp = Path(lroot) / lfn
+                    rel_l = str(lp.relative_to(logs_root))
+                    if task_id in rel_l:
+                        try:
+                            lraw, _ = _read_no_follow_bytes(lp)
+                        except OSError:
+                            continue
+                        for rln in lraw.decode("utf-8", errors="replace").splitlines():
+                            toks = rln.split()
+                            if len(toks) >= 2 and COMMIT_SHA_RE.match(toks[1]) and set(toks[1]) != {"0"}:
+                                anc = _isolated_git_run(repo_dir, "merge-base", "--is-ancestor", toks[1], base_sha, repo_info=info)
+                                if anc.returncode != 0:
+                                    err = f"reflog {rel_l} references non-ancestor commit {toks[1][:12]}"
+                                    return (None, err) if return_state else err
+
+    ls_v = _isolated_git_run(repo_dir, "ls-files", "-v", "-z", work_tree=True, index_file=True, repo_info=info, text=False)
+    if ls_v.returncode != 0:
+        err = f"git ls-files -v failed in {repo_dir}"
+        return (None, err) if return_state else err
+    for tok in ls_v.stdout.split(b"\x00"):
+        if not tok:
+            continue
+        if len(tok) < 3 or tok[:2] != b"H ":
+            err = f"index entry has forbidden flag (assume-unchanged or skip-worktree): {tok[:24]!r}"
+            return (None, err) if return_state else err
+
     repo_real = os.path.realpath(str(repo_dir))
     rec_real = os.path.realpath(str(record_dir))
     rec_in_repo = rec_real == repo_real or rec_real.startswith(repo_real.rstrip("/") + "/")
-    allowed_doc_names = {
-        "case-plan.json", "case-plan.md", "case-plan.sha256",
-        "eval-plan.json", "eval-plan.sha256", "design.md", "contract.md",
-        "pre-code-check.md",
-    }
-    st_proc = git_run_bytes(
-        repo_dir, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none"
-    )
-    if st_proc.returncode != 0:
-        return f"git status failed in {repo_dir}"
+    ref_for_tree = base_sha or "HEAD"
+    try:
+        with _VerifiedObjectStore(info) as vstore:
+            t_oid, _, _ = vstore.read_commit(ref_for_tree) if COMMIT_SHA_RE.match(ref_for_tree) else (
+                vstore.read_commit(_isolated_git_run(repo_dir, "rev-parse", "--verify", f"{ref_for_tree}^{{commit}}", repo_info=info).stdout.strip())[0],
+                None, None
+            )
+            tree_files, _ = vstore.walk_tree_closure(t_oid, max_entries=MAX_REPO_TREE_ENTRIES, materialize_blobs=False)
+    except (OSError, ObjectIntegrityError) as exc:
+        err = f"cannot verify base tree before seal: {exc}"
+        return (None, err) if return_state else err
+
+    stage_res = _isolated_git_run(repo_dir, "ls-files", "--stage", "-z", work_tree=True, index_file=True, repo_info=info, text=False)
+    if stage_res.returncode != 0:
+        err = f"git ls-files --stage failed in {repo_dir}"
+        return (None, err) if return_state else err
+    stage_map = {}
+    for entry in stage_res.stdout.split(b"\x00"):
+        if not entry:
+            continue
+        meta_b, sep, path_b = entry.partition(b"\t")
+        if not sep:
+            err = "malformed ls-files --stage entry"
+            return (None, err) if return_state else err
+        parts = meta_b.decode("ascii", errors="replace").split()
+        if len(parts) != 3 or parts[2] != "0":
+            err = f"conflicted or malformed index stage entry: {meta_b!r}"
+            return (None, err) if return_state else err
+        rel_p = path_b.decode("utf-8", errors="surrogateescape")
+        stage_map[rel_p] = (parts[0], parts[1].lower())
+    expected_map = {e[3]: (e[0], e[2].lower()) for e in tree_files.values()}
+    if stage_map != expected_map:
+        err = "git index does not match base tree 1-to-1 before seal"
+        return (None, err) if return_state else err
 
     def _allowed_ignored_file(rel_posix):
         abs_p = Path(repo_real) / rel_posix
@@ -3387,45 +2680,120 @@ def _check_pre_code_worktree_clean(repo_dir, record_dir, allow_late=False):
             return True
         if p_obj.parent.name == "__pycache__" and p_obj.suffix in (".pyc", ".pyo"):
             return True
-        if rec_in_repo and _is_under_any(abs_p, [rec_real]) and (st.st_mode & 0o111) == 0 and p_obj.name in allowed_doc_names:
+        if rec_in_repo and _is_under_any(abs_p, [rec_real]) and (st.st_mode & 0o111) == 0 and p_obj.name in ALLOWED_PRECODE_RECORD_FILES:
             return True
         return False
 
+    st_proc = _isolated_git_run(
+        repo_dir, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none",
+        work_tree=True, index_file=True, repo_info=info, text=False,
+    )
+    if st_proc.returncode != 0:
+        err = f"git status failed in {repo_dir}"
+        return (None, err) if return_state else err
     for token in st_proc.stdout.split(b"\x00"):
         if not token:
             continue
         line = token.decode("utf-8", errors="surrogateescape")
         if len(line) < 4:
-            return f"unexpected git status token: {line!r}"
+            err = f"unexpected git status token: {line!r}"
+            return (None, err) if return_state else err
         code = line[:2]
         rel = line[3:]
         if code != "!!":
             abs_p = Path(repo_real) / rel
             if code == "??" and rec_in_repo and _is_under_any(abs_p, [rec_real]) and _allowed_ignored_file(rel):
                 continue
-            return f"worktree has uncommitted or untracked changes before seal: {line!r}"
+            err = f"worktree has uncommitted or untracked changes before seal: {line!r}"
+            return (None, err) if return_state else err
         target = Path(repo_real) / rel
         if os.path.islink(str(target)):
-            return f"ignored symlink forbidden in pre-seal worktree: {rel}"
+            err = f"ignored symlink forbidden in pre-seal worktree: {rel}"
+            return (None, err) if return_state else err
         if target.is_dir():
-            walk_err = []
-            def _on_walk_err(exc):
-                walk_err.append(str(exc))
-            for cur_root, dirs, files in os.walk(str(target), followlinks=False, onerror=_on_walk_err):
+            for cur_root, dirs, files in os.walk(str(target), followlinks=False):
                 for dn in dirs:
-                    dp = Path(cur_root) / dn
-                    if dp.is_symlink():
-                        return f"symlink directory inside ignored path {dp}"
+                    if (Path(cur_root) / dn).is_symlink():
+                        err = f"symlink directory inside ignored path {rel}/{dn}"
+                        return (None, err) if return_state else err
                 for fn in files:
-                    fp = Path(cur_root) / fn
-                    rel_child = str(fp.relative_to(repo_real)).replace("\\", "/")
+                    rel_child = str((Path(cur_root) / fn).relative_to(repo_real)).replace("\\", "/")
                     if not _allowed_ignored_file(rel_child):
-                        return f"non-bytecode ignored file inside {rel}: {rel_child}"
-            if walk_err:
-                return f"unreadable ignored directory {rel}: {walk_err[0]}"
+                        err = f"non-bytecode ignored file inside {rel}: {rel_child}"
+                        return (None, err) if return_state else err
         elif not _allowed_ignored_file(rel):
-            return f"disallowed ignored file in pre-seal worktree: {rel}"
-    return None
+            err = f"disallowed ignored file in pre-seal worktree: {rel}"
+            return (None, err) if return_state else err
+
+    hash_algo = info["hash_algo"]
+    seen_disk = set()
+    walk_err = []
+
+    def _on_walk_err(exc):
+        walk_err.append(str(exc))
+
+    for cur_root, dirs, files in os.walk(repo_real, followlinks=False, onerror=_on_walk_err):
+        dirs[:] = [d for d in dirs if not (cur_root == repo_real and d == ".git")]
+        for d in list(dirs):
+            dp = os.path.join(cur_root, d)
+            if os.path.islink(dp):
+                rel_d = os.path.relpath(dp, repo_real).replace("\\", "/")
+                if rel_d not in expected_map or expected_map[rel_d][0] != "120000":
+                    err = f"unexpected symlink directory in pre-seal worktree: {rel_d}"
+                    return (None, err) if return_state else err
+                seen_disk.add(rel_d)
+                raw_d = os.readlink(dp).encode("utf-8", errors="surrogateescape")
+                blob_oid = hashlib.new(hash_algo, f"blob {len(raw_d)}\x00".encode("ascii") + raw_d).hexdigest()
+                if blob_oid != expected_map[rel_d][1]:
+                    err = f"on-disk symlink {rel_d} diverges from base tree (possible assume-unchanged or skip-worktree)"
+                    return (None, err) if return_state else err
+                dirs.remove(d)
+        for fn in files:
+            fp = os.path.join(cur_root, fn)
+            rel_f = os.path.relpath(fp, repo_real).replace("\\", "/")
+            if rel_f == ".git":
+                continue
+            if rel_f not in expected_map:
+                if _allowed_ignored_file(rel_f):
+                    continue
+                err = f"untracked or excluded file on disk before seal: {rel_f}"
+                return (None, err) if return_state else err
+            seen_disk.add(rel_f)
+            exp_mode, exp_oid = expected_map[rel_f]
+            if exp_mode == "160000":
+                continue
+            try:
+                st = os.lstat(fp)
+            except OSError as exc:
+                err = f"cannot stat {rel_f}: {exc}"
+                return (None, err) if return_state else err
+            if exp_mode == "120000":
+                if not stat.S_ISLNK(st.st_mode):
+                    err = f"expected symlink at {rel_f}"
+                    return (None, err) if return_state else err
+                raw_b = os.readlink(fp).encode("utf-8", errors="surrogateescape")
+            else:
+                if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+                    err = f"expected regular file at {rel_f}"
+                    return (None, err) if return_state else err
+                try:
+                    raw_b, _ = _read_no_follow_bytes(fp)
+                except OSError as exc:
+                    err = f"cannot read {rel_f}: {exc}"
+                    return (None, err) if return_state else err
+            blob_oid = hashlib.new(hash_algo, f"blob {len(raw_b)}\x00".encode("ascii") + raw_b).hexdigest()
+            if blob_oid != exp_oid:
+                err = f"on-disk file {rel_f} diverges from base tree (possible assume-unchanged or skip-worktree)"
+                return (None, err) if return_state else err
+    if walk_err:
+        err = f"cannot walk worktree {repo_dir}: {walk_err[0]}"
+        return (None, err) if return_state else err
+    missing_disk = {p for p, (m, _) in expected_map.items() if m != "160000"} - seen_disk
+    if missing_disk:
+        err = f"tracked file(s) missing from disk before seal: {', '.join(sorted(missing_disk)[:5])}"
+        return (None, err) if return_state else err
+    state_snap = {"record_digests": rec_digests, "logs_head": logs_head_digest}
+    return (state_snap, None) if return_state else None
 
 
 def _select_pre_code_reviewer(config_dir, author_models, explicit_model=""):
@@ -3473,10 +2841,18 @@ def run_pre_code_check(args):
     err = _ensure_unconfined_supervisor(state_dir, task_id)
     if err:
         return {"ok": False, "reason": err}
-    if args.allow_late and not (args.late_reason or "").strip():
-        return {"ok": False, "reason": "--allow-late requires non-empty --late-reason"}
+    meta_path = state_dir / f"{task_id}.meta"
+    if os.path.lexists(str(meta_path)):
+        mvals, merr = _read_meta_scopes_strict(meta_path)
+        if merr:
+            return {"ok": False, "reason": merr}
+        if (mvals or {}).get("kind", "ship") != "scout":
+            return {"ok": False, "reason": f"pre-code seal must precede kind=ship spawn; {meta_path} already exists"}
     if not os.path.isdir(str(repo_dir)) or os.path.islink(str(repo_dir)):
         return {"ok": False, "reason": f"repo_dir {repo_dir} unavailable"}
+    int_err = _verify_repo_object_integrity(repo_dir)
+    if int_err:
+        return {"ok": False, "reason": int_err}
     mb = git_run(repo_dir, "merge-base", args.base, args.head)
     hd = git_run(repo_dir, "rev-parse", "--verify", f"{args.head}^{{commit}}")
     if mb.returncode != 0 or hd.returncode != 0:
@@ -3484,10 +2860,14 @@ def run_pre_code_check(args):
     merge_base, head_sha = mb.stdout.strip(), hd.stdout.strip()
     cnt_res = git_run(repo_dir, "rev-list", "--count", f"{merge_base}..{head_sha}")
     commit_count = int(cnt_res.stdout.strip()) if cnt_res.returncode == 0 and cnt_res.stdout.strip().isdigit() else -1
-    if not args.allow_late and commit_count != 0:
+    if commit_count != 0:
         return {"ok": False, "reason": f"pre-code seal requires 0 commits between {merge_base[:12]} and {head_sha[:12]} (found {commit_count})"}
+    base_tree = git_run(repo_dir, "rev-parse", "--verify", f"{merge_base}^{{tree}}").stdout.strip()
+    head_tree = git_run(repo_dir, "rev-parse", "--verify", f"{head_sha}^{{tree}}").stdout.strip()
+    if not base_tree or base_tree != head_tree:
+        return {"ok": False, "reason": "HEAD tree must equal merge-base tree before pre-code seal"}
 
-    dirty_err = _check_pre_code_worktree_clean(repo_dir, record_dir, allow_late=args.allow_late)
+    pre_snap, dirty_err = _check_pre_code_worktree_clean(repo_dir, record_dir, base_sha=merge_base, task_id=task_id, return_state=True)
     if dirty_err:
         return {"ok": False, "reason": dirty_err}
 
@@ -3521,10 +2901,7 @@ def run_pre_code_check(args):
             return {"ok": False, "reason": chk_err}
         eval_fields = {**cinfo["digests"], "eval_checker_sha256": checker_sha, "expected_config": eval_plan_obj.get("expected_config", "")}
 
-    meta_vals, _ = _read_meta_scopes_strict(state_dir / f"{task_id}.meta")
     authors = [a.strip() for a in (args.author_models or "").split(",") if a.strip()]
-    if not authors and meta_vals and meta_vals.get("model"):
-        authors = [meta_vals["model"]]
     if not authors:
         authors = ["claude-opus-4-6"]
     rev_entry, rerr = _select_pre_code_reviewer(config_dir, authors, explicit_model=args.model)
@@ -3613,25 +2990,30 @@ def run_pre_code_check(args):
         if p_meta.get("verdict") in VALID_VERDICTS and ({derive_model_family(m) for m in p_models} != {derive_model_family(m) for m in served}):
             return {"ok": False, "reason": "pre-code-check.md Model header family mismatches child served_models"}
 
-        dirty_after = _check_pre_code_worktree_clean(repo_dir, record_dir, allow_late=args.allow_late)
+        post_snap, dirty_after = _check_pre_code_worktree_clean(repo_dir, record_dir, base_sha=merge_base, task_id=task_id, return_state=True)
         if dirty_after:
             return {"ok": False, "reason": f"worktree dirtied during pre-code review: {dirty_after}"}
-        if not args.allow_late:
-            cnt2 = git_run(repo_dir, "rev-list", "--count", f"{merge_base}..{head_sha}")
-            if cnt2.returncode != 0 or int(cnt2.stdout.strip() or "-1") != 0:
-                return {"ok": False, "reason": "commits landed during pre-code check"}
+        if post_snap["record_digests"] != pre_snap["record_digests"]:
+            return {"ok": False, "reason": "record_dir artifacts changed between t_pre and t_post during pre-code review"}
+        if post_snap["logs_head"] != pre_snap["logs_head"]:
+            return {"ok": False, "reason": "HEAD reflog mutated between t_pre and t_post during pre-code review"}
+        cnt2 = git_run(repo_dir, "rev-list", "--count", f"{merge_base}..{head_sha}")
+        if cnt2.returncode != 0 or int(cnt2.stdout.strip() or "-1") != 0:
+            return {"ok": False, "reason": "commits landed during pre-code check"}
+        tree_at_seal = git_run(repo_dir, "rev-parse", "--verify", "HEAD^{tree}").stdout.strip()
+        if tree_at_seal != base_tree:
+            return {"ok": False, "reason": "HEAD tree changed during pre-code review"}
 
         sess_dest = state_dir / f"{task_id}.pre-code-session-r{round_num}.jsonl"
         _atomic_write_readonly(sess_dest, sess_bytes, mode=0o444)
         _atomic_write_readonly(existing_pre, combined_md.encode("utf-8"), mode=0o644)
-        tree_at_seal = git_run(repo_dir, "rev-parse", "--verify", "HEAD^{tree}").stdout.strip()
         seal_doc = {
             "schema": "fm-pre-code-seal.v1",
             "task_id": task_id,
-            "seal_kind": "late-plan" if args.allow_late else "pre-code",
-            "late_reason": (args.late_reason or "").strip(),
+            "seal_kind": "pre-code",
+            "late_reason": "",
             "base_sha_at_seal": merge_base,
-            "head_commits_at_seal": commit_count,
+            "head_commits_at_seal": 0,
             "pre_code_clean_worktree": True,
             "worktree_tree_sha": tree_at_seal,
             "sealed_epoch": int(time.time()),
@@ -3654,295 +3036,540 @@ def run_pre_code_check(args):
         shutil.rmtree(scratch, ignore_errors=True)
 
 
-def _export_readonly_git_archive(repo_dir, head_sha, dest_dir):
-    dest_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    arch = subprocess.run(
-        ["git", "-C", str(repo_dir), "archive", "--format=tar", head_sha],
-        capture_output=True, check=False, env=clean_git_env(),
-    )
-    if arch.returncode != 0:
-        return f"git archive failed for {head_sha}"
-    ext = subprocess.run(["tar", "-xf", "-", "-C", str(dest_dir)], input=arch.stdout, capture_output=True, check=False)
-    if ext.returncode != 0:
-        return "tar extract failed for git archive"
-    for root_p, dirs, files in os.walk(str(dest_dir), followlinks=False):
-        for fn in files:
-            fp = Path(root_p) / fn
-            if not fp.is_symlink():
-                os.chmod(fp, 0o444)
-        for dn in dirs:
-            dp = Path(root_p) / dn
-            if not dp.is_symlink():
-                os.chmod(dp, 0o555)
-    os.chmod(dest_dir, 0o555)
-    return None
+_load_gr_slice("fm_gr_candidate_runner.py")
 
+_load_gr_slice("fm_gr_repair_purity.py")
 
-def _run_confined_candidate(cmd_str, sandbox_in, sandbox_out, source_dir, deny_paths, env_extra):
-    sb_profile = sandbox_in.parent / "candidate.sb"
-    argv = ["/bin/bash", "-c", cmd_str]
-    if sys.platform == "darwin":
-        if not os.path.exists("/usr/bin/sandbox-exec"):
-            return None, "Darwin sandbox-exec unavailable for Row 2 candidate confinement"
-
-        def _sb_rx(pat):
-            return "(regex #" + json.dumps(pat, ensure_ascii=False).replace("\\\\", "\\") + ")"
-
-        rules = [
-            "(version 1)",
-            "(allow default)",
-            "(deny network-outbound)",
-            "(deny file-write* (subpath \"/\"))",
-            f"(allow file-write* (literal \"/dev/null\") (subpath {json.dumps(os.path.abspath(str(sandbox_out)))}) (subpath {json.dumps(os.path.realpath(str(sandbox_out)))}))",
-        ]
-        for dp in deny_paths:
-            if not dp:
-                continue
-            for dp_form in dict.fromkeys([os.path.abspath(str(dp)), os.path.realpath(str(dp))]):
-                rules.append(f"(deny file-read* (subpath {json.dumps(dp_form)}))")
-                dp_p = Path(dp_form)
-                if dp_p.name and dp_p.parent != dp_p:
-                    ci_tail = "".join(f"[{c.lower()}{c.upper()}]" if c.isalpha() else re.escape(c) for c in dp_p.name)
-                    rules.append("(deny file-read* " + _sb_rx("^" + re.escape(str(dp_p.parent)) + "/" + ci_tail + r"(/.*)?$") + ")")
-        sb_profile.write_text("\n".join(rules) + "\n", encoding="utf-8")
-        run_cmd = ["/usr/bin/sandbox-exec", "-f", str(sb_profile), *argv]
-    elif sys.platform.startswith("linux"):
-        if not shutil.which("bwrap"):
-            return None, "bwrap unavailable on Linux for Row 2 candidate confinement"
-        run_cmd = [
-            "bwrap", "--unshare-net", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
-            "--bind", str(sandbox_out), str(sandbox_out),
-        ]
-        norm_denies = []
-        for dp in deny_paths:
-            if not dp:
-                continue
-            for dp_form in dict.fromkeys([os.path.abspath(str(dp)), os.path.realpath(str(dp))]):
-                if os.path.exists(dp_form) and dp_form not in norm_denies:
-                    norm_denies.append(dp_form)
-        norm_denies.sort(key=lambda p: (len(Path(p).parts), p))
-        mounted_denies = []
-        for dp_form in norm_denies:
-            if any(dp_form == m or dp_form.startswith(m.rstrip("/") + "/") for m in mounted_denies):
-                continue
-            mounted_denies.append(dp_form)
-            run_cmd.extend(["--tmpfs", dp_form])
-        run_cmd.extend(argv)
-    else:
-        return None, f"unsupported platform {sys.platform} for Row 2 candidate confinement"
-
-    env = {
-        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-        "PYTHONDONTWRITEBYTECODE": "1",
-        "FM_EVAL_INPUT_DIR": str(sandbox_in),
-        "FM_EVAL_OUTPUT_DIR": str(sandbox_out),
-        "FM_EVAL_SOURCE_DIR": str(source_dir),
-        **env_extra,
-    }
-    proc = subprocess.run(run_cmd, cwd=str(source_dir), env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
-    return proc, None
-
-
-def run_eval_suite(args):
-    """Privilege-separated Row 2 eval runner: confined candidate execution + supervisor custody scoring and receipt minting."""
+def verify_repair_lane_diff(repo_dir, merge_base, head, *, meta_vals=None, home_dir=None, remote_ref="", remote_url=""):
     _load_extended_stdlib()
-    task_id = args.task_id
-    record_dir = Path(args.record_dir)
-    repo_dir = Path(args.repo_dir)
-    state_dir = Path(args.state_dir) if args.state_dir else (record_dir.parent.parent / "state")
-    config_dir = Path(args.config_dir) if args.config_dir else (state_dir.parent / "config")
+    import difflib
+    cls = classify_diff_paths(repo_dir, merge_base, head)
+    if not cls.get("ok"):
+        return False, cls.get("error") or "diff classification failed"
+    if not cls.get("rows"):
+        return True, None
+    try:
+        governed, _ = _is_repo_governed_at_refs(repo_dir, (merge_base, head))
+    except (OSError, ObjectIntegrityError) as exc:
+        return False, str(exc)
+    if not governed:
+        return True, None
 
+    ok_local, local_err = _is_authoritative_local_only(repo_dir, meta_vals, home_dir, remote_ref=remote_ref, remote_url=remote_url)
+    if not ok_local:
+        return False, (
+            f"repair-lane refused on remote-backed or unregistered guard/workflow-governed repository "
+            f"({local_err}); remote Row 1-3 gate removals must use the normal 0-commit sealed and reviewed path"
+        )
+
+    try:
+        info = _resolve_git_dirs_pure(repo_dir)
+        trusted_shas = _load_trusted_checkout_shas(home_dir)
+        with _VerifiedObjectStore(info) as vstore:
+            mb_tree_oid, _, _ = vstore.read_commit(merge_base)
+            hd_tree_oid, _, _ = vstore.read_commit(head)
+            mb_files, _ = vstore.walk_tree_closure(mb_tree_oid, max_entries=MAX_REPO_TREE_ENTRIES, materialize_blobs=False)
+            hd_files, _ = vstore.walk_tree_closure(hd_tree_oid, max_entries=MAX_REPO_TREE_ENTRIES, materialize_blobs=False)
+            req_b, rerr_b = _load_committed_required_checks(mb_files, vstore)
+            if rerr_b:
+                return False, rerr_b
+            req_h, rerr_h = _load_committed_required_checks(hd_files, vstore)
+            if rerr_h:
+                return False, rerr_h
+            committed_required = req_b | req_h
+
+            changed_keys = sorted(
+                k for k in (set(mb_files) | set(hd_files))
+                if mb_files.get(k) != hd_files.get(k)
+            )
+            if not changed_keys:
+                return False, "empty repair-lane diff"
+            for k in changed_keys:
+                mb_e = mb_files.get(k)
+                hd_e = hd_files.get(k)
+                if k == "docs/guards/retired.json":
+                    if hd_e is None or hd_e[0] == "120000":
+                        return False, "invalid docs/guards/retired.json"
+                    continue
+                if mb_e is None:
+                    return False, f"repair-lane forbids adding new file {k}"
+                if hd_e is None:
+                    if k.startswith(".github/workflows/"):
+                        _, mb_raw = vstore.get(mb_e[2])
+                        wdoc = _parse_yaml_strict(mb_raw.decode("utf-8"), f"base:{k}")
+                        jobs = (wdoc or {}).get("jobs") or {}
+                        for jid, jcfg in jobs.items():
+                            jname = str((jcfg or {}).get("name") or jid)
+                            if jid in committed_required or jname in committed_required:
+                                return False, f"repair-lane cannot delete required workflow job {jid!r} in {k}"
+                    continue
+                if mb_e[0] == "120000" or hd_e[0] == "120000":
+                    return False, f"repair-lane forbids symlink file {k}"
+                _, mb_raw = vstore.get(mb_e[2])
+                _, hd_raw = vstore.get(hd_e[2])
+                mb_txt = mb_raw.decode("utf-8")
+                hd_txt = hd_raw.decode("utf-8")
+                if k in ("docs/guards/registry.json", "docs/defaults/registry.json"):
+                    b_doc = strict_json_loads(mb_txt)
+                    h_doc = strict_json_loads(hd_txt)
+                    list_key = "guards" if k == "docs/guards/registry.json" else ("defaults" if "defaults" in b_doc else "entries")
+                    b_items = b_doc.get(list_key)
+                    h_items = h_doc.get(list_key)
+                    if not isinstance(b_items, list) or not isinstance(h_items, list):
+                        return False, f"invalid registry list in {k}"
+                    b_map = {str(x.get("id")): x for x in b_items if isinstance(x, dict) and x.get("id")}
+                    h_map = {str(x.get("id")): x for x in h_items if isinstance(x, dict) and x.get("id")}
+                    if set(h_map) - set(b_map):
+                        return False, f"repair-lane forbids adding registry entries in {k}"
+                    if not (set(b_map) - set(h_map)):
+                        return False, f"repair-lane registry edit in {k} must retire at least one entry"
+                    for eid, hitem in h_map.items():
+                        if json.dumps(b_map[eid], sort_keys=True) != json.dumps(hitem, sort_keys=True):
+                            return False, f"repair-lane forbids modifying surviving registry entry {eid!r} in {k}"
+                    continue
+                if k.startswith(".github/workflows/"):
+                    b_wf = _parse_yaml_strict(mb_txt, f"base:{k}")
+                    h_wf = _parse_yaml_strict(hd_txt, f"head:{k}")
+                    if not isinstance(b_wf, dict) or not isinstance(h_wf, dict):
+                        return False, f"invalid workflow YAML in {k}"
+                    b_jobs = b_wf.get("jobs") or {}
+                    h_jobs = h_wf.get("jobs") or {}
+                    if set(h_jobs) - set(b_jobs):
+                        return False, f"repair-lane forbids adding jobs in {k}"
+                    affected = set()
+                    deleted_jobs = set(b_jobs) - set(h_jobs)
+                    for dj in deleted_jobs:
+                        affected.add(dj)
+                        for sj, scfg in h_jobs.items():
+                            needs = (scfg or {}).get("needs")
+                            nlist = [needs] if isinstance(needs, str) else (needs if isinstance(needs, list) else [])
+                            if dj in nlist:
+                                return False, f"repair-lane deleted non-leaf job {dj!r} still needed by {sj!r}"
+                    for jid, hcfg in h_jobs.items():
+                        bcfg = b_jobs[jid]
+                        if json.dumps(bcfg, sort_keys=True) == json.dumps(hcfg, sort_keys=True):
+                            continue
+                        affected.add(jid)
+                        b_steps = list((bcfg or {}).get("steps") or [])
+                        h_steps = list((hcfg or {}).get("steps") or [])
+                        if len(h_steps) >= len(b_steps):
+                            return False, f"repair-lane workflow job {jid!r} must remove step(s) with zero additions"
+                        b_ser = [json.dumps(s, sort_keys=True) for s in b_steps]
+                        h_ser = [json.dumps(s, sort_keys=True) for s in h_steps]
+                        it = iter(b_ser)
+                        if not all(hs in it for hs in h_ser):
+                            return False, f"repair-lane forbids adding or modifying surviving workflow steps in {k}:{jid}"
+                        b_meta = {mk: mv for mk, mv in bcfg.items() if mk != "steps"}
+                        h_meta = {mk: mv for mk, mv in hcfg.items() if mk != "steps"}
+                        if json.dumps(b_meta, sort_keys=True) != json.dumps(h_meta, sort_keys=True):
+                            return False, f"repair-lane forbids altering job configuration in {k}:{jid}"
+                    if not affected:
+                        return False, f"repair-lane workflow edit in {k} changed non-job metadata"
+                    for tree_lbl, t_doc, t_files in (("base", b_wf, mb_files), ("head", h_wf, hd_files)):
+                        werr = _verify_closed_workflow_tree(t_doc, f"{tree_lbl}:{k}", t_files, vstore, affected, committed_required, trusted_shas)
+                        if werr:
+                            return False, werr
+                    continue
+                if not k.endswith((".sh", ".bash", ".py")):
+                    return False, f"repair-lane unsupported file modification {k}"
+                b_lines = mb_txt.splitlines()
+                h_lines = hd_txt.splitlines()
+                added = []
+                removed = []
+                for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, b_lines, h_lines).get_opcodes():
+                    if tag in ("insert", "replace"):
+                        added.extend(h_lines[j1:j2])
+                    if tag in ("delete", "replace"):
+                        removed.extend(b_lines[i1:i2])
+                non_comment_added = [ln.strip() for ln in added if ln.strip() and not ln.strip().startswith("#")]
+                if non_comment_added:
+                    return False, f"repair-lane forbids adding executable lines in {k}: {non_comment_added[0]!r}"
+                if not removed:
+                    return False, f"repair-lane edit in {k} removes no lines"
+                for rln in removed:
+                    rs = rln.strip()
+                    if not rs or rs.startswith("#"):
+                        continue
+                    if re.match(r"^(?:def |function |[A-Za-z_][A-Za-z0-9_]*\s*\(\)\s*\{)", rs):
+                        return False, f"repair-lane forbids function-definition edits in {k}"
+                    if re.search(r"\b(?:run_check|run_ci_guard)\b", rs):
+                        return False, f"repair-lane forbids named wrapper edits in {k}: {rs!r}"
+                    is_gate_del = bool(
+                        re.match(r"^(?:(?:bash|/bin/bash|sh|/bin/sh|python3|/usr/bin/python3)\s+)?\.?/?(?:bin|scripts|ci|tests)/[A-Za-z0-9_./-]+\.(?:sh|py)\b", rs)
+                        or re.match(r"^(?:exit|return)\s+[1-9][0-9]*\b", rs)
+                    )
+                    if not is_gate_del:
+                        return False, f"repair-lane forbids non-gate deletion in {k}: {rs!r}"
+                for t_lbl, t_txt, t_files in (("base", mb_txt, mb_files), ("head", hd_txt, hd_files)):
+                    if k.endswith(".py"):
+                        perr = _verify_pure_readonly_python(t_txt, f"{t_lbl}:{k}", t_files, vstore, True)
+                        if perr:
+                            return False, perr
+                    else:
+                        serr = _verify_pure_readonly_shell(t_txt, f"{t_lbl}:{k}", t_files, vstore, {})
+                        if serr:
+                            return False, serr
+        return True, None
+    except (OSError, ValueError, UnicodeError, ObjectIntegrityError, YamlParseError) as exc:
+        return False, str(exc)
+
+
+_load_gr_slice("fm_gr_worktree_ctx.py")
+
+def _run_check_worktree_single(args, info, vstore, *, integrity_checked=False):
+    repo_dir = Path(args.repo_dir)
+    head_ref = args.head or "HEAD"
+    base_ref = args.base
+    if COMMIT_SHA_RE.match(head_ref):
+        head_sha = head_ref.lower()
+    else:
+        hd_res = _isolated_git_run(repo_dir, "rev-parse", "--verify", f"{head_ref}^{{commit}}", repo_info=info)
+        if hd_res.returncode != 0 or not COMMIT_SHA_RE.match(hd_res.stdout.strip()):
+            return {"schema": "fm-guard-readiness-result.v1", "ok": False, "in_scope": True, "reasons": [f"cannot resolve head {head_ref!r}"]}
+        head_sha = hd_res.stdout.strip().lower()
+
+    remote_ref = (getattr(args, "remote_ref", "") or "").strip()
+    remote_name = (getattr(args, "remote_name", "") or "").strip()
+    remote_url = (getattr(args, "remote_url", "") or "").strip()
+    pushed_branch = (getattr(args, "pushed_branch", "") or "").strip()
+    if not pushed_branch:
+        pr_ref = (getattr(args, "pushed_ref", "") or "").strip()
+        if pr_ref.startswith("refs/heads/"):
+            pushed_branch = pr_ref[len("refs/heads/"):]
+        else:
+            sb = _isolated_git_run(repo_dir, "symbolic-ref", "--quiet", "--short", "HEAD", repo_info=info)
+            pushed_branch = sb.stdout.strip() if sb.returncode == 0 else ""
+
+    base_oid_fast = ""
+    if not base_ref:
+        cands = []
+        if remote_name and remote_ref.startswith("refs/heads/"):
+            rb = remote_ref[len("refs/heads/"):]
+            if rb and rb != pushed_branch:
+                cands.append(f"refs/remotes/{remote_name}/{rb}")
+        cands.extend(("origin/main", "main", "origin/master", "master"))
+        for cand in cands:
+            full_cands = (cand,) if cand.startswith("refs/") else (f"refs/remotes/{cand}", f"refs/heads/{cand}")
+            for fc in full_cands:
+                lp = info["common_dir"] / fc
+                if os.path.lexists(str(lp)) and not os.path.islink(str(lp)):
+                    try:
+                        rb_bytes, _ = _read_no_follow_bytes(lp)
+                        oid_c = rb_bytes.decode("ascii", errors="replace").strip().lower()
+                        if COMMIT_SHA_RE.match(oid_c):
+                            vstore.read_commit(oid_c)
+                            base_ref = cand
+                            base_oid_fast = oid_c
+                            break
+                    except (OSError, ObjectIntegrityError):
+                        pass
+            if base_ref:
+                break
+            cr = _isolated_git_run(repo_dir, "rev-parse", "--verify", f"{cand}^{{commit}}", repo_info=info)
+            if cr.returncode == 0 and COMMIT_SHA_RE.match(cr.stdout.strip()):
+                base_ref = cand
+                base_oid_fast = cr.stdout.strip().lower()
+                break
+    if not base_ref:
+        return {"schema": "fm-guard-readiness-result.v1", "ok": False, "in_scope": True, "reasons": ["cannot resolve base ref"]}
+
+    merge_base = ""
+    if base_oid_fast and integrity_checked:
+        try:
+            _, h_parents, _ = vstore.read_commit(head_sha)
+            if head_sha == base_oid_fast or base_oid_fast in h_parents:
+                merge_base = base_oid_fast
+        except (OSError, ObjectIntegrityError):
+            merge_base = ""
+    if not merge_base:
+        mb_res = _isolated_git_run(repo_dir, "merge-base", base_ref, head_sha, repo_info=info)
+        if mb_res.returncode != 0 or not COMMIT_SHA_RE.match(mb_res.stdout.strip()):
+            return {"schema": "fm-guard-readiness-result.v1", "ok": False, "in_scope": True, "reasons": [f"cannot compute merge-base of {base_ref} and {head_sha[:12]}"]}
+        merge_base = mb_res.stdout.strip().lower()
+
+    if not integrity_checked:
+        int_err = _verify_repo_object_integrity(repo_dir, check_commits=(merge_base, head_sha), repo_info=info)
+        if int_err:
+            return {"schema": "fm-guard-readiness-result.v1", "ok": False, "in_scope": True, "reasons": [int_err]}
+    else:
+        try:
+            vstore.read_commit(merge_base)
+            vstore.read_commit(head_sha)
+        except (OSError, ObjectIntegrityError) as exc:
+            return {"schema": "fm-guard-readiness-result.v1", "ok": False, "in_scope": True, "reasons": [str(exc)]}
+
+    cls = classify_diff_paths(repo_dir, merge_base, head_sha, preverified_store=vstore, repo_info=info, skip_integrity=True)
+    if not cls.get("ok"):
+        return {"schema": "fm-guard-readiness-result.v1", "ok": False, "in_scope": True, "reasons": [cls.get("error") or "diff classification failed"]}
+
+    if cls.get("rows") and remote_ref and not remote_ref.startswith("refs/heads/"):
+        return {"schema": "fm-guard-readiness-result.v1", "ok": False, "in_scope": True, "reasons": [f"refusing non-branch remote push destination {remote_ref!r} for Row 1-3 change"]}
+
+    try:
+        ctx = _resolve_worktree_supervisor_context(
+            repo_dir,
+            info,
+            pushed_branch=pushed_branch,
+            explicit_record_dir=getattr(args, "record_dir", "") or "",
+            explicit_task_id=getattr(args, "task_id", "") or "",
+            explicit_state_dir=getattr(args, "state_dir", "") or "",
+            explicit_home=getattr(args, "home", "") or "",
+        )
+    except (OSError, ValueError) as exc:
+        return {"schema": "fm-guard-readiness-result.v1", "ok": False, "in_scope": True, "reasons": [str(exc)]}
+
+    home_dir = ctx["home_dir"]
+    state_dir = ctx["state_dir"]
+    task_id = ctx["task_id"]
+    meta_file = ctx["meta_file"]
+    meta_vals = ctx["meta_vals"]
+    rec_dir = ctx["rec_dir"]
+    seal_file = ctx["seal_file"]
+
+    if meta_vals.get("kind") == "scout":
+        return {"schema": "fm-guard-readiness-result.v1", "ok": True, "in_scope": False, "active_rows": [], "reasons": [], "exempt": "scout"}
+
+    is_repair = bool(getattr(args, "repair_lane", False)) or (os.environ.get("FM_REPAIR_LANE") == "1") or (meta_vals.get("mode") == "repair-lane")
+    if is_repair:
+        ok_rep, rep_err = verify_repair_lane_diff(
+            repo_dir, merge_base, head_sha,
+            meta_vals=meta_vals, home_dir=home_dir, remote_ref=remote_ref, remote_url=remote_url,
+        )
+        if not ok_rep:
+            return {"schema": "fm-guard-readiness-result.v1", "ok": False, "in_scope": True, "active_rows": cls["rows"], "reasons": [rep_err]}
+        return {"schema": "fm-guard-readiness-result.v1", "ok": True, "in_scope": bool(cls["rows"]), "active_rows": cls["rows"], "reasons": [], "repair_lane": True}
+
+    chk_ns = argparse.Namespace(
+        record_dir=rec_dir,
+        repo_dir=str(repo_dir),
+        base=merge_base,
+        head=head_sha,
+        scope="",
+        eval_scope="",
+        hook_scope="",
+        require_scope=False,
+        config_file=getattr(args, "config_file", "") or os.environ.get("FM_GUARD_READINESS_CONFIG", ""),
+        derived_author_families="",
+        meta_file=meta_file,
+        seal_file=seal_file,
+        state_dir=state_dir,
+        task_id=task_id,
+        require_seal=ctx["require_seal"],
+        pre_push=getattr(args, "pre_push", False),
+        trusted_eval_receipt="",
+        expect_eval_run="",
+        eval_custody_dir="",
+        eval_checker_sha256="",
+        freeze_snapshot="",
+        pr_url="",
+        base_tip="",
+        snapshot_nonce="",
+        live_data_dir="",
+        auto=True,
+        json=True,
+        _verified_merge_base=merge_base,
+        _precomputed_diff=cls,
+    )
+    return run_check(chk_ns)
+
+
+def run_check_worktree(args, *, integrity_checked=False, repo_info=None):
+    _load_extended_stdlib()
+    repo_dir = Path(args.repo_dir)
+    if repo_info is not None:
+        info = repo_info
+    else:
+        try:
+            info = _resolve_git_dirs_pure(repo_dir)
+        except (OSError, ObjectIntegrityError) as exc:
+            return {"schema": "fm-guard-readiness-result.v1", "ok": False, "in_scope": True, "reasons": [str(exc)]}
+    ref_specs = getattr(args, "ref_spec", None) or []
+    if not ref_specs:
+        with _VerifiedObjectStore(info) as vstore:
+            return _run_check_worktree_single(args, info, vstore, integrity_checked=integrity_checked)
+    if not integrity_checked:
+        int_err = _verify_repo_object_integrity(repo_dir, repo_info=info)
+        if int_err:
+            return {"schema": "fm-guard-readiness-result.v1", "ok": False, "in_scope": True, "reasons": [int_err]}
+    with _VerifiedObjectStore(info) as vstore:
+        last_res = {"schema": "fm-guard-readiness-result.v1", "ok": True, "in_scope": False, "active_rows": [], "reasons": []}
+        for spec in ref_specs:
+            parts = spec.split("|", 2)
+            l_ref = parts[0] if len(parts) > 0 else ""
+            l_sha = parts[1] if len(parts) > 1 else "HEAD"
+            r_ref = parts[2] if len(parts) > 2 else ""
+            p_branch = l_ref[len("refs/heads/"):] if l_ref.startswith("refs/heads/") else ""
+            sub_ns = argparse.Namespace(**vars(args))
+            sub_ns.head = l_sha
+            sub_ns.pushed_ref = l_ref
+            sub_ns.pushed_branch = p_branch
+            sub_ns.remote_ref = r_ref
+            sub_ns.ref_spec = []
+            res = _run_check_worktree_single(sub_ns, info, vstore, integrity_checked=True)
+            if not res.get("ok"):
+                res["failed_ref"] = l_ref or l_sha
+                res["failed_sha"] = l_sha
+                return res
+            last_res = res
+        return last_res
+
+
+def local_merge_land(
+    repo_dir,
+    home_dir,
+    state_dir,
+    task_id,
+    branch,
+    default_branch,
+    *,
+    repair_lane=False,
+    on_pre_merge=None,
+    on_post_merge=None,
+):
+    _load_extended_stdlib()
     sup_err = _ensure_unconfined_supervisor(state_dir, task_id)
     if sup_err:
         return {"ok": False, "reason": sup_err}
-    hd = git_run(repo_dir, "rev-parse", "--verify", f"{args.head}^{{commit}}")
-    if hd.returncode != 0:
-        return {"ok": False, "reason": f"head {args.head} unreachable"}
-    head_sha = hd.stdout.strip()
-    head_tree = git_run(repo_dir, "rev-parse", "--verify", f"{head_sha}^{{tree}}").stdout.strip()
-
-    ep_bytes, _ = read_regular_file(record_dir / "eval-plan.json")
-    ep_sha = hashlib.sha256(ep_bytes).hexdigest()
-    eval_plan = strict_json_loads(ep_bytes.decode("utf-8"))
-    ep_sh, _ = read_regular_file(record_dir / "eval-plan.sha256")
-    if ep_sh.decode("utf-8").split()[0].lower() != ep_sha:
-        return {"ok": False, "reason": "eval-plan.sha256 mismatch"}
-
-    seal_path = state_dir / f"{task_id}.pre-code-seal.json"
-    if not os.path.lexists(str(seal_path)):
-        return {"ok": False, "reason": "pre-code seal required before run-eval"}
-    seal_obj = strict_json_loads(read_regular_file(seal_path)[0].decode("utf-8"))
-    if seal_obj.get("eval_plan_sha256") != ep_sha:
-        return {"ok": False, "reason": "eval-plan.json diverges from supervisor pre-code seal"}
-
-    custody_root = Path(args.eval_custody_dir) if args.eval_custody_dir else (config_dir / "eval-custody")
-    cinfo, cerr = _load_eval_custody(custody_root, eval_plan["eval_id"], repo_dir, record_dir, head_sha)
-    if cerr:
-        return {"ok": False, "reason": cerr}
-    dig = cinfo["digests"]
-    for k in ("held_out_digest", "answer_key_sha256", "rubric_sha256", "calibration_digest"):
-        if eval_plan.get(k) != dig[k] or seal_obj.get(k) != dig[k]:
-            return {"ok": False, "reason": f"eval custody {k} mismatch against plan or seal"}
-
-    pinned_sha, perr = _load_pinned_checker_sha(config_dir, args.eval_checker_sha256, seal_obj)
-    if perr:
-        return {"ok": False, "reason": perr}
-    checker_path, _, chk_err = _resolve_protected_eval_checker(repo_dir, record_dir, expected_sha=pinned_sha)
-    if chk_err:
-        return {"ok": False, "reason": chk_err}
-
-    run_id = args.run_id or f"eval-run-{secrets.token_hex(6)}"
-    cfg_id = args.config_id or eval_plan.get("expected_config") or "default"
-    work_root = Path(tempfile.mkdtemp(prefix=f"fm-eval-run-{task_id}-"))
-    source_dir = work_root / "source"
-    sandbox_in = work_root / "sandbox-in"
-    sandbox_out = work_root / "sandbox-out"
-    sandbox_in.mkdir(parents=True, mode=0o755)
-    sandbox_out.mkdir(parents=True, mode=0o700)
-
     try:
-        arch_err = _export_readonly_git_archive(repo_dir, head_sha, source_dir)
-        if arch_err:
-            return {"ok": False, "reason": arch_err}
-        strip_keys = {"expected", "answer", "ground_truth", "label", "rubric"}
-        unlabeled_cases = []
-        for raw_ln in cinfo["raws"]["held_out_digest"].decode("utf-8").splitlines():
-            if not raw_ln.strip():
-                continue
-            obj = strict_json_loads(raw_ln)
-            unlabeled_cases.append({k: v for k, v in obj.items() if k not in strip_keys})
-        (sandbox_in / "held-out-prompts.jsonl").write_text(
-            "".join(json.dumps(c) + "\n" for c in unlabeled_cases), encoding="utf-8"
-        )
-        os.chmod(sandbox_in / "held-out-prompts.jsonl", 0o444)
+        info = _resolve_git_dirs_pure(repo_dir)
+    except (OSError, ObjectIntegrityError) as exc:
+        return {"ok": False, "reason": str(exc)}
+    if info["is_linked"]:
+        return {"ok": False, "reason": "local-merge-land requires the primary project checkout"}
+    proj_path = info["repo_top"]
+    common = info["common_dir"]
 
-        answer_key = strict_json_loads(cinfo["raws"]["answer_key_sha256"].decode("utf-8"))
-        cal_cfg = answer_key.get("calibration") or {}
-        cal_inputs = []
-        cdir = cinfo["dir"] / "calibration"
-        for cname in sorted(os.listdir(str(cdir))):
-            cp = cdir / cname
-            if cp.is_file() and cname.endswith((".json", ".jsonl")):
-                txt = read_regular_file(cp)[0].decode("utf-8")
-                if cname.endswith(".jsonl"):
-                    for ln in txt.splitlines():
-                        if ln.strip():
-                            row = strict_json_loads(ln)
-                            cal_inputs.append({k: v for k, v in row.items() if k not in strip_keys})
-        (sandbox_in / "calibration-inputs.jsonl").write_text(
-            "".join(json.dumps(c) + "\n" for c in cal_inputs), encoding="utf-8"
-        )
-        os.chmod(sandbox_in / "calibration-inputs.jsonl", 0o444)
+    b_res = _isolated_git_run(proj_path, "rev-parse", "--verify", f"refs/heads/{default_branch}^{{commit}}", repo_info=info)
+    s_res = _isolated_git_run(proj_path, "rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}", repo_info=info)
+    if b_res.returncode != 0 or not COMMIT_SHA_RE.match(b_res.stdout.strip()):
+        return {"ok": False, "reason": f"cannot resolve default branch refs/heads/{default_branch}"}
+    if s_res.returncode != 0 or not COMMIT_SHA_RE.match(s_res.stdout.strip()):
+        return {"ok": False, "reason": f"cannot resolve source branch refs/heads/{branch}"}
+    base_oid = b_res.stdout.strip().lower()
+    src_oid = s_res.stdout.strip().lower()
 
-        deny_paths = [custody_root, state_dir, record_dir, record_dir.parent if record_dir.parent.name == "data" else None]
-        proc, sb_err = _run_confined_candidate(
-            args.candidate_cmd, sandbox_in, sandbox_out, source_dir, deny_paths,
-            {"FM_EVAL_REVISION": head_sha, "FM_EVAL_CONFIG": cfg_id, "FM_EVAL_EVAL_ID": eval_plan["eval_id"]},
-        )
-        if sb_err:
-            return {"ok": False, "reason": sb_err}
+    cw_args = argparse.Namespace(
+        repo_dir=str(proj_path),
+        base=base_oid,
+        head=src_oid,
+        pushed_ref=f"refs/heads/{branch}",
+        pushed_branch=branch,
+        remote_ref="",
+        remote_name="",
+        remote_url="",
+        record_dir="",
+        task_id=task_id,
+        state_dir=str(state_dir),
+        home=str(home_dir),
+        config_file=os.environ.get("FM_GUARD_READINESS_CONFIG", ""),
+        repair_lane=bool(repair_lane),
+        json=True,
+    )
+    cw_res = run_check_worktree(cw_args)
+    if not cw_res.get("ok"):
+        return {"ok": False, "reason": "; ".join(cw_res.get("reasons") or ["readiness refused"])}
 
-        cal_out_path = sandbox_out / "calibration-outputs.json"
-        ho_out_path = sandbox_out / "held-out-outputs.json"
-        cal_outputs = strict_json_loads(read_regular_file(cal_out_path)[0].decode("utf-8")) if os.path.lexists(str(cal_out_path)) else {}
-        ho_outputs = strict_json_loads(read_regular_file(ho_out_path)[0].decode("utf-8")) if os.path.lexists(str(ho_out_path)) else {}
+    flock_path = common / ".fm-merge-local.flock"
+    flock_fd = os.open(str(flock_path), os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    priv_objs_root = Path(tempfile.mkdtemp(prefix="fm-lmerge-objs-"))
+    os.chmod(str(priv_objs_root), 0o700)
+    try:
+        fcntl.flock(flock_fd, fcntl.LOCK_EX)
+        int_err = _verify_repo_object_integrity(proj_path, check_commits=(base_oid, src_oid), repo_info=info)
+        if int_err:
+            return {"ok": False, "reason": int_err}
 
-        calibration_result = {}
-        cal_ok = proc.returncode == 0
-        for scorer in eval_plan["scorers"]:
-            sc_cal = cal_cfg.get(scorer) or {}
-            sc_got = (cal_outputs.get(scorer) if isinstance(cal_outputs, dict) else {}) or {}
-            g_ok = sc_got.get("green_ref") == sc_cal.get("green_ref", "pass") and sc_got.get("green_alt_ref") == sc_cal.get("green_alt_ref", "pass")
-            r_ok = sc_got.get("red_ref") == sc_cal.get("red_ref", "reject") and sc_got.get("red_superficial_ref") == sc_cal.get("red_superficial_ref", "reject")
-            if not (g_ok and r_ok):
-                cal_ok = False
-            calibration_result[scorer] = {
-                "green_status": "pass" if g_ok else "fail",
-                "green_ref": f"{run_id}#{scorer}-green-ref",
-                "green_alt_ref": f"{run_id}#{scorer}-green-alt-ref",
-                "red_status": "reject" if r_ok else "accept",
-                "red_ref": f"{run_id}#{scorer}-red-ref",
-                "red_superficial_ref": f"{run_id}#{scorer}-red-superficial-ref",
-            }
-        neg_expected = answer_key.get("calibration_negative_controls") or []
-        neg_got = (cal_outputs.get("negative_controls") if isinstance(cal_outputs, dict) else {}) or {}
-        neg_failures = [nc for nc in neg_expected if neg_got.get(nc) != "reject"]
-        neg_controls_res = {"ok": not neg_failures and proc.returncode == 0, "checked": len(neg_expected), "failures": neg_failures}
+        rl_res = _isolated_git_run(proj_path, "rev-list", f"{base_oid}..{src_oid}", repo_info=info)
+        if rl_res.returncode != 0:
+            return {"ok": False, "reason": f"cannot enumerate commits {base_oid[:12]}..{src_oid[:12]}: {rl_res.stderr.strip()}"}
+        in_range = [ln.strip().lower() for ln in rl_res.stdout.splitlines() if ln.strip()]
+        in_range_set = set(in_range)
+        shallow_roots = {base_oid}
+        inter_commits = {}
+        with _VerifiedObjectStore(info, private_objects_dir=priv_objs_root) as vstore:
+            _, src_parents, _ = vstore.read_commit(src_oid)
+            if repair_lane and src_parents != [base_oid]:
+                return {"ok": False, "reason": f"repair-lane local merge requires single-parent fast-forward from {base_oid[:12]} (got {src_parents})"}
+            base_closure, _ = vstore.collect_commit_closure(base_oid)
+            src_closure, _ = vstore.collect_commit_closure(src_oid)
+            for c_oid in in_range:
+                _, c_parents, c_raw = vstore.read_commit(c_oid)
+                inter_commits[c_oid] = ("commit", c_raw)
+                for p_oid in c_parents:
+                    if p_oid not in in_range_set:
+                        vstore.read_commit(p_oid)
+                        shallow_roots.add(p_oid)
+        combined_closure = {**base_closure, **src_closure, **inter_commits}
 
-        cases_expected = answer_key.get("cases") or {}
-        assigned = len(cases_expected)
-        completed, passing, errors = 0, 0, 0
-        results = {}
-        for cid, exp_obj in cases_expected.items():
-            got = ho_outputs.get(cid) if isinstance(ho_outputs, dict) else None
-            if proc.returncode != 0 or not isinstance(got, dict) or got.get("error") or got.get("status") == "error":
-                errors += 1
-                results[cid] = {"status": "fail", "observation": f"candidate error or crash (rc={proc.returncode})", "run_ref": f"{run_id}#{cid}"}
-                continue
-            completed += 1
-            want_verdict = exp_obj.get("expected")
-            passed_case = got.get("prediction") == want_verdict
-            if passed_case:
-                passing += 1
-            results[cid] = {
-                "status": "pass" if passed_case else "fail",
-                "observation": str(got.get("observation") or f"prediction={got.get('prediction')!r}, expected={want_verdict!r}"),
-                "run_ref": f"{run_id}#{cid}",
-            }
+        _materialize_verified_closure(common, combined_closure)
+        disk_pre_err = _verify_closure_on_disk(common, combined_closure, hash_algo=info["hash_algo"])
+        if disk_pre_err:
+            return {"ok": False, "reason": f"CORRUPTION_DETECTED pre-merge: {disk_pre_err}"}
 
-        req_ok = all(results.get(rc_id, {}).get("status") == "pass" for rc_id in eval_plan["required_cases"])
-        itt_rate = (passing / assigned) if assigned > 0 else 0.0
-        promote_ok = bool(cal_ok and neg_controls_res["ok"] and req_ok and assigned > 0 and itt_rate >= float(eval_plan["min_itt_pass_rate"]))
-        receipt_doc = {
-            "schema": "fm-eval-runner-receipt.v1",
-            "eval_id": eval_plan["eval_id"],
-            "plan_sha256": ep_sha,
-            "revision": head_sha,
-            "surface_tree_sha": head_tree,
-            "config": cfg_id,
-            "held_out_digest": dig["held_out_digest"],
-            "answer_key_sha256": dig["answer_key_sha256"],
-            "rubric_sha256": dig["rubric_sha256"],
-            "calibration_digest": dig["calibration_digest"],
-            "run_id": run_id,
-            "exit_status": proc.returncode,
-            "stderr_tail": (proc.stderr or "")[-500:],
-            "contaminated": False,
-            "assigned_runs": assigned,
-            "completed_runs": completed,
-            "passing_runs": passing,
-            "error_runs": errors,
-            "decision_verdict": "promote" if promote_ok else "reject",
-            "calibration": calibration_result,
-            "calibration_negative_controls": neg_controls_res,
-            "results": results,
-        }
-        receipt_dest = state_dir / f"{task_id}.eval-runner-receipt.json"
-        _atomic_write_readonly(receipt_dest, (json.dumps(receipt_doc, indent=2, sort_keys=True) + "\n").encode("utf-8"), mode=0o444)
-        chk = subprocess.run(
-            [
-                sys.executable, str(checker_path), str(record_dir / "eval-plan.json"), str(receipt_dest),
-                "--expect-plan", ep_sha, "--expect-revision", head_sha, "--expect-config", cfg_id,
-                "--expect-held-out", dig["held_out_digest"], "--expect-run", run_id,
-            ],
-            capture_output=True, text=True, check=False,
-        )
-        return {
-            "ok": promote_ok and chk.returncode == 0,
-            "receipt_path": str(receipt_dest),
-            "run_id": run_id,
-            "decision_verdict": receipt_doc["decision_verdict"],
-            "checker_exit": chk.returncode,
-            "checker_output": (chk.stderr or chk.stdout).strip(),
-        }
+        if on_pre_merge is not None:
+            on_pre_merge(proj_path, common, base_oid, src_oid)
+
+        disk_pre2_err = _verify_closure_on_disk(common, combined_closure, hash_algo=info["hash_algo"])
+        if disk_pre2_err:
+            return {"ok": False, "reason": f"CORRUPTION_DETECTED before landing: {disk_pre2_err}"}
+        cur_hd = _isolated_git_run(proj_path, "symbolic-ref", "--quiet", "--short", "HEAD", repo_info=info)
+        if cur_hd.returncode != 0 or cur_hd.stdout.strip() != default_branch:
+            return {"ok": False, "reason": f"HEAD moved off {default_branch!r} before merge (got {cur_hd.stdout.strip()!r})"}
+        cur_b = _isolated_git_run(proj_path, "rev-parse", "--verify", f"refs/heads/{default_branch}^{{commit}}", repo_info=info)
+        cur_s = _isolated_git_run(proj_path, "rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}", repo_info=info)
+        if cur_b.returncode != 0 or cur_b.stdout.strip().lower() != base_oid:
+            return {"ok": False, "reason": f"target branch {default_branch} moved before merge"}
+        if cur_s.returncode != 0 or cur_s.stdout.strip().lower() != src_oid:
+            return {"ok": False, "reason": f"source branch {branch} moved after validation (refusing unvalidated commit)"}
+        anc = _isolated_git_run(proj_path, "merge-base", "--is-ancestor", base_oid, src_oid, repo_info=info)
+        if anc.returncode != 0:
+            return {"ok": False, "reason": f"{branch} is not a fast-forward of {default_branch}"}
+        st_chk = _isolated_git_run(proj_path, "status", "--porcelain", work_tree=True, index_file=True, repo_info=info)
+        if st_chk.returncode != 0 or st_chk.stdout.strip():
+            return {"ok": False, "reason": f"{proj_path} has a dirty working tree; refusing to merge"}
+
+        with _IsolatedGitContext(info, private_objects_dir=priv_objs_root) as mctx:
+            (mctx.cg_dir / "shallow").write_text("\n".join(sorted(shallow_roots)) + "\n", encoding="ascii")
+            m_res = mctx.run(
+                "merge", "--ff-only", "--no-overwrite-ignore", "--no-stat", src_oid,
+                work_tree=proj_path,
+                index_file=common / "index",
+            )
+            if m_res.returncode != 0:
+                return {"ok": False, "reason": f"fast-forward merge refused: {(m_res.stderr or m_res.stdout).strip()}"}
+            post_b = _isolated_git_run(proj_path, "rev-parse", "--verify", f"refs/heads/{default_branch}^{{commit}}", repo_info=info)
+            if post_b.returncode != 0 or post_b.stdout.strip().lower() != src_oid:
+                return {"ok": False, "reason": f"fast-forward merge did not advance {default_branch} to {src_oid[:12]} (got {post_b.stdout.strip()[:12]!r})"}
+
+            if on_post_merge is not None:
+                on_post_merge(proj_path, common, base_oid, src_oid)
+
+            post_err = _verify_closure_on_disk(common, combined_closure, hash_algo=info["hash_algo"])
+            if post_err:
+                _materialize_verified_closure(common, base_closure)
+                rb_chk = _verify_closure_on_disk(common, base_closure, hash_algo=info["hash_algo"])
+                if rb_chk:
+                    return {"ok": False, "reason": f"CORRUPTION_DETECTED rollback base restoration failed: {rb_chk}"}
+                rst = mctx.run("reset", "--hard", base_oid, work_tree=proj_path, index_file=common / "index")
+                if rst.returncode != 0:
+                    return {"ok": False, "reason": f"CORRUPTION_DETECTED rollback reset failed: {rst.stderr.strip()}"}
+                fsck_res = _isolated_git_run(proj_path, "fsck", "--strict", repo_info=info)
+                return {
+                    "ok": False,
+                    "corruption_detected": True,
+                    "rolled_back_to": base_oid,
+                    "fsck_rc": fsck_res.returncode,
+                    "reason": f"CORRUPTION_DETECTED post-merge ({post_err}); restored BASE_OID {base_oid[:12]} cleanly",
+                }
+        return {"ok": True, "base_oid": base_oid, "src_oid": src_oid, "default_branch": default_branch, "branch": branch}
+    except (OSError, ObjectIntegrityError) as exc:
+        return {"ok": False, "reason": str(exc)}
     finally:
-        for root_p, dirs, files in os.walk(str(work_root), followlinks=False):
-            for dp in dirs:
-                try:
-                    os.chmod(Path(root_p) / dp, 0o700)
-                except OSError:
-                    pass
-        shutil.rmtree(work_root, ignore_errors=True)
+        shutil.rmtree(str(priv_objs_root), ignore_errors=True)
+        try:
+            fcntl.flock(flock_fd, fcntl.LOCK_UN)
+        finally:
+            os.close(flock_fd)
 
 
 def emit_outcome(result, as_json, record_dir):
@@ -3954,20 +3581,69 @@ def emit_outcome(result, as_json, record_dir):
     else:
         detail = "; ".join(result["reasons"])
         print(f"REFUSED: guard=guard-readiness-gate rule=strict-pre-review-readiness missing={detail}")
-        print(f"completing-command: python3 bin/fm-guard-readiness.py check --record-dir {record_dir} --repo-dir <worktree> --base <base> --head <head>")
+        print(f"completing-command: /usr/bin/python3 -IB bin/fm-guard-readiness.py check --record-dir {record_dir} --repo-dir <worktree> --base <base> --head <head>")
 
 
 def _reject_removed_args(argv):
-    removed = {"--eval-checker", "--runner", "--session-record", "--staged-manifest"}
+    removed = {"--eval-checker", "--runner", "--session-record", "--staged-manifest", "--allow-late", "--late-reason"}
     for tok in argv:
         flag = tok.split("=", 1)[0]
         if flag in removed:
+            if flag in ("--allow-late", "--late-reason"):
+                return f"removed flag {flag} has been retired; create a clean 0-commit branch from base, complete pre-code design, and run run-pre-code-check before committing"
             return f"removed override flag {flag} is forbidden for security custody"
     return None
 
 
+_load_gr_slice("fm_gr_runner_bridge.py")
+
 def main(argv=None):
     raw_argv = list(sys.argv[1:] if argv is None else argv)
+    ver_err = check_min_python_version()
+    if ver_err:
+        print(f"error: {ver_err}", file=sys.stderr)
+        return 2
+    if argv is None:
+        cmd_tok = raw_argv[0] if raw_argv else ""
+        if cmd_tok == "classify-intake":
+            env_err = _check_hostile_env(allow_shell_startup_env=True)
+            if env_err:
+                print(f"error: {env_err}", file=sys.stderr)
+                return 2
+        else:
+            req_unconf = cmd_tok in ("run-pre-code-check", "run-eval", "local-merge-land")
+            hint_repo = ""
+            hint_home = ""
+            hint_state = ""
+            for idx_a, tok_a in enumerate(raw_argv):
+                if tok_a == "--repo-dir" and idx_a + 1 < len(raw_argv):
+                    hint_repo = raw_argv[idx_a + 1]
+                elif tok_a.startswith("--repo-dir="):
+                    hint_repo = tok_a.split("=", 1)[1]
+                elif tok_a == "--home" and idx_a + 1 < len(raw_argv):
+                    hint_home = raw_argv[idx_a + 1]
+                elif tok_a.startswith("--home="):
+                    hint_home = tok_a.split("=", 1)[1]
+                elif tok_a == "--state-dir" and idx_a + 1 < len(raw_argv):
+                    hint_state = raw_argv[idx_a + 1]
+                elif tok_a.startswith("--state-dir="):
+                    hint_state = tok_a.split("=", 1)[1]
+            prov_err = _require_trusted_supervisor_caller(
+                __file__,
+                "fm-guard-readiness.py",
+                allow_hook_snapshot=True,
+                require_unconfined=req_unconf,
+                home_hint=hint_home or None,
+                state_dir_hint=hint_state or None,
+                repo_dir_hint=hint_repo or None,
+            )
+            if prov_err:
+                if "--json" in raw_argv:
+                    print(json.dumps({"schema": "fm-guard-readiness-result.v1", "ok": False, "in_scope": True, "reasons": [prov_err]}, separators=(",", ":")))
+                else:
+                    print(f"error: {prov_err}", file=sys.stderr)
+                return 2
+
     if raw_argv and raw_argv[0] == "seal":
         msg = "seal subcommand has been removed; use supervisor run-pre-code-check"
         if "--json" in raw_argv:
@@ -4016,10 +3692,31 @@ def main(argv=None):
     chk.add_argument("--auto", action="store_true")
     chk.add_argument("--json", action="store_true")
 
+    cwt = sub.add_parser("check-worktree", help="single-owner worktree and per-ref readiness check")
+    cwt.add_argument("--repo-dir", required=True)
+    cwt.add_argument("--base", default="")
+    cwt.add_argument("--head", default="HEAD")
+    cwt.add_argument("--pushed-ref", default="")
+    cwt.add_argument("--pushed-branch", default="")
+    cwt.add_argument("--remote-ref", default="")
+    cwt.add_argument("--remote-name", default="")
+    cwt.add_argument("--remote-url", default="")
+    cwt.add_argument("--record-dir", default="")
+    cwt.add_argument("--task-id", default="")
+    cwt.add_argument("--state-dir", default="")
+    cwt.add_argument("--home", default="")
+    cwt.add_argument("--config-file", default="")
+    cwt.add_argument("--ref-spec", action="append", default=[])
+    cwt.add_argument("--pre-push", action="store_true")
+    cwt.add_argument("--repair-lane", action="store_true")
+    cwt.add_argument("--resolve-trusted", action="store_true")
+    cwt.add_argument("--json", action="store_true")
+
     cdiff = sub.add_parser("classify-diff", help="classify git merge_base..head paths into Rows 1-3")
     cdiff.add_argument("--repo-dir", required=True)
     cdiff.add_argument("--base", required=True)
     cdiff.add_argument("--head", required=True)
+    cdiff.add_argument("--resolve-trusted", action="store_true")
     cdiff.add_argument("--json", action="store_true")
 
     cint = sub.add_parser("classify-intake", help="classify brief/contract/owned-paths into Rows 1-3")
@@ -4047,8 +3744,6 @@ def main(argv=None):
     rpc.add_argument("--round", type=int, default=1)
     rpc.add_argument("--eval-custody-dir", default="")
     rpc.add_argument("--eval-checker-sha256", default="")
-    rpc.add_argument("--allow-late", action="store_true")
-    rpc.add_argument("--late-reason", default="")
     rpc.add_argument("--json", action="store_true")
 
     reval = sub.add_parser("run-eval", help="run privilege-separated confined Row 2 evaluation suite")
@@ -4065,6 +3760,25 @@ def main(argv=None):
     reval.add_argument("--eval-custody-dir", default="")
     reval.add_argument("--eval-checker-sha256", default="")
     reval.add_argument("--json", action="store_true")
+
+    cgov = sub.add_parser("check-repo-governed", help="check whether any given ref contains guard/workflow governance markers")
+    cgov.add_argument("--repo-dir", required=True)
+    cgov.add_argument("--ref", action="append", required=True)
+    cgov.add_argument("--json", action="store_true")
+
+    lml = sub.add_parser("local-merge-land", help="verified-closure atomic fast-forward landing for local-only tasks")
+    lml.add_argument("--repo-dir", required=True)
+    lml.add_argument("--home", required=True)
+    lml.add_argument("--state-dir", required=True)
+    lml.add_argument("--task-id", required=True)
+    lml.add_argument("--branch", required=True)
+    lml.add_argument("--default-branch", required=True)
+    lml.add_argument("--repair-lane", action="store_true")
+    lml.add_argument("--json", action="store_true")
+
+    reng = sub.add_parser("resolve-engine", help="resolve trusted primary-HEAD readiness engine path out-of-tree")
+    reng.add_argument("--repo-dir", required=True)
+    reng.add_argument("--primary-top", default="")
 
     args = parser.parse_args(raw_argv)
     if args.command == "classify-intake":
@@ -4111,7 +3825,52 @@ def main(argv=None):
         result = run_check(args)
         emit_outcome(result, args.json, args.record_dir)
         return 0 if result["ok"] else 1
+    if args.command == "check-worktree":
+        trusted_verified = False
+        if getattr(args, "resolve_trusted", False):
+            try:
+                eng, eng_verified = resolve_trusted_readiness_engine(args.repo_dir, return_verified=True)
+            except (OSError, ObjectIntegrityError) as exc:
+                err_res = {"schema": "fm-guard-readiness-result.v1", "ok": False, "in_scope": True, "reasons": [str(exc)]}
+                emit_outcome(err_res, args.json, args.record_dir or "<record-dir>")
+                return 1
+            same_file = os.path.realpath(str(eng)) == os.path.realpath(__file__)
+            if not same_file:
+                try:
+                    eng_b, _ = _read_no_follow_bytes(eng)
+                    self_b, _ = _read_no_follow_bytes(__file__)
+                    same_file = hashlib.sha256(eng_b).hexdigest() == hashlib.sha256(self_b).hexdigest()
+                except OSError:
+                    same_file = False
+            if not same_file:
+                fwd = [t for t in raw_argv if t != "--resolve-trusted"]
+                os.execv("/usr/bin/python3", ["/usr/bin/python3", "-I", "-B", str(eng), *fwd])
+            trusted_verified = eng_verified
+        result = run_check_worktree(args, integrity_checked=trusted_verified)
+        emit_outcome(result, args.json, args.record_dir or "<record-dir>")
+        return 0 if result["ok"] else 1
     if args.command == "classify-diff":
+        if getattr(args, "resolve_trusted", False):
+            try:
+                eng = resolve_trusted_readiness_engine(args.repo_dir)
+            except (OSError, ObjectIntegrityError) as exc:
+                res = {"ok": False, "error": str(exc)}
+                if args.json:
+                    print(json.dumps(res, separators=(",", ":")))
+                else:
+                    print(f"error: {exc}", file=sys.stderr)
+                return 1
+            same_file = os.path.realpath(str(eng)) == os.path.realpath(__file__)
+            if not same_file:
+                try:
+                    eng_b, _ = _read_no_follow_bytes(eng)
+                    self_b, _ = _read_no_follow_bytes(__file__)
+                    same_file = hashlib.sha256(eng_b).hexdigest() == hashlib.sha256(self_b).hexdigest()
+                except OSError:
+                    same_file = False
+            if not same_file:
+                fwd = [t for t in raw_argv if t != "--resolve-trusted"]
+                os.execv("/usr/bin/python3", ["/usr/bin/python3", "-I", "-B", str(eng), *fwd])
         if not COMMIT_SHA_RE.match(args.base) or not COMMIT_SHA_RE.match(args.head):
             print("error: base and head must be full commit SHAs", file=sys.stderr)
             return 2
@@ -4143,6 +3902,37 @@ def main(argv=None):
         else:
             print(f"eval-receipt: {res.get('receipt_path')}")
         return 0 if res.get("ok") else 1
+    if args.command == "check-repo-governed":
+        try:
+            gov, markers = _is_repo_governed_at_refs(args.repo_dir, args.ref)
+            res = {"ok": True, "governed": gov, "markers": markers}
+        except (OSError, ObjectIntegrityError) as exc:
+            res = {"ok": False, "governed": True, "error": str(exc)}
+        if args.json:
+            print(json.dumps(res, separators=(",", ":")))
+        else:
+            print("governed" if res.get("governed") else "non-governed")
+        return 0 if res.get("ok") else 1
+    if args.command == "local-merge-land":
+        res = local_merge_land(
+            args.repo_dir, args.home, args.state_dir, args.task_id, args.branch, args.default_branch,
+            repair_lane=args.repair_lane,
+        )
+        if args.json:
+            print(json.dumps(res, separators=(",", ":")))
+        elif not res.get("ok"):
+            print(f"REFUSED: {res.get('reason')}", file=sys.stderr)
+        else:
+            print(f"merged {res['branch']} into local {res['default_branch']} ({res['base_oid'][:7]} -> {res['src_oid'][:7]})")
+        return 0 if res.get("ok") else 1
+    if args.command == "resolve-engine":
+        try:
+            eng = resolve_trusted_readiness_engine(args.repo_dir, primary_top=args.primary_top or None)
+        except (OSError, ObjectIntegrityError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print(str(eng))
+        return 0
     return 2
 
 

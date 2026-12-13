@@ -1122,6 +1122,7 @@ REQUIRED_FAST_GUARD_DEPS = (
     "bin/fm-doc-audience-check.sh",
     "bin/fm-guard-lint.sh",
     "bin/fm-guard-refcheck.sh",
+    "bin/fm-guard-readiness.py",
     "bin/fm-defaults-lint.py",
     "bin/fm-correct-lint.py",
     "bin/fm-sweep-config-lint.py",
@@ -1203,11 +1204,12 @@ def run_plan_policy_checks(repo: Path, plan: Dict[str, Any]) -> List[Dict[str, A
                 )
             )
         else:
+            bash_bin = "/bin/bash" if os.path.isfile("/bin/bash") else (shutil.which("bash") or "bash")
             checks.append(
                 run_subprocess_check(
                     "policy:fast-guards",
                     "CC4",
-                    ["bash", str(fg_helper), "--root", str(repo), "--base", merge_base, "--ci"],
+                    [bash_bin, "-p", str(fg_helper), "--root", str(repo), "--base", merge_base, "--ci"],
                     repo,
                     "POLICY_REFUSAL",
                     timeout_s=180,

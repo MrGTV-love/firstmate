@@ -1536,18 +1536,26 @@ test_local_merge_entrypoint_refuses_a_captain_held_task() {
 }
 
 test_pr_merge_entrypoint_separates_an_unreadable_record_from_an_absent_one() {
-  local home id pr rc merge_count
+  local home id pr rc merge_count repo wt base_sha head_sha
   home=$(make_home missing-pr-authority-record)
-  configure_merged_github "$home"
   id=sample-missing-pr-authority
   pr=https://github.com/sample/sample/pull/43
+  repo="$home/projects/sample"
+  wt="$home/projects/$id"
+  fm_git_worktree "$repo" "$wt" "fm/$id"
+  base_sha=$(git -C "$wt" rev-parse main)
+  printf 'ordinary pr delivery\n' > "$wt/ordinary.txt"
+  git -C "$wt" add ordinary.txt && git -C "$wt" -c user.name=f -c user.email=f@example.invalid commit -q -m "ordinary"
+  head_sha=$(git -C "$wt" rev-parse HEAD)
+  configure_merged_github "$home" "$head_sha" "$base_sha"
   write_origin_meta "$home" "$id" ship
+  sed -i.bak "s|^worktree=.*|worktree=$wt|" "$home/state/$id.meta" && rm -f "$home/state/$id.meta.bak"
 
   # A backlog that exists but cannot be read may hide a live captain hold, so
   # the merge must refuse without reaching the forge.
   chmod 000 "$home/data/backlog.md"
   rc=0
-  run_pr_merge "$home" "$id" "$pr" > "$home/missing-pr.out" 2> "$home/missing-pr.err" || rc=$?
+  FM_TEST_PR_HEAD="$head_sha" run_pr_merge "$home" "$id" "$pr" > "$home/missing-pr.out" 2> "$home/missing-pr.err" || rc=$?
   chmod 644 "$home/data/backlog.md"
   [ "$rc" -ne 0 ] || fail "the PR merge entrypoint accepted an unreadable captain-hold authority record"
   assert_grep "could not determine whether task $id is still held for the captain" "$home/missing-pr.err" \
@@ -1558,7 +1566,7 @@ test_pr_merge_entrypoint_separates_an_unreadable_record_from_an_absent_one() {
   # A home with no backlog at all records no captain calls, so nothing can be
   # held and the merge proceeds.
   rm "$home/data/backlog.md"
-  run_pr_merge "$home" "$id" "$pr" > "$home/absent-pr.out" 2> "$home/absent-pr.err" \
+  FM_TEST_PR_HEAD="$head_sha" run_pr_merge "$home" "$id" "$pr" > "$home/absent-pr.out" 2> "$home/absent-pr.err" \
     || fail "the PR merge entrypoint refused a home carrying no backlog"
   merge_count=$(grep -c 'pr merge 43 ' "$home/gh.log" || true)
   [ "$merge_count" -eq 1 ] || fail "the absent backlog did not permit exactly one PR merge"
@@ -1856,15 +1864,17 @@ test_merge_entrypoints_refuse_a_reused_task_incarnation() {
 test_merge_entrypoints_serialize_forced_teardown_before_task_reads() {
   local home id pr repo wt ready release merge_pid teardown_rc merge_rc real_grep
   local local_home local_id local_repo local_wt local_ready local_release local_pid
-  local local_teardown_rc local_merge_rc real_git before after
+  local local_teardown_rc local_merge_rc before after
 
   home=$(make_home teardown-race-pr-entrypoint)
-  configure_merged_github "$home"
   id=sample-teardown-race-pr
   pr=https://github.com/sample/sample/pull/33
   repo="$home/projects/sample-pr-race"
   wt="$home/projects/$id"
   fm_git_worktree "$repo" "$wt" "fm/$id"
+  printf 'serialized pr delivery\n' > "$wt/pr.txt"
+  git -C "$wt" add pr.txt && git -C "$wt" -c user.name=f -c user.email=f@example.invalid commit -q -m "serialized pr delivery"
+  configure_merged_github "$home" "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$repo" rev-parse main)"
   tasks_in "$home" add "$id" "Ship the released pull request" --kind ship \
     --repo sample --start >/dev/null || fail "could not create the PR teardown-race fixture"
   fm_write_meta "$home/state/$id.meta" \
@@ -1949,24 +1959,23 @@ SH
     --decision-file "$local_home/race-answer.txt" >/dev/null \
     || fail "could not release the local teardown-race fixture"
 
-  real_git=$(command -v git)
   local_ready="$local_home/local-validation-ready"
   local_release="$local_home/local-validation-release"
-  cat > "$local_home/fakebin/git" <<'SH'
+  cat > "$local_home/fakebin/tasks-axi" <<'SH'
 #!/usr/bin/env bash
-if [ "$*" = "-C ${FM_TEST_RACE_REPO:-} rev-parse --short main" ]; then
-  output=$("$FM_TEST_REAL_GIT" "$@") || exit $?
+if [ "${FM_TEST_RACE_ARMED:-0}" = 1 ] && [ ! -e "${FM_TEST_RACE_READY:?}" ]; then
+  output=$("$FM_TEST_REAL_TASKS_AXI" "$@") || exit $?
   : > "$FM_TEST_RACE_READY"
   while [ ! -e "$FM_TEST_RACE_RELEASE" ] && [ "$SECONDS" -lt "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" ]; do sleep 0.01; done  # fixed-wait: pacing - stub leak cap (tests/lib.sh); the release file ends it
   printf '%s\n' "$output"
   exit 0
 fi
-exec "$FM_TEST_REAL_GIT" "$@"
+exec "$FM_TEST_REAL_TASKS_AXI" "$@"
 SH
-  chmod +x "$local_home/fakebin/git"
+  chmod +x "$local_home/fakebin/tasks-axi"
   before=$(git -C "$local_repo" rev-parse main)
-  PATH="$local_home/fakebin:$PATH" FM_TEST_REAL_GIT="$real_git" \
-    FM_TEST_RACE_REPO="$local_repo" FM_TEST_RACE_READY="$local_ready" \
+  PATH="$local_home/fakebin:$PATH" FM_TEST_REAL_TASKS_AXI="$TASKS_AXI_BIN" \
+    FM_TEST_RACE_ARMED=1 FM_TEST_RACE_READY="$local_ready" \
     FM_TEST_RACE_RELEASE="$local_release" FM_ROOT_OVERRIDE="$ROOT" \
     FM_HOME="$local_home" FM_STATE_OVERRIDE="$local_home/state" \
     FM_DATA_OVERRIDE="$local_home/data" FM_CONFIG_OVERRIDE="$local_home/config" \
@@ -2008,14 +2017,18 @@ SH
 # Queued forge merges are also uncovered because they land asynchronously after
 # the local merge command and its task control lock have returned.
 test_released_merge_passes_the_entrypoint_and_lands() {
-  local home id pr repo wt show json
+  local home id pr repo wt show json head_sha base_sha
   home=$(make_home released-merge-entrypoint)
-  configure_merged_github "$home"
   id=sample-released-merge
   pr=https://github.com/sample/sample/pull/32
   repo="$home/projects/sample-released"
   wt="$home/projects/$id"
   fm_git_worktree "$repo" "$wt" "fm/$id"
+  base_sha=$(git -C "$repo" rev-parse main)
+  printf 'approved pr delivery\n' > "$wt/approved.txt"
+  git -C "$wt" add approved.txt && git -C "$wt" -c user.name=f -c user.email=f@example.invalid commit -q -m "approved pr delivery"
+  head_sha=$(git -C "$wt" rev-parse HEAD)
+  configure_merged_github "$home" "$head_sha" "$base_sha"
   tasks_in "$home" add "$id" "Ship the approved pull request" --kind ship \
     --repo sample --start >/dev/null || fail "could not create the released merge fixture"
   fm_write_meta "$home/state/$id.meta" \
@@ -2033,14 +2046,14 @@ test_released_merge_passes_the_entrypoint_and_lands() {
   assert_not_contains "$show" "hold_kind: captain" \
     "the approved merge remained captain-held after its release"
   FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" python3 - "$ROOT/bin/fm-review-record.py" \
-    "$pr" 1111111111111111111111111111111111111111 "$(cat "$home/merge-answer.txt")" >/dev/null <<'PY' \
+    "$pr" "$head_sha" "$(cat "$home/merge-answer.txt")" >/dev/null <<'PY' \
     || fail "could not record the released merge words via interactive host TTY"
 import os, pty, subprocess, sys
 rec_bin, pr, head, words = sys.argv[1:5]
 master, slave = pty.openpty()
 try:
     proc = subprocess.Popen(
-        [sys.executable, rec_bin, "captain-word", "--pr", pr, "--head", head, "--words", words, "--interactive-override"],
+        ["/usr/bin/python3", "-I", "-B", rec_bin, "captain-word", "--pr", pr, "--head", head, "--words", words, "--interactive-override"],
         stdin=slave,
     )
     os.close(slave)

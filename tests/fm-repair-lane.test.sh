@@ -154,9 +154,127 @@ test_auto_review_records_a_refused_repair_lane_merge() {
   pass "bin/fm-pr-auto-review.py records a refused repair-lane merge as a waiting retry instead of raising"
 }
 
+test_auto_review_routes_governed_remote_repair_lane_to_normal_review() {
+  local case_dir
+  case_dir=$(auto_case repair-lane-governed-remote)
+  mkdir -p "$case_dir/wt/.github/workflows" "$case_dir/wt/scripts"
+  cat > "$case_dir/wt/.github/workflows/ci.yml" <<'YAML'
+name: CI
+on: [pull_request]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+YAML
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$case_dir/wt/scripts/custom-gate.sh"
+  chmod +x "$case_dir/wt/scripts/custom-gate.sh"
+  git -C "$case_dir/wt" add .github/workflows/ci.yml scripts/custom-gate.sh
+  git -C "$case_dir/wt" -c user.name=f -c user.email=f@example.invalid commit -q -m "governed base"
+  git -C "$case_dir/wt" branch -f main HEAD
+  git -C "$case_dir/wt" update-ref refs/remotes/origin/main "$(git -C "$case_dir/wt" rev-parse HEAD)"
+  git -C "$case_dir/wt" rev-parse HEAD > "$case_dir/github-base"
+  printf '#!/usr/bin/env bash\n# gate removed\n' > "$case_dir/wt/scripts/custom-gate.sh"
+  git -C "$case_dir/wt" add scripts/custom-gate.sh
+  git -C "$case_dir/wt" -c user.name=f -c user.email=f@example.invalid commit -q -m "remove custom gate"
+  git -C "$case_dir/wt" push -f -q origin main fm/fixture
+  auto_publish_head "$case_dir" h_gov_repair
+  fm_write_meta "$case_dir/state/task-x1.meta" "window=fm-task-x1" "worktree=$case_dir/wt" \
+    "project=$case_dir/project" "kind=ship" "model=gpt-5.1-codex" "branch=fm/fixture" "mode=repair-lane" "pr=$AUTO_URL"
+  auto_step "$case_dir"
+  expect_code 0 "$(auto_merges "$case_dir")" "governed remote repair-lane must NOT bypass review or invoke gh pr merge"
+  case "$(auto_state "$case_dir")" in
+    "waiting: repair-lane merge refused:"*)
+      fail "governed remote repair-lane must route to normal review instead of looping in merge_repair_lane: $(auto_state "$case_dir")"
+      ;;
+  esac
+  expect_code 1 "$(auto_calls "$case_dir")" "governed remote repair-lane must route through normal cross-family review (state=$(auto_state "$case_dir"))"
+  pass "bin/fm-pr-auto-review.py routes governed remote repair-lane PRs to normal review instead of dead-ending in merge_repair_lane"
+}
+
+test_R1_R5_pr_merge_retarget_required_success_and_governed_repair_lane() {
+  local case_dir head out rc url="https://github.com/example/repo/pull/726"
+
+  # 1. Governed remote --repair-lane FAILS CLOSED unconditionally (zero gh pr merge), including non-governed -> newly governed live base T_new!
+  case_dir=$(make_case r1-gov-repair)
+  : > "$case_dir/explicit-review"
+  mkdir -p "$case_dir/wt/bin" "$case_dir/wt/.github/workflows"
+  printf '#!/bin/bash -p\necho ok\n' > "$case_dir/wt/bin/fm-fast-guards.sh"
+  chmod +x "$case_dir/wt/bin/fm-fast-guards.sh"
+  printf 'name: ci\non: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n' > "$case_dir/wt/.github/workflows/ci.yml"
+  printf '#!/bin/sh\nexit 1\n' > "$case_dir/wt/bin/fm-test-size-guard.sh"
+  git -C "$case_dir/wt" add -A
+  git -C "$case_dir/wt" -c user.name=f -c user.email=f@example.invalid commit -q -m "gov base"
+  git -C "$case_dir/wt" update-ref refs/remotes/origin/main "$(git -C "$case_dir/wt" rev-parse HEAD)"
+  git -C "$case_dir/wt" rev-parse HEAD > "$case_dir/github-base"
+  git -C "$case_dir/wt" rm -q bin/fm-test-size-guard.sh
+  git -C "$case_dir/wt" -c user.name=f -c user.email=f@example.invalid commit -q -m "remove gate"
+  head=$(git -C "$case_dir/wt" rev-parse HEAD)
+  add_gh_mocks "$case_dir" "$head"
+  rc=0; out=$(run_pr_merge "$case_dir" task-x1 "$url" --repair-lane 2>&1) || rc=$?
+  expect_code 1 "$rc" "R1: governed remote --repair-lane must fail closed unconditionally: $out"
+  ! grep -q '^pr merge ' "$case_dir/gh.log" || fail "R1: governed remote --repair-lane must never invoke gh pr merge"
+
+  # Non-governed -> newly governed live base T_new adding .github/workflows/ci.yml ALSO fails closed on --repair-lane!
+  case_dir=$(make_case r1-newly-gov-tnew)
+  : > "$case_dir/explicit-review"
+  mkdir -p "$case_dir/wt/bin"
+  printf '#!/bin/bash -p\necho ok\n' > "$case_dir/wt/bin/fm-fast-guards.sh"
+  chmod +x "$case_dir/wt/bin/fm-fast-guards.sh"
+  printf '#!/bin/sh\nexit 1\n' > "$case_dir/wt/bin/fm-test-size-guard.sh"
+  git -C "$case_dir/wt" add -A
+  git -C "$case_dir/wt" -c user.name=f -c user.email=f@example.invalid commit -q -m "nongov base"
+  local tb_sha tnew_sha
+  tb_sha=$(git -C "$case_dir/wt" rev-parse HEAD)
+  git -C "$case_dir/wt" checkout -q -b pr-branch "$tb_sha"
+  git -C "$case_dir/wt" rm -q bin/fm-test-size-guard.sh
+  git -C "$case_dir/wt" -c user.name=f -c user.email=f@example.invalid commit -q -m "remove gate"
+  head=$(git -C "$case_dir/wt" rev-parse HEAD)
+  git -C "$case_dir/wt" checkout -q -b main-tnew "$tb_sha"
+  mkdir -p "$case_dir/wt/.github/workflows"
+  printf 'name: ci\non: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo fallback\n' > "$case_dir/wt/.github/workflows/ci.yml"
+  git -C "$case_dir/wt" add .github/workflows/ci.yml
+  git -C "$case_dir/wt" -c user.name=f -c user.email=f@example.invalid commit -q -m "tnew adds workflow"
+  tnew_sha=$(git -C "$case_dir/wt" rev-parse HEAD)
+  git -C "$case_dir/wt" update-ref refs/remotes/origin/main "$tnew_sha"
+  git -C "$case_dir/wt" checkout -q "$head"
+  printf '%s\n' "$tnew_sha" > "$case_dir/github-base"
+  add_gh_mocks "$case_dir" "$head"
+  rc=0; out=$(run_pr_merge "$case_dir" task-x1 "$url" --repair-lane 2>&1) || rc=$?
+  expect_code 1 "$rc" "R1: newly governed live base T_new must fail closed on --repair-lane: $out"
+  ! grep -q '^pr merge ' "$case_dir/gh.log" || fail "R1: newly governed T_new must never invoke gh pr merge"
+
+  # 2. Required check with conclusion SKIPPED/NEUTRAL refuses merge (even when status==COMPLETED)!
+  case_dir=$(make_case r1-req-skipped)
+  : > "$case_dir/explicit-review"
+  head=$(git -C "$case_dir/wt" rev-parse HEAD)
+  add_gh_mocks "$case_dir" "$head"
+  write_github_required "$case_dir" "ruleset:CI gate"
+  write_github_rollup_json "$case_dir" "$head" "$(check_run 'CI gate' COMPLETED SKIPPED 2026-10-01T00:00:00Z 2026-10-01T00:01:00Z)"
+  record_review "$case_dir" "$url" "$head" >/dev/null || fail "R1: record review failed"
+  rc=0; out=$(run_pr_merge "$case_dir" task-x1 "$url" 2>&1) || rc=$?
+  expect_code 1 "$rc" "R1: SKIPPED required check must refuse merge: $out"
+  ! grep -q '^pr merge ' "$case_dir/gh.log" || fail "R1: SKIPPED required check must never invoke gh pr merge"
+
+  # 3. Normal PR merge paused pre-merge base retarget (B -> B') caught by github_recheck_live_base_before_merge with zero gh pr merge!
+  case_dir=$(make_case r1-base-retarget)
+  : > "$case_dir/explicit-review"
+  head=$(git -C "$case_dir/wt" rev-parse HEAD)
+  add_gh_mocks "$case_dir" "$head"
+  record_review "$case_dir" "$url" "$head" >/dev/null || fail "R1: record review failed"
+  printf '{"state":"OPEN","baseRefName":"staging","baseRefOid":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","headRefOid":"%s"}\n' "$head" > "$case_dir/recheck.json"
+  rc=0; out=$(FM_TEST_GH_RECHECK_JSON="$case_dir/recheck.json" run_pr_merge "$case_dir" task-x1 "$url" 2>&1) || rc=$?
+  expect_code 1 "$rc" "R1: pre-merge base retarget (main -> staging) must refuse before gh pr merge: $out"
+  ! grep -q '^pr merge ' "$case_dir/gh.log" || fail "R1: base retarget must never invoke gh pr merge"
+
+  pass "R1/R5 fm-pr-merge fails closed on governed remote repair-lane (including T_new), SKIPPED required checks, and pre-merge base retargets"
+}
+
 fm_test_run_cases \
   test_repair_lane_merges_gate_removal_without_review_loop \
   test_repair_lane_refuses_failing_fast_guards_and_out_of_scope_and_red_ci_and_away \
   test_auto_review_skips_review_loop_for_repair_lane \
   test_auto_review_records_a_refused_repair_lane_merge \
+  test_auto_review_routes_governed_remote_repair_lane_to_normal_review \
+  test_R1_R5_pr_merge_retarget_required_success_and_governed_repair_lane \
   -- "$@"

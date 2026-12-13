@@ -24,14 +24,40 @@ PR_MERGE="$ROOT/bin/fm-pr-merge.sh"
 TMP_ROOT=$(fm_test_tmproot fm-pr-merge-tests)
 BASE_PATH=$PATH
 
+# Build one shared real-Git template repository so every case inherits real
+# commits for TEMPLATE_HEAD, MR_HEAD, FJ_HEAD, and stale heads without PATH
+# git shims.
+TEMPLATE_WT="$TMP_ROOT/.wt-template"
+fm_git_init_commit "$TEMPLATE_WT"
+TEMPLATE_BASE=$(git -C "$TEMPLATE_WT" rev-parse HEAD)
+git -C "$TEMPLATE_WT" update-ref refs/remotes/origin/main "$TEMPLATE_BASE"
+git -C "$TEMPLATE_WT" commit -q --allow-empty -m 'ship implementation'
+TEMPLATE_HEAD=$(git -C "$TEMPLATE_WT" rev-parse HEAD)
+git -C "$TEMPLATE_WT" update-ref refs/remotes/origin/fm/fixture "$TEMPLATE_HEAD"
+git -C "$TEMPLATE_WT" checkout -q -b fixture-stale "$TEMPLATE_BASE"
+git -C "$TEMPLATE_WT" commit -q --allow-empty -m 'stale ship implementation'
+TEMPLATE_STALE_HEAD=$(git -C "$TEMPLATE_WT" rev-parse HEAD)
+git -C "$TEMPLATE_WT" checkout -q -b mr-head "$TEMPLATE_BASE"
+git -C "$TEMPLATE_WT" commit -q --allow-empty -m 'gitlab mr ship implementation'
+MR_HEAD=$(git -C "$TEMPLATE_WT" rev-parse HEAD)
+git -C "$TEMPLATE_WT" checkout -q -b mr-stale "$TEMPLATE_BASE"
+git -C "$TEMPLATE_WT" commit -q --allow-empty -m 'gitlab mr stale implementation'
+MR_STALE_HEAD=$(git -C "$TEMPLATE_WT" rev-parse HEAD)
+git -C "$TEMPLATE_WT" checkout -q -b fj-head "$TEMPLATE_BASE"
+git -C "$TEMPLATE_WT" commit -q --allow-empty -m 'forgejo pr ship implementation'
+FJ_HEAD=$(git -C "$TEMPLATE_WT" rev-parse HEAD)
+git -C "$TEMPLATE_WT" checkout -q -b fj-stale "$TEMPLATE_BASE"
+git -C "$TEMPLATE_WT" commit -q --allow-empty -m 'forgejo pr stale implementation'
+FJ_STALE_HEAD=$(git -C "$TEMPLATE_WT" rev-parse HEAD)
+git -C "$TEMPLATE_WT" checkout -q main
+git -C "$TEMPLATE_WT" reset -q --hard "$TEMPLATE_HEAD"
+
 # The GitLab fixture. A placeholder host that resolves nowhere, and a namespace
 # deeper than one group, because a GitLab project has no owner/repository pair.
 MR_HOST=gitlab.example
 MR_PATH=group/subgroup/project
 MR_PROJECT_URL="https://$MR_HOST/$MR_PATH"
 MR_URL="$MR_PROJECT_URL/-/merge_requests/7"
-MR_HEAD=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-MR_STALE_HEAD=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 
 # The Forgejo fixture. A placeholder host that resolves nowhere, exactly two
 # path segments (owner/repository, no subgroup nesting), and the plural
@@ -41,8 +67,6 @@ FJ_OWNER=fixture
 FJ_REPO=fixture-repo
 FJ_LOGIN=fm-fixture
 FJ_URL="https://$FJ_HOST/$FJ_OWNER/$FJ_REPO/pulls/9"
-FJ_HEAD=cccccccccccccccccccccccccccccccccccccccc
-FJ_STALE_HEAD=dddddddddddddddddddddddddddddddddddddddd
 
 JQ_BIN=$(command -v jq) || fail "these tests read glab's JSON with the real jq, which was not found"
 REAL_MV=$(command -v mv) || fail "these tests need mv to simulate a failed poll publish"
@@ -55,11 +79,8 @@ make_case() {
   fakebin="$case_dir/fakebin"
   mkdir -p "$case_dir/state" "$case_dir/home/data" "$case_dir/home/config" "$fakebin"
   fm_test_empty_pipeline_db "$case_dir/user-home/.no-mistakes"
-  fm_git_init_commit "$case_dir/wt"
-  git -C "$case_dir/wt" update-ref refs/remotes/origin/main "$(git -C "$case_dir/wt" rev-parse HEAD)"
-  git -C "$case_dir/wt" rev-parse refs/remotes/origin/main > "$case_dir/github-base"
-  git -C "$case_dir/wt" commit -q --allow-empty -m 'ship implementation'
-  git -C "$case_dir/wt" update-ref refs/remotes/origin/fm/fixture "$(git -C "$case_dir/wt" rev-parse HEAD)"
+  cp -R "$TEMPLATE_WT" "$case_dir/wt"
+  printf '%s\n' "$TEMPLATE_BASE" > "$case_dir/github-base"
   fm_fake_ship_review_history "$fakebin"
   fm_test_tasks_toml "$case_dir/home/.tasks.toml"
   printf '%s\n' '## In flight' '' '## Queued' '' '## Done' \
@@ -251,6 +272,10 @@ case "${1:-} ${2:-}" in
         fi
         exit 0
         ;;
+      *baseRefOid*)
+        cat "${FM_TEST_GH_RECHECK_JSON:-$FM_TEST_GH_VIEW_JSON}"
+        exit 0
+        ;;
       *headRefOid*)
         cat "$FM_TEST_GH_HEAD"
         exit 0
@@ -412,7 +437,7 @@ SH
 # failure is distinguishable from the recording step.
 add_gh_mocks_merge_fails() {
   local case_dir=$1
-  local head=${2:-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}
+  local head=${2:-${TEMPLATE_HEAD:-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}}
   add_gh_mocks "$case_dir" "$head"
   printf '1\n' > "$case_dir/github-merge-rc"
   printf 'error: pr merge failed\n' > "$case_dir/github-merge-output"
@@ -531,8 +556,8 @@ write_mr_json() {
   fi
   printf '{"iid":7,"target_branch":"main","state":"%s","detailed_merge_status":"%s","has_conflicts":%s,' \
     "$state" "$detail" "$conflicts" > "$file"
-  printf '"blocking_discussions_resolved":%s,"sha":"%s","head_pipeline":%s,"diff_refs":{"head_sha":"%s","base_sha":"0000000000000000000000000000000000000000"},' \
-    "$discussions" "$head" "$pipeline" "$head" >> "$file"
+  printf '"blocking_discussions_resolved":%s,"sha":"%s","head_pipeline":%s,"diff_refs":{"head_sha":"%s","base_sha":"%s"},' \
+    "$discussions" "$head" "$pipeline" "$head" "$TEMPLATE_BASE" >> "$file"
   # A real merge request record always has a description field (null or text); the close step
   # reads a record without one as a failed read (Main 1875 F6).
   printf '"merge_when_pipeline_succeeds":%s,"merge_after":%s,"description":""}\n' \
@@ -674,8 +699,8 @@ write_forgejo_pr_json() {
   done
   # A real pull request record always has a body field; the close step reads a record without
   # one as a failed read (Main 1875 F6).
-  printf '{"state":"%s","mergeable":%s,"merged":%s,"draft":%s,"base":{"ref":"main","sha":"0000000000000000000000000000000000000000"},"head":{"sha":"%s"},"body":""}\n' \
-    "$state" "$mergeable" "$merged" "$draft" "$head" > "$file"
+  printf '{"state":"%s","mergeable":%s,"merged":%s,"draft":%s,"base":{"ref":"main","sha":"%s"},"head":{"sha":"%s"},"body":""}\n' \
+    "$state" "$mergeable" "$merged" "$draft" "$TEMPLATE_BASE" "$head" > "$file"
 }
 
 # write_forgejo_status_json <file> [state=<value>] [total_count=<n>]
@@ -738,7 +763,7 @@ make_forgejo_case() {
   shift
   case_dir=$(make_case "$name")
   mkdir -p "$case_dir/wt"
-  add_gh_mocks "$case_dir" eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+  add_gh_mocks "$case_dir" "$TEMPLATE_HEAD"
   add_tea_mock "$case_dir"
   : > "$case_dir/gh-axi.log"
   : > "$case_dir/tea.log"
@@ -757,7 +782,7 @@ make_gitlab_case() {
   shift
   case_dir=$(make_case "$name")
   mkdir -p "$case_dir/wt"
-  add_gh_mocks "$case_dir" cccccccccccccccccccccccccccccccccccccccc
+  add_gh_mocks "$case_dir" "$TEMPLATE_HEAD"
   add_glab_mock "$case_dir"
   : > "$case_dir/gh-axi.log"
   : > "$case_dir/glab.log"
@@ -1318,6 +1343,85 @@ landing_waiter_visible() {
   done
   return 1
 }
+
+pty_pr_merge() {
+  local saved=$PR_MERGE wrapper="$TMP_ROOT/.pty-pr-merge-main.py" rc=0
+  if [ ! -x "$wrapper" ]; then
+    cat > "$wrapper" <<'PY'
+#!/usr/bin/env python3
+import os, pty, subprocess, sys
+master, slave = pty.openpty()
+try:
+    proc = subprocess.Popen([os.environ["FM_PTY_REAL_PR_MERGE"], *sys.argv[1:]], stdin=slave)
+    os.close(slave); slave = -1; rc = proc.wait()
+finally:
+    if slave >= 0: os.close(slave)
+    os.close(master)
+raise SystemExit(rc)
+PY
+    chmod +x "$wrapper"
+  fi
+  PR_MERGE="$wrapper"
+  FM_PTY_REAL_PR_MERGE="$saved" run_pr_merge "$@" || rc=$?
+  PR_MERGE=$saved
+  return "$rc"
+}
+
+pty_captain_word() {  # <case_dir> [captain-word args...]
+  local case_dir=$1
+  shift
+  NM_HOME="${NM_FIXTURE:-${FM_TEST_USER_HOME:-$case_dir/user-home}/.no-mistakes}" \
+    HOME="${FM_TEST_USER_HOME:-$case_dir/user-home}" FM_ROOT_OVERRIDE="$ROOT" \
+    FM_HOME="${FM_TEST_HOME:-$case_dir/home}" \
+    FM_STATE_OVERRIDE="${FM_TEST_STATE:-$case_dir/state}" \
+    python3 - "$ROOT/bin/fm-review-record.py" "$@" <<'PY'
+import os, pty, subprocess, sys
+rec_bin, *argv = sys.argv[1:]
+master, slave = pty.openpty()
+try:
+    proc = subprocess.Popen(["/usr/bin/python3", "-I", "-B", rec_bin, "captain-word", *argv, "--interactive-override"], stdin=slave)
+    os.close(slave); slave = -1; rc = proc.wait()
+finally:
+    if slave >= 0: os.close(slave)
+    os.close(master)
+raise SystemExit(rc)
+PY
+}
+
+auto_use_models() {  # <case_dir> <use-model>... [-- <fallback-model>...]: rewrite the review rule's candidates
+  local case_dir=$1 use='' fallback='' target=use model
+  shift
+  for model in "$@"; do
+    if [ "$model" = -- ]; then target=fallback; continue; fi
+    if [ "$target" = use ]; then use="${use:+$use,}{\"model\":\"$model\"}"; else fallback="${fallback:+$fallback,}{\"model\":\"$model\"}"; fi
+  done
+  printf '{"rules":[{"when":"Isolated independent quality review of a specific pull request","use":[%s],"fallback":[%s]}]}\n' \
+    "$use" "$fallback" > "$case_dir/home/config/crew-dispatch.json"
+}
+
+auto_report() {  # <file> <head> <PASS|FAIL> [<protected line>]: a complete exact-head report that this lane did not write
+  local file=$1 head=$2 word=$3 line=${4-}
+  {
+    printf 'VERDICT: %s head=%s\n' "$word" "$head"
+    printf 'External reader report.\n'
+    printf -- '- Loosens a deny or allow list: no - fixture\n'
+    printf -- '- Widens what a guard permits: no - fixture\n'
+    printf -- '- Touches customer data, billing or spend: no - fixture\n'
+    [ -z "$line" ] || printf '%s\n' "$line"
+    printf 'VERDICT: %s\n' "$word"
+  } > "$file"
+}
+
+auto_record_external() {  # <case_dir> <report> <PASS|FAIL> <reader-model> <authors-json> <covered-json>
+  local case_dir=$1 report=$2 word=$3 reader=$4 groups=$5 covered=$6
+  FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" "$ROOT/bin/fm-review-record.py" review \
+    --pr "$AUTO_URL" --head "$(cat "$case_dir/github-head")" --verdict "$word" --reader-model "$reader" \
+    --author-groups "$groups" --covered-groups "$covered" --loosens-deny-allow-list no --widens-guard no \
+    --customer-data-billing-spend no --dod-grades-verified --skill-receipt-sha256 1111111111111111111111111111111111111111111111111111111111111111 --report "$report" > "$case_dir/external.out" 2>&1 \
+    || fail "recording an external review failed: $(cat "$case_dir/external.out")"
+}
+
+auto_wakes() { auto_count 'pr-review:task-x1' "$1/state/.wake-queue"; }
 
 # Run one group's registered selection in the order the group registered it.
 # Each group assigns pr_merge_test_cases before calling this; tests/lib.sh's

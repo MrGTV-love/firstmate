@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 -IB
 """Record independent review evidence and explicit captain merge words.
 
 Usage (FM_HOME must name the absolute home holding the PR task record):
@@ -26,6 +26,7 @@ import argparse
 import contextlib
 import fcntl
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -44,6 +45,26 @@ if str(BIN) not in sys.path:
 import fm_dod_store as dod_store
 import fm_review_policy as review_policy
 from fm_slack import Slack, SlackError
+
+READINESS_POLICY_VERSION = 2
+_GUARD_READINESS_MODULE = []
+
+
+def _load_guard_readiness_module(home=None):
+    if _GUARD_READINESS_MODULE:
+        return _GUARD_READINESS_MODULE[0]
+    fm_home = os.environ.get("FM_HOME", "").strip()
+    cands = [Path(p) / "bin" / "fm-guard-readiness.py" for p in (home, fm_home) if p] + [BIN / "fm-guard-readiness.py"]
+    for cand in cands:
+        if cand.is_file() and not cand.is_symlink():
+            spec = importlib.util.spec_from_file_location("fm_guard_readiness_rec", str(cand))
+            if spec and spec.loader:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                _GUARD_READINESS_MODULE.append(mod)
+                return mod
+    return None
+
 
 TRIGGERS = review_policy.TRIGGERS
 FAMILIES = review_policy.FAMILIES
@@ -91,10 +112,14 @@ def head_sha(value):
     return value
 
 
+def _bash_helper_env():
+    return {k: v for k, v in os.environ.items() if k not in ("SHELLOPTS", "BASHOPTS")}
+
+
 def canonical_pr(url):
     # Reuse the forge parser rather than introduce a second URL grammar.
-    result = subprocess.run(["bash", "-c", '. "$1/fm-pr-lib.sh"; fm_pr_url_parse "$2" || exit 1; printf "%s" "$FM_PR_URL"',
-                             "fm-review-record", str(BIN), url], capture_output=True, text=True, check=False)
+    result = subprocess.run(["/bin/bash", "-p", "-c", '. "$1/fm-pr-lib.sh"; fm_pr_url_parse "$2" || exit 1; printf "%s" "$FM_PR_URL"',
+                             "fm-review-record", str(BIN), url], capture_output=True, text=True, check=False, env=_bash_helper_env())
     if result.returncode or not result.stdout:
         raise RecordError("pr must be a parseable canonical PR URL; supply --pr URL")
     return result.stdout
@@ -194,8 +219,8 @@ def return_hint(state):
 
 
 def refuse_away(state):
-    result = subprocess.run(["bash", "-c", '. "$1/fm-afk-contract.sh" || exit 2; fm_afk_contract_away_present "$2" || exit 1',
-                             "fm-review-record", str(BIN), str(state)], capture_output=True, text=True, check=False)
+    result = subprocess.run(["/bin/bash", "-p", "-c", '. "$1/fm-afk-contract.sh" || exit 2; fm_afk_contract_away_present "$2" || exit 1',
+                             "fm-review-record", str(BIN), str(state)], capture_output=True, text=True, check=False, env=_bash_helper_env())
     if result.returncode == 0:
         raise RecordError(f"captain-word refused: the away-posture record {state / '.afk-contract'} exists, so the captain is away and away words are never captain words; the captain must give the merge word after return; if already back on deck, run {return_hint(state)} first")
     if result.returncode != 1:
@@ -421,7 +446,7 @@ def newest(fd, pr):
 
 
 def git_run(worktree, *args):
-    return subprocess.run(["git", "-C", str(worktree), *args], capture_output=True,
+    return subprocess.run(["/usr/bin/git", "--no-replace-objects", "-c", "core.useReplaceRefs=false", "-C", str(worktree), *args], capture_output=True,
                           text=True, check=False, env={**os.environ, "GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": os.devnull})
 
 
@@ -438,8 +463,8 @@ TASKLESS_SUBJECT = None
 
 def task_record_path(home, task):
     state = state_dir(home)
-    valid = subprocess.run(["bash", "-c", '. "$1/fm-pr-lib.sh"; fm_pr_task_id_valid "$2"',
-                            "fm-review-record", str(BIN), task], capture_output=True, check=False)
+    valid = subprocess.run(["/bin/bash", "-p", "-c", '. "$1/fm-pr-lib.sh"; fm_pr_task_id_valid "$2"',
+                            "fm-review-record", str(BIN), task], capture_output=True, check=False, env=_bash_helper_env())
     if valid.returncode:
         raise RecordError("task must be a supported path-safe task id, not a path")
     return state / f"{task}.meta"
@@ -608,105 +633,24 @@ def carry_over_refusal(home, task, head, reviewed, base, others):
     return None
 
 
-def check_readiness_for_verify(home, task, base, head, derived_families, pr=""):
-    """Enforce Strict-tier pre-review readiness on every independent-review verification."""
+def check_readiness_for_verify(home, task, base, head, derived_families, pr="", basis="independent-review", evidence_row=None):
     _, meta = task_metadata(home, task)
-    raw_wt = meta.get("worktree")
-    if not isinstance(raw_wt, str) or not raw_wt.strip() or "\x00" in raw_wt:
-        raise UnavailableError("task worktree must be non-empty")
-    worktree, kind = Path(raw_wt), meta.get("kind") or "ship"
-    explicit_dir, meta_path = meta.get("readiness_dir", "").strip(), state_dir(home) / f"{task}.meta"
-    try:
-        local_scopes = [] if TASKLESS_SUBJECT is not None else [l for l in meta_path.read_text().splitlines() if l.startswith("guard_design_scope=")]
-    except (OSError, UnicodeError) as exc:
-        raise VerificationError(f"guard readiness gate failed: cannot read task metadata {meta_path}") from exc
-    if len(local_scopes) > 1:
-        raise VerificationError(f"guard readiness gate failed: task metadata {meta_path} has duplicate or conflicting guard_design_scope entries")
-    scope_meta, require_scope = meta.get("guard_design_scope", "").strip(), kind != "ship"
-    if explicit_dir:
-        rdir = Path(explicit_dir)
-        if not rdir.is_absolute() or ".." in rdir.parts or rdir.is_symlink() or not rdir.is_dir():
-            raise VerificationError(f"guard readiness gate failed: readiness_dir {explicit_dir!r} must be a clean absolute non-symlink directory without '..' segments")
-        try:
-            rdir_real = rdir.resolve(strict=True)
-        except OSError as exc:
-            raise VerificationError(f"guard readiness gate failed: readiness_dir {explicit_dir!r} cannot be resolved ({exc})") from exc
-        parts, cur = [c for c in rdir.parts[1:] if c and c != "."], Path(rdir.anchor)
-        for i, comp in enumerate(parts):
-            if i < len(parts) - 1 and cur != Path(rdir.anchor) and cur.is_symlink():
-                cur = cur.resolve(strict=True)
-            cur = cur / comp
-        origin_candidates, seen_candidates = [], set()
-        for cand_rdir in (cur, rdir_real):
-            if cand_rdir.parent.name == "data":
-                om = cand_rdir.parent.parent / "state" / f"{cand_rdir.name}.meta"
-                om_key = os.path.normpath(str(om))
-                if om_key not in seen_candidates:
-                    seen_candidates.add(om_key); origin_candidates.append(om)
-        inherited_non_strict, non_strict_disqualified = None, False
-        for origin_meta in origin_candidates:
-            try:
-                om_st = os.lstat(str(origin_meta))
-            except FileNotFoundError:
-                continue
-            except OSError as exc:
-                raise VerificationError(f"guard readiness gate failed: originating task metadata {origin_meta} is unreadable ({exc})") from exc
-            if stat.S_ISLNK(om_st.st_mode) or not stat.S_ISREG(om_st.st_mode):
-                raise VerificationError(f"guard readiness gate failed: originating task metadata {origin_meta} is not a regular non-symlink file")
-            try:
-                origin_lines = origin_meta.read_text(encoding="utf-8").splitlines()
-            except (OSError, UnicodeError) as exc:
-                raise VerificationError(f"guard readiness gate failed: originating task metadata {origin_meta} is unreadable ({exc})") from exc
-            origin_scopes, origin_prs = [], []
-            for raw_line in origin_lines:
-                if "=" in raw_line:
-                    k, v = raw_line.split("=", 1)
-                    if k == "guard_design_scope": origin_scopes.append(v.strip().lower())
-                    elif k == "pr": origin_prs.append(v.strip())
-            if len(origin_prs) > 1:
-                raise VerificationError(f"guard readiness gate failed: originating task metadata {origin_meta} has duplicate pr entries")
-            if not (pr and len(origin_prs) == 1 and origin_prs[0] == pr):
-                non_strict_disqualified, inherited_non_strict = True, None
-            if not origin_scopes:
-                continue
-            if len(set(origin_scopes)) > 1:
-                raise VerificationError(f"guard readiness gate failed: originating task metadata {origin_meta} has conflicting guard_design_scope entries")
-            origin_scope = origin_scopes[0]
-            if not origin_scope:
-                continue
-            if origin_scope not in ("strict", "standard", "exempt-p12"):
-                raise VerificationError(f"guard readiness gate failed: originating guard_design_scope has unrecognized value {origin_scope!r}")
-            if scope_meta:
-                if scope_meta.lower() != origin_scope:
-                    raise VerificationError(f"guard readiness gate failed: conflicting guard_design_scope between originating task ({origin_scope!r}) and landing record ({scope_meta.lower()!r})")
-            elif origin_scope == "strict":
-                scope_meta, inherited_non_strict = "strict", None
-            elif not non_strict_disqualified:
-                if inherited_non_strict is not None and inherited_non_strict != origin_scope:
-                    raise VerificationError(f"guard readiness gate failed: conflicting originating guard_design_scope ({inherited_non_strict!r} vs {origin_scope!r})")
-                inherited_non_strict = origin_scope
-        if not scope_meta and inherited_non_strict and not non_strict_disqualified:
-            scope_meta = inherited_non_strict
-    elif kind == "ship":
-        rdir = Path(os.environ.get("FM_DATA_OVERRIDE") or home / "data") / task
-    else:
-        rdir = Path(os.devnull) / "nonexistent-cross-home-readiness-dir"
-    cmd = [sys.executable, str(BIN / "fm-guard-readiness.py"), "check", "--auto", "--json",
-           "--record-dir", str(rdir), "--repo-dir", str(worktree), "--base", base, "--head", head]
-    if scope_meta: cmd.extend(["--scope", scope_meta])
-    if require_scope: cmd.append("--require-scope")
-    if derived_families: cmd.extend(["--derived-author-families", ",".join(sorted(derived_families))])
-    if (cfg_override := os.environ.get("FM_GUARD_READINESS_CONFIG")): cmd.extend(["--config-file", cfg_override])
-    result = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    try:
-        parsed = json.loads(result.stdout)
-    except ValueError as exc:
-        detail = (result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}")[:200]
-        raise VerificationError(f"guard readiness gate failed: unparseable output ({detail})") from exc
-    if not isinstance(parsed, dict) or parsed.get("schema") != "fm-guard-readiness-result.v1":
-        raise VerificationError("guard readiness gate failed: invalid result schema")
-    if result.returncode != 0 or parsed.get("ok") is not True:
-        raise VerificationError(f"guard readiness gate failed: {'; '.join(str(r) for r in (parsed.get('reasons') or [f'exit {result.returncode}']))}")
+    fmgr = _load_guard_readiness_module(home)
+    if fmgr is None:
+        raise VerificationError("guard readiness gate failed: fm-guard-readiness.py missing")
+    parsed, err_kind, err_msg = fmgr.verify_task_readiness_for_record(
+        home, state_dir(home), task, meta, base, head, derived_families,
+        pr=pr, taskless=(TASKLESS_SUBJECT is not None),
+    )
+    if err_kind == "unavailable":
+        raise UnavailableError(err_msg)
+    if err_kind:
+        raise VerificationError(err_msg)
+    if parsed.get("in_scope") and evidence_row is not None:
+        if evidence_row.get("readiness_policy_version") != READINESS_POLICY_VERSION:
+            raise VerificationError(
+                f"guard readiness gate failed: Row 1-3 {basis} record lacks readiness_policy_version={READINESS_POLICY_VERSION} (v1 ledger row refused); re-record through anchored v2 bin/fm-review-record.py"
+            )
 
 
 def _load_dod_rows(home):
@@ -784,7 +728,7 @@ def _check_standing_fail_fixture(home, failed, pr, failed_head, dod_rows=None):
 def _accept_captain_word(home, task, base, head, pr, word, rows, dod_rows, extra_facts=()):
     verify_override_fixture(home, word, rows, dod_rows=dod_rows)
     _, derived = derived_authors(home, pr, head, task, base)
-    check_readiness_for_verify(home, task, base, head, {a["family"] for a in derived.get("ship", [])}, pr=pr)
+    check_readiness_for_verify(home, task, base, head, {a["family"] for a in derived.get("ship", [])}, pr=pr, basis="captain-word", evidence_row=word)
     return "captain-word", ({**word, "facts": list(extra_facts)} if extra_facts else word)
 
 
@@ -1021,7 +965,7 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
         if yes:
             raise VerificationError(f"{', '.join(yes)} is yes at live head {head}; --review-only requires an independent PASS with no escalation trigger, and a captain-word is not a substitute")
     # Readiness binds to the live head even on carry-over; the worker refreshes it per head.
-    check_readiness_for_verify(home, task, base, head, {a["family"] for a in derived.get("ship", [])}, pr=pr)
+    check_readiness_for_verify(home, task, base, head, {a["family"] for a in derived.get("ship", [])}, pr=pr, basis="independent-review", evidence_row=head_review)
     return "independent-review", with_facts(primary)
 
 
@@ -1160,8 +1104,27 @@ def main():
     args = _build_parser().parse_args()
     emit_json = getattr(args, "json", False) or args.command == "plan"
     slack_info, event_epoch, head_commit_at = None, None, None
+    if sys.version_info < (3, 9):
+        msg = f"Python >= 3.9 required (got {sys.version_info[:3]})"
+        if emit_json:
+            print(json.dumps(failure_json("invalid-input", msg), separators=(",", ":")))
+        else:
+            print(f"error: {msg}")
+        return 2
     try:
         home = task_home()
+        fmgr = _load_guard_readiness_module(home)
+        if fmgr is None:
+            raise RecordError("fm-guard-readiness.py missing; cannot authenticate caller provenance")
+        prov_err = fmgr._require_trusted_supervisor_caller(
+            __file__,
+            "fm-review-record.py",
+            home_hint=home,
+            state_dir_hint=os.environ.get("FM_STATE_OVERRIDE") or None,
+            allow_physical_shellopts=True,
+        )
+        if prov_err:
+            raise RecordError(prov_err)
         if args.command in ("verify", "plan") and not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", args.base):
             raise RecordError("author evidence requires --base with the forge's exact full base commit SHA (40 or 64 hex)")
         if getattr(args, "taskless", False):
@@ -1171,7 +1134,8 @@ def main():
             TASKLESS_SUBJECT = {"worktree": str(home), "model": "unknown"}
         pr, now_f = canonical_pr(args.pr), time.time()
         at_val = args.at if (args.command == "captain-word" and args.at is not None) else int(now_f)
-        row = {"schema": "fm-review-record.v1", "kind": args.command, "pr": pr, "at": at_val}
+        row = {"schema": "fm-review-record.v1", "kind": args.command, "pr": pr, "at": at_val,
+               "readiness_policy_version": READINESS_POLICY_VERSION}
         if args.command == "review":
             reject_review_override_reason(args.override_reason)
             try:

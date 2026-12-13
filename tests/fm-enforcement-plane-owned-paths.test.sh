@@ -872,7 +872,7 @@ JSON
   printf '{"task":"task-x1","answer":"yes"}\n' > "$case_dir/state/captain-hold-answers.jsonl"
   printf 'schema=fm-task-inbox.v1\nat=x\n--\nApprove scripts/ci/gate.py.\n' > "$case_dir/state/task-x1.inbox/handled/002.msg"
   FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" \
-    python3 "$ROOT/bin/fm-review-record.py" captain-word --pr "$AUTO_URL" --head "$(cat "$case_dir/h1")" \
+    /usr/bin/python3 -IB "$ROOT/bin/fm-review-record.py" captain-word --pr "$AUTO_URL" --head "$(cat "$case_dir/h1")" \
       --decision-file "$case_dir/home/data/task-x1/hold.json" >/dev/null 2>&1 || true
 
   local rc=0
@@ -1001,10 +1001,11 @@ PY
 }
 
 test_C10_pr_merge_forges_diverged_taskless_repair_lane_and_overrides() {
-  # 1. Task-backed GitHub --repair-lane: in-contract succeeds, out-of-contract & taskless fail!
+  # 1. Task-backed GitHub --repair-lane: governed firstmate repo fails closed unconditionally on --repair-lane
+  # (requiring normal sealed + reviewed merge), while non-governed repo passes --repair-lane when in-contract!
   local rl_ok; rl_ok=$(ep_real_git_pr_case c10-rl-ok firstmate '- Scope: `bin/fm-pr-merge.sh`.' on)
   cat > "$rl_ok/wt/bin/fm-fast-guards.sh" <<'SH'
-#!/usr/bin/env bash
+#!/bin/bash -p
 exit 0
 SH
   chmod +x "$rl_ok/wt/bin/fm-fast-guards.sh"
@@ -1014,9 +1015,16 @@ SH
   git -C "$rl_ok/wt" rev-parse HEAD > "$rl_ok/github-base"
   ep_commit_change "$rl_ok/wt" "bin/fm-pr-merge.sh" "# repair lane in contract"
   ep_publish_pr "$rl_ok" "$rl_ok/h1"
-  local rl_out
-  rl_out=$(run_pr_merge "$rl_ok" task-x1 "$AUTO_URL" --repair-lane 2>&1) \
-    || fail "C10 in-contract task-backed --repair-lane failed to merge: $rl_out"
+  local rl_out rl_rc=0
+  rl_out=$(run_pr_merge "$rl_ok" task-x1 "$AUTO_URL" --repair-lane 2>&1) || rl_rc=$?
+  [ "$rl_rc" -ne 0 ] || fail "C10 governed firstmate --repair-lane must refuse unconditionally: $rl_out"
+  assert_contains "$rl_out" "guard/workflow-governed repository" "C10 governed --repair-lane refusal reason: $rl_out"
+  ! grep -q '^pr merge ' "$rl_ok/gh.log" || fail "C10 governed firstmate --repair-lane must never merge"
+  # Normal reviewed merge on in-contract exempt-p12 succeeds:
+  printf 'guard_design_scope=exempt-p12\n' >> "$rl_ok/state/task-x1.meta"
+  record_review "$rl_ok" "$AUTO_URL" "$(cat "$rl_ok/h1")" --reader-model "$AUTO_SONNET" >/dev/null
+  rl_out=$(run_pr_merge "$rl_ok" task-x1 "$AUTO_URL" 2>&1) \
+    || fail "C10 in-contract normal reviewed merge failed: $rl_out"
   assert_logged_gh_merge "$rl_ok" 9 example/repo --squash
 
   # Out-of-contract task-backed --repair-lane blocks.
@@ -1047,7 +1055,7 @@ SH
   # GitLab & Forgejo real-diff enforcement (out-of-contract refused vs in-contract yolo=on merged).
   local gl_bad gl_head gl_base gl_out
   gl_bad=$(ep_real_git_pr_case c10-gl-bad vernant '- Scope: `src/app.py`.' on "$MR_URL")
-  ep_commit_change "$gl_bad/wt" ".github/workflows/ci.yml" "# unapproved gl"
+  ep_commit_change "$gl_bad/wt" ".github/workflows/ci.yml" "$(printf 'name: ci\non: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo unapproved\n')"
   git -C "$gl_bad/wt" push -q -f origin HEAD:refs/heads/fm/fixture
   git -C "$gl_bad/project" fetch -q origin --prune || true
   gl_head=$(git -C "$gl_bad/wt" rev-parse HEAD); gl_base=$(cat "$gl_bad/github-base")
@@ -1102,28 +1110,30 @@ JSON
     --meta "$rl_bad/state/task-x1.meta" --data-dir "$rl_bad/home/data" --no-fetch >/dev/null 2>&1 || rc=$?
   [ "$rc" -ne 0 ] || fail "C10 unrelated-history failed merge-base must fail closed"
 
-  # Failing git shim on PATH must fail closed in fm-pr-merge.sh.
+  # Failing git shim on PATH must fail closed in fm-pr-merge.sh (on normal reviewed path where enforcement-plane runs git diff).
   local rl_shim shim_out real_git
   real_git=$(command -v git)
   rl_shim=$(ep_real_git_pr_case c10-rl-git-shim firstmate '- Scope: `bin/fm-pr-merge.sh`.' on)
   ep_commit_change "$rl_shim/wt" "src/app.py" "# harmless change"
   ep_publish_pr "$rl_shim" "$rl_shim/h1"
+  record_review "$rl_shim" "$AUTO_URL" "$(cat "$rl_shim/h1")" --reader-model "$AUTO_SONNET" >/dev/null
   cat > "$rl_shim/fakebin/git" <<SH
 #!/usr/bin/env bash
 case " \$* " in *" diff "*) exit 1 ;; esac
 exec "$real_git" "\$@"
 SH
   chmod +x "$rl_shim/fakebin/git"
-  rc=0; shim_out=$(run_pr_merge "$rl_shim" task-x1 "$AUTO_URL" --repair-lane 2>&1) || rc=$?
+  rc=0; shim_out=$(run_pr_merge "$rl_shim" task-x1 "$AUTO_URL" 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "C10 failing git diff shim must fail closed"
   assert_contains "$shim_out" "GIT_DIFF_FAILED" "C10 expected GIT_DIFF_FAILED: $shim_out"
 
-  # Advisory non-protected bin/fm-test-size-guard.sh --repair-lane still merges without contract=.
+  # Advisory non-protected bin/fm-test-size-guard.sh merges without contract= under normal reviewed merge
+  # (while governed firstmate --repair-lane refuses unconditionally).
   local adv; adv=$(ep_real_git_pr_case c10-adv firstmate '- Scope: `src/app.py`.' on)
   grep -v '^contract=' "$adv/state/task-x1.meta" > "$adv/state/task-x1.meta.tmp"
   mv "$adv/state/task-x1.meta.tmp" "$adv/state/task-x1.meta"
   cat > "$adv/wt/bin/fm-fast-guards.sh" <<'SH'
-#!/usr/bin/env bash
+#!/bin/bash -p
 exit 0
 SH
   chmod +x "$adv/wt/bin/fm-fast-guards.sh"
@@ -1133,8 +1143,12 @@ SH
   git -C "$adv/wt" rev-parse HEAD > "$adv/github-base"
   ep_commit_change "$adv/wt" "bin/fm-test-size-guard.sh" "# size guard update"
   ep_publish_pr "$adv" "$adv/h1"
-  local adv_out
-  adv_out=$(run_pr_merge "$adv" task-x1 "$AUTO_URL" --repair-lane 2>&1) || fail "C10 advisory fm-test-size-guard --repair-lane should merge: $adv_out"
+  local adv_out adv_rc=0
+  adv_out=$(run_pr_merge "$adv" task-x1 "$AUTO_URL" --repair-lane 2>&1) || adv_rc=$?
+  [ "$adv_rc" -ne 0 ] || fail "C10 governed firstmate --repair-lane must refuse even for advisory size guard: $adv_out"
+  record_review "$adv" "$AUTO_URL" "$(cat "$adv/h1")" --reader-model "$AUTO_SONNET" >/dev/null
+  printf 'guard_design_scope=exempt-p12\n' >> "$adv/state/task-x1.meta"
+  adv_out=$(run_pr_merge "$adv" task-x1 "$AUTO_URL" 2>&1) || fail "C10 advisory fm-test-size-guard normal merge should pass: $adv_out"
   assert_logged_gh_merge "$adv" 9 example/repo --squash
   pass "C10 fm-pr-merge.sh enforces scope across GitHub/repair-lane/taskless, GitLab, Forgejo, and git failures"
 }

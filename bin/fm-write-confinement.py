@@ -246,7 +246,11 @@ def extra_links(common, gitdir, own_branch, state=None):
     root = Path(common)
     own = {root / "refs/heads" / own_branch, root / "logs/refs/heads" / own_branch} if own_branch else set()
     heads = {root / "HEAD"}
-    paths = [root / name for name in ("packed-refs", "HEAD", "index", "commondir", "refs", "logs", "logs/refs", "worktrees")]
+    paths = [root / name for name in (
+        "packed-refs", "HEAD", "index", "commondir", "refs", "logs", "logs/refs", "worktrees",
+        "info", "info/grafts", "shallow", "objects", "objects/info", "objects/pack", "objects/.fm-sup-stage",
+        "objects/info/alternates", "objects/info/http-alternates",
+    )]
     if state:
         paths.append(Path(state) / "review-records.jsonl")
     paths += [root / name for name in ("refs/fm", "refs/fm/custody", "logs/refs/fm", "logs/refs/fm/custody")]
@@ -305,6 +309,7 @@ def build(args):
     data_root = str(Path(data).parent)
     protect = [canonical(path) for path in args.protect]
     deny = [canonical(Path(home) / name) for name in HARNESS_HOMES]
+    deny += [canonical(Path(home) / ".gitconfig"), canonical(Path(home) / ".config/git")]
     deny += [canonical(args.home), canonical(args.config), data_root] + protect
     primaries = [canonical(path) for path in Path(args.projects).iterdir() if path.is_dir()] if Path(args.projects).is_dir() else []
     if Path(common).name == ".git":
@@ -445,6 +450,38 @@ def build(args):
     # still sends ref reads to a folder this profile does not name.
     lines.append(f"(deny file-write* (literal {quoted(Path(common) / 'commondir')}))")
     lines.append(f"(deny file-write* (subpath {quoted(Path(common) / 'reftable')}))")
+    lines.append(f"(deny file-write* (literal {quoted(Path(common) / 'info/grafts')}))")
+    lines.append(f"(deny file-write* (literal {quoted(Path(common) / 'shallow')}))")
+    objs = str(Path(common) / "objects")
+    lines.append(f"(deny file-write* (subpath {quoted(objs + '/pack')}))")
+    lines.append(f"(deny file-write* (subpath {quoted(objs + '/info')}))")
+    lines.append(f"(deny file-read* file-write* file-link (subpath {quoted(objs + '/.fm-sup-stage')}))")
+    lines.append(
+        f"(deny file-link file-write-unlink file-write-mode file-write-data file-write-flags file-write-xattr "
+        f"(literal {quoted(objs)}))"
+    )
+    lines.append(
+        "(deny file-write-create (require-all "
+        + under(objs, r"[0-9a-fA-F][0-9a-fA-F]")
+        + " (require-not (vnode-type DIRECTORY))))"
+    )
+    lines.append(
+        "(deny file-link file-write-unlink file-write-mode file-write-data file-write-flags file-write-xattr "
+        + under(objs, r"[0-9a-fA-F][0-9a-fA-F]")
+        + ")"
+    )
+    lines.append(
+        "(deny file-write-create (require-all "
+        + under(objs, r"[0-9a-fA-F][0-9a-fA-F]/[0-9a-fA-F]+")
+        + " (vnode-type SYMLINK)))"
+    )
+    lines.append(
+        "(deny file-link file-write-unlink file-write-mode file-write-data file-write-flags file-write-xattr "
+        + under(objs, r"[0-9a-fA-F][0-9a-fA-F]/[0-9a-fA-F]+")
+        + ")"
+    )
+    lines.append(f"(deny file-write* (literal {quoted(canonical(Path(home) / '.gitconfig'))}))")
+    lines.append(f"(deny file-write* (subpath {quoted(canonical(Path(home) / '.config/git'))}))")
     # Other tasks' state records and temp roots: /tmp/fm-<id>, its launch
     # sibling /tmp/fm-<id>+<token>, and ~/tmp entries whose name carries the id.
     tmp = canonical("/tmp")
@@ -530,7 +567,7 @@ def build(args):
     lines += [f"(deny file-write* {item})" for item in harness_protected]
     # A protected folder, a folder holding protected entries, and every folder
     # above them refuse rename and deletion; creating children stays allowed.
-    anchors = deny + git_shared + claude_children + [state, common, home + "/tmp", claude_tmp, worktree] + role_anchors
+    anchors = deny + git_shared + claude_children + [state, common, objs, home + "/tmp", claude_tmp, worktree] + role_anchors
     if wt_claude.is_dir() and not wt_claude.is_symlink():
         anchors.append(str(wt_claude))
     fixed = []

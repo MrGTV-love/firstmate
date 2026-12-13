@@ -1,26 +1,14 @@
-#!/usr/bin/env bash
+#!/bin/bash -p
+case ":${SHELLOPTS-}:" in *:privileged:*) ;; *) printf '%s: refused: invoke directly or via /bin/bash -p (privileged mode required)\n' "$0" >&2; exit 2 ;; esac
 # Perform the approved local merge for a local-only ship task: fast-forward the
 # project's default branch to the crewmate's immutable ship branch recorded in
 # state/<task-id>.meta ("fm/<id>" for records created before that field existed).
 #
-# This is firstmate's merge gate-action (the captain's merge authority applied
-# locally instead of via a GitHub PR). It is the one sanctioned exception to hard
-# rule #1 "never run state-changing git in projects/", and it is narrow: it only
-# runs for mode=local-only tasks, and only with the captain's recorded approval.
-# It does only a clean fast-forward, and it refuses a diverged branch.
-# In that case it tells you to have the crewmate rebase.
-# See AGENTS.md section 7 for merge authority and task lifecycle, section 1 for prime directives,
-# and section 6 for project management.
-# The task's existing per-task control lock serializes the captain-hold check
-# through that fast-forward. A still-held or unreadable row refuses before the
-# merge, so a captain approval must be recorded as an `answer --release` before
-# this entrypoint is invoked. The lock ends when the fast-forward returns;
-# docs/captain-hold-lifecycle.md owns the accepted merge-to-cleanup residual.
 # Usage: fm-merge-local.sh <task-id>
 set -eu
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd -P)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 # shellcheck source=bin/fm-pr-lib.sh
@@ -41,13 +29,6 @@ META="$STATE/$ID.meta"
 # shellcheck source=bin/fm-wake-lib.sh
 . "$SCRIPT_DIR/fm-wake-lib.sh"
 "$FM_ROOT/bin/fm-guard.sh" || true
-# Role partition: landing local-only work is MAIN-owned; the Pi supervision
-# branch reports readiness and never lands (contract: bin/fm-lease-lib.sh;
-# no-op in homes without a branch actor). This action is deliberately NOT
-# relocated under the away-posture record: unlike the PR merge it has no
-# record-side grant gate of its own, so a parked main keeps it held for the
-# captain's return. This precedes reading the task record, because the wrong
-# actor is refused for its role whatever it says.
 # shellcheck source=bin/fm-lease-lib.sh
 . "$SCRIPT_DIR/fm-lease-lib.sh"
 fm_lease_forbid_branch "local-only landing (fm-merge-local)"
@@ -78,16 +59,24 @@ fi
 PROJ=$(grep '^project=' "$META" | cut -d= -f2-)
 MODE=$(grep '^mode=' "$META" | cut -d= -f2- || true)
 [ "$MODE" = local-only ] || { echo "error: task $ID is mode=$MODE, not local-only; merge PR tasks with bin/fm-pr-merge.sh <id> <PR url> (AGENTS.md section 7 owns who may merge without asking)" >&2; exit 1; }
+REPAIR_META=$(grep '^repair_lane=' "$META" | cut -d= -f2- || true)
+
+BRANCH=$(grep '^branch=' "$META" | cut -d= -f2- || true)
+[ -n "$BRANCH" ] || BRANCH="fm/$ID"
+if ! /usr/bin/git check-ref-format --branch "$BRANCH" >/dev/null 2>&1; then
+  echo "error: task $ID has an invalid recorded ship branch '$BRANCH'" >&2
+  exit 1
+fi
 
 default_branch() {
   local ref branch
-  ref=$(git -C "$PROJ" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)
+  ref=$(/usr/bin/git --no-replace-objects -c core.useReplaceRefs=false -C "$PROJ" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)
   if [ -n "$ref" ]; then
     echo "${ref#origin/}"
     return 0
   fi
   for branch in main master; do
-    if git -C "$PROJ" show-ref --verify --quiet "refs/heads/$branch"; then
+    if /usr/bin/git --no-replace-objects -c core.useReplaceRefs=false -C "$PROJ" show-ref --verify --quiet "refs/heads/$branch"; then
       echo "$branch"
       return 0
     fi
@@ -95,33 +84,31 @@ default_branch() {
   return 1
 }
 
-BRANCH=$(grep '^branch=' "$META" | cut -d= -f2- || true)
-[ -n "$BRANCH" ] || BRANCH="fm/$ID"
-if ! git check-ref-format --branch "$BRANCH" >/dev/null 2>&1; then
-  echo "error: task $ID has an invalid recorded ship branch '$BRANCH'" >&2
-  exit 1
-fi
-git -C "$PROJ" rev-parse --verify --quiet "refs/heads/$BRANCH" >/dev/null || { echo "error: branch $BRANCH does not exist in $PROJ" >&2; exit 1; }
-
 DEFAULT=$(default_branch) || { echo "error: cannot determine default branch for $PROJ; expected origin/HEAD, main, or master" >&2; exit 1; }
 
-# The project's main checkout must be on its default branch and clean, so the
-# fast-forward lands predictably (firstmate never writes here otherwise).
-cur=$(git -C "$PROJ" symbolic-ref --short HEAD 2>/dev/null || echo "")
+local_git_ro() {
+  GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+    /usr/bin/git --no-replace-objects \
+      -c core.useReplaceRefs=false \
+      -c core.fsmonitor=false \
+      -c core.untrackedCache=false \
+      -c core.hooksPath=/dev/null \
+      -c diff.external=false \
+      -C "$PROJ" "$@"
+}
+local_git_ro rev-parse --verify --quiet "refs/heads/$BRANCH" >/dev/null || { echo "error: branch $BRANCH does not exist in $PROJ" >&2; exit 1; }
+cur=$(local_git_ro symbolic-ref --short HEAD 2>/dev/null || echo "")
 [ "$cur" = "$DEFAULT" ] || { echo "error: $PROJ is on '$cur', expected default branch '$DEFAULT'; cannot merge safely" >&2; exit 1; }
-if [ -n "$(git -C "$PROJ" status --porcelain 2>/dev/null | head -1)" ]; then
+if [ -n "$(local_git_ro status --porcelain 2>/dev/null | head -1)" ]; then
   echo "error: $PROJ has a dirty working tree; refusing to merge into it" >&2
   exit 1
 fi
-
-# Clean fast-forward only: DEFAULT must be an ancestor of BRANCH.
-if ! git -C "$PROJ" merge-base --is-ancestor "$DEFAULT" "$BRANCH"; then
+if ! local_git_ro merge-base --is-ancestor "$DEFAULT" "$BRANCH"; then
   echo "REFUSED: $BRANCH is not a fast-forward of $DEFAULT (it has diverged)." >&2
   echo "Have the crewmate rebase $BRANCH onto $DEFAULT, then retry." >&2
   exit 1
 fi
 
-before=$(git -C "$PROJ" rev-parse --short "$DEFAULT")
 hold_status=0
 FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
   "$SCRIPT_DIR/fm-captain-hold.sh" open "$ID" --distinguish-absent || hold_status=$?
@@ -136,12 +123,74 @@ case "$hold_status" in
     exit 1
     ;;
 esac
+
+require_local_merge_readiness() {
+  local helper="$SCRIPT_DIR/fm-guard-readiness.py"
+  [ -f "$helper" ] || helper="$FM_ROOT/bin/fm-guard-readiness.py"
+  if [ ! -f "$helper" ]; then
+    echo "error: local merge refused: fm-guard-readiness.py is missing" >&2
+    return 1
+  fi
+  local engine_py=""
+  local -a resolve_args=(resolve-engine --repo-dir "$PROJ")
+  if [ -d "$FM_HOME/.git" ] && [ -f "$FM_HOME/bin/fm-guard-readiness.py" ]; then
+    resolve_args+=(--primary-top "$FM_HOME")
+  fi
+  engine_py=$(/usr/bin/python3 -IB "$helper" "${resolve_args[@]}" 2>&1) || {
+    echo "error: local merge refused: cannot resolve trusted readiness engine: $engine_py" >&2
+    return 1
+  }
+  local -a land_args=(
+    local-merge-land
+    --repo-dir "$PROJ"
+    --home "$FM_HOME"
+    --state-dir "$STATE"
+    --task-id "$ID"
+    --branch "$BRANCH"
+    --default-branch "$DEFAULT"
+    --json
+  )
+  if [ "${FM_REPAIR_LANE:-0}" = "1" ] || [ "$REPAIR_META" = "1" ] || [ "$REPAIR_META" = "true" ]; then
+    land_args+=(--repair-lane)
+  fi
+  local land_out="" land_rc=0 reason=""
+  land_out=$(/usr/bin/python3 -IB - "$engine_py" "${land_args[@]}" <<'PY'
+import json, subprocess, sys
+proc = subprocess.run(["/usr/bin/python3", "-I", "-B", *sys.argv[1:]], capture_output=True, text=True, check=False)
+raw = proc.stdout
+err_txt = proc.stderr.strip()
+try:
+    d = json.loads(raw)
+except ValueError:
+    print(err_txt or raw.strip() or f"exit {proc.returncode}")
+    sys.exit(1)
+if proc.returncode != 0 or not isinstance(d, dict) or d.get("ok") is not True:
+    reason = d.get("reason") if isinstance(d, dict) else ""
+    print(reason or err_txt or raw.strip() or f"exit {proc.returncode}")
+    sys.exit(1)
+if not d.get("base_oid") or not d.get("src_oid"):
+    print("malformed local-merge-land output: missing base_oid or src_oid")
+    sys.exit(1)
+print(f"{d['base_oid'][:7]} {d['src_oid'][:7]}")
+PY
+  ) || land_rc=$?
+  if [ "$land_rc" -ne 0 ]; then
+    reason=""
+    echo "error: local merge refused: ${reason:-$land_out}" >&2
+    return 1
+  fi
+  BEFORE_SHORT=${land_out%% *}
+  AFTER_SHORT=${land_out#* }
+  return 0
+}
+
+BEFORE_SHORT=""
+AFTER_SHORT=""
 merge_status=0
-git -C "$PROJ" merge --ff-only "$BRANCH" >/dev/null || merge_status=$?
+require_local_merge_readiness || merge_status=$?
 fm_lock_release "$MERGE_CONTROL_LOCK" || true
 MERGE_CONTROL_LOCK=
 [ "$merge_status" -eq 0 ] || exit "$merge_status"
-after=$(git -C "$PROJ" rev-parse --short "$DEFAULT")
 # Opt-in fleet activity ledger (docs/fleet-ledger.md); off costs one file test.
 [ ! -e "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/fleet-ledger" ] || FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE "$SCRIPT_DIR/fm-fleet-ledger.sh" merged "$ID" local || true
-echo "merged $BRANCH into local $DEFAULT ($before -> $after) in $PROJ"
+echo "merged $BRANCH into local $DEFAULT ($BEFORE_SHORT -> $AFTER_SHORT) in $PROJ"

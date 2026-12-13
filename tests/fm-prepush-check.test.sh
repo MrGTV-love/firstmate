@@ -31,7 +31,7 @@ add_branch_commit() {
 run_check() {
   local dir=$1 path=$2
   shift 2
-  (cd "$dir" && PATH="$path" /bin/bash "$ROOT/bin/fm-prepush-check.sh" "$@" 2>&1)
+  (cd "$dir" && PATH="$path" /bin/bash -p "$ROOT/bin/fm-prepush-check.sh" "$@" 2>&1)
 }
 
 make_runner_bin() {
@@ -50,7 +50,7 @@ test_help_and_parse() {
   local out rc
   out=$(bash -n "$ROOT/bin/fm-prepush-check.sh" 2>&1); rc=$?
   expect_code 0 "$rc" "bash -n bin/fm-prepush-check.sh must succeed (got: $out)"
-  out=$(bash "$ROOT/bin/fm-prepush-check.sh" --help 2>&1); rc=$?
+  out=$(/bin/bash -p "$ROOT/bin/fm-prepush-check.sh" --help 2>&1); rc=$?
   expect_code 0 "$rc" "--help must exit 0"
   assert_contains "$out" "Usage: fm-prepush-check.sh" "help should show usage"
   pass "fm-prepush-check: parse and --help"
@@ -264,7 +264,7 @@ test_rendered_direct_pr_preflight_reports_size_against_base() {
   # shellcheck disable=SC2016 # Backticks are literal markdown in the brief.
   preflight=$(sed -n 's/^Run `\(.*fm-prepush-check\.sh\)` (when present).*/\1/p' "$brief")
   [ -n "$preflight" ] || fail "the brief rendered no preflight command"
-  out=$(cd "$dir" && bash "$ROOT/$preflight" 2>&1); rc=$?
+  out=$(cd "$dir" && /bin/bash -p "$ROOT/$preflight" 2>&1); rc=$?
   expect_code 0 "$rc" "the rendered preflight must pass (got: $out)"
   assert_contains "$out" "changed lines 5 (" "the rendered preflight must report the diff size"
   assert_contains "$out" "merge_tree=" "the rendered preflight must run the merge check"
@@ -343,4 +343,39 @@ test_direct_pr_preflight_and_caller_grep() {
   pass "fm-prepush-check: direct-PR briefs include local pre-push check, caller grep, and stacked base"
 }
 
+test_base_narrowing_and_fast_guards_skip_readiness_refused() {
+  local dir fakebin out rc
+  dir="$TMP_ROOT/base-narrow"
+  fakebin="$TMP_ROOT/base-narrow-bin"
+  mkdir -p "$fakebin" "$dir/.github/workflows"
+  git init -q -b main "$dir"
+  printf 'name: ci\non: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n' > "$dir/.github/workflows/ci.yml"
+  printf 'base\n' > "$dir/README.md"
+  git -C "$dir" add -A && git -C "$dir" -c user.name=f -c user.email=f@example.invalid commit -q -m "init"
+  git -C "$dir" update-ref refs/remotes/origin/main HEAD
+  git -C "$dir" checkout -q -b feat/unsealed-narrow
+  # Commit 1 touches a governed workflow file (Row 1-3) without pre-code seal.
+  printf '# row1 edit\n' >> "$dir/.github/workflows/ci.yml"
+  git -C "$dir" -c user.name=f -c user.email=f@example.invalid commit -qam "unsealed workflow edit"
+  # Commit 2 touches only an ordinary file to test --base HEAD~1 hiding Commit 1.
+  printf 'doc\n' >> "$dir/README.md"
+  git -C "$dir" -c user.name=f -c user.email=f@example.invalid commit -qam "ordinary follow-up"
+
+  out=$(run_check "$dir" "$PATH" --base HEAD); rc=$?
+  expect_code 1 "$rc" "--base HEAD must fail closed when commits exist ahead of origin/main (got: $out)"
+  assert_contains "$out" "collapses to HEAD" "--base HEAD refusal should explain why it refused"
+
+  out=$(run_check "$dir" "$PATH" --base HEAD~1); rc=$?
+  expect_code 1 "$rc" "--base HEAD~1 must not hide earlier unsealed Row 1-3 commit (got: $out)"
+
+  rc=0; out=$(/bin/bash -p "$ROOT/bin/fm-fast-guards.sh" --root "$dir" --skip-readiness 2>&1) || rc=$?
+  expect_code 2 "$rc" "fm-fast-guards.sh --skip-readiness must fail closed with exit 2 (got: $out)"
+
+  rc=0; out=$(/bin/bash -p "$ROOT/bin/fm-fast-guards.sh" --root "$dir" --base HEAD~1 --skip-lint 2>&1) || rc=$?
+  expect_code 1 "$rc" "fm-fast-guards.sh --base HEAD~1 must not bypass design-readiness on unsealed Row 1-3 commit (got: $out)"
+
+  pass "fm-prepush-check and fm-fast-guards refuse --base HEAD, narrowing --base HEAD~1, and removed --skip-readiness"
+}
+
 test_direct_pr_preflight_and_caller_grep
+test_base_narrowing_and_fast_guards_skip_readiness_refused

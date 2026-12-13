@@ -32,181 +32,17 @@ COMMIT_TS=$(git -C "$TEMPLATE_WT" show -s --format=%ct "$HEAD1")
 git -C "$TEMPLATE_WT" remote add origin "$TEMPLATE_ORIGIN"
 git -C "$TEMPLATE_WT" push -q origin main fm/fixture
 
-write_cw_contract() {  # <dest>
-  cat > "$1" <<'EOF'
-# Acceptance Contract
-## Definition Of Done
-### User Outcome Achieved
-- Problem: Sample deliverable requires verifiable behavior.
-- Required change: Update README and test.
-- Scope: Limited to README.md.
-- **C1** Deliverable passes verification *(mandatory)*
-  - Basis: Request [inferred: A1].
-  - Expected: `README.md` passes verification.
-  - Verify: `test -s README.md`
-  - Edge/negative: Empty file fails exit 1.
-  - Evidence: `README.md`
-  - Authority: gate
-## Assumptions
-- **A1** [inferred] README.md is non-empty. Source: Request. Invalidated if: File empty.
-## How You're Graded
-Every mandatory criterion must pass; supporting criteria never offset a mandatory failure.
-## Contract Review
-- Revision: r1
-- Reviewer: openai-codex/gpt-6.1-terra
-- Exit and basis: pass - reviewed by openai-codex/gpt-6.1-terra
-- Budget: 1 round
-EOF
-}
-
-make_cw_case() {  # <name>
-  local name=$1 case_dir
-  case_dir="$TMP_ROOT/$name"
-  mkdir -p "$case_dir/home/state" "$case_dir/home/data/task-x1" "$case_dir/fakebin"
-  cp -R "$TEMPLATE_WT" "$case_dir/wt"
-  fm_write_meta "$case_dir/home/state/task-x1.meta" \
-    "worktree=$case_dir/wt" "kind=ship" "model=gpt-5.1" "branch=fm/fixture" "mode=direct-PR" "pr=$URL"
-  write_cw_contract "$case_dir/home/data/task-x1/contract.md"
-  ln -sf "$JQ_BIN" "$case_dir/fakebin/jq"
-  cat > "$case_dir/fakebin/gh" <<'SH'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >> "$FM_TEST_GH_LOG"
-case "$1:$2" in
-  pr:view)
-    state_val="OPEN"
-    [ -z "${FM_TEST_GH_MERGED_FILE:-}" ] || [ ! -e "$FM_TEST_GH_MERGED_FILE" ] || state_val="MERGED"
-    cat <<JSON
-{"state":"$state_val","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"$FM_TEST_GH_HEAD_VAL","baseRefName":"main","baseRefOid":"$FM_TEST_GH_BASE_VAL","statusCheckRollup":[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]}
-JSON
-    exit 0 ;;
-  pr:merge)
-    [ -z "${FM_TEST_GH_MERGED_FILE:-}" ] || : > "$FM_TEST_GH_MERGED_FILE"
-    echo "merged"
-    exit 0 ;;
-  api:*)
-    if printf '%s' "$*" | grep -q 'pullRequest('; then
-      if [ -n "${FM_TEST_GH_MERGED_FILE:-}" ] && [ -e "$FM_TEST_GH_MERGED_FILE" ]; then
-        printf 'state=MERGED\nmerged=true\nqueued=false\nbase=main\n'
-      else
-        printf 'state=OPEN\nmerged=false\nqueued=false\nbase=main\n'
-      fi
-      exit 0
-    fi
-    if printf '%s' "$*" | grep -q 'graphql'; then
-      printf '{"data":{"repository":{"object":{"oid":"%s","statusCheckRollup":{"contexts":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS","id":"chk-1"}]}}}}}}\n' "$FM_TEST_GH_HEAD_VAL"
-      exit 0
-    fi
-    if printf '%s' "$*" | grep -q '/rules/branches/'; then
-      printf '[]\n'
-      exit 0
-    fi
-    if printf '%s' "$*" | grep -q '/branches/[^/]*/protection\|/branches/main'; then
-      printf '{"name":"main","protected":false,"protection":{"enabled":false,"required_status_checks":{"enforcement_level":"off","contexts":[],"checks":[]}}}\n'
-      exit 0
-    fi
-    ;;
-esac
-echo "unexpected gh call: $*" >&2
-exit 99
-SH
-  cat > "$case_dir/fakebin/gh-axi" <<'SH'
-#!/usr/bin/env bash
-case "${1:-}:${2:-}" in
-  pr:view)
-    if printf '%s' "$*" | grep -q -- '--json'; then
-      shift
-      exec gh pr "$@"
-    fi
-    st="open"
-    [ -z "${FM_TEST_GH_MERGED_FILE:-}" ] || [ ! -e "$FM_TEST_GH_MERGED_FILE" ] || st="merged"
-    printf 'pull_request:\n  number: %s\n  state: %s\n' "${3:-42}" "$st"
-    exit 0 ;;
-  pr:*)
-    shift
-    exec gh pr "$@" ;;
-  *)
-    exec gh "$@" ;;
-esac
-SH
-  chmod +x "$case_dir/fakebin/gh" "$case_dir/fakebin/gh-axi"
-  printf '%s\n' "$case_dir"
-}
-
-record_review() {
-  local case_dir=$1 head=$2 verdict=$3 reader=${4:-claude-sonnet-5-5} authors=${5:-'{"ship":["gpt-5.1"]}'}
-  shift $(( $# < 5 ? $# : 5 ))
-  printf 'VERDICT: %s head=%s\nReader findings.\n' "$verdict" "$head" > "$case_dir/report.md"
-  FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/home/state" "$RECORD" review --pr "$URL" --head "$head" --verdict "$verdict" \
-    --reader-model "$reader" --author-groups "$authors" \
-    --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
-    --dod-grades-verified --skill-receipt-sha256 1111111111111111111111111111111111111111111111111111111111111111 \
-    --report "$case_dir/report.md" "$@"
-}
-
-run_cw_pty() {
-  local case_dir=$1 head=$2 words=$3
-  shift 3
-  python3 - "$RECORD" "$case_dir/home" "$URL" "$head" "$words" "$@" <<'PY'
-import os, pty, subprocess, sys
-rec_bin, home, pr, head, words, *extra = sys.argv[1:]
-master, slave = pty.openpty()
-env = {**os.environ, "FM_HOME": home, "FM_STATE_OVERRIDE": os.path.join(home, "state")}
-try:
-    proc = subprocess.Popen([sys.executable, rec_bin, "captain-word", "--pr", pr, "--head", head, "--words", words, "--interactive-override", *extra], stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
-    os.close(slave); slave = -1
-    out, err = proc.communicate()
-finally:
-    if slave >= 0: os.close(slave)
-    os.close(master)
-sys.stdout.write(out); sys.stderr.write(err)
-raise SystemExit(proc.returncode)
-PY
-}
-
-run_merge_case() {
-  local mode=$1 case_dir=$2
-  shift 2
-  rm -f "$case_dir/gh.merged"
-  python3 - "$mode" "$PR_MERGE" "$case_dir" "$URL" "$HEAD1" "$BASE" "$@" <<'PY'
-import os, pty, subprocess, sys
-mode, merge_bin, case_dir, pr, head, base, *extra = sys.argv[1:]
-home = os.path.join(case_dir, "home")
-env = {
-    **os.environ,
-    "FM_HOME": home,
-    "FM_STATE_OVERRIDE": os.path.join(home, "state"),
-    "FM_TEST_GH_LOG": os.path.join(case_dir, "gh.log"),
-    "FM_TEST_GH_MERGED_FILE": os.path.join(case_dir, "gh.merged"),
-    "FM_TEST_GH_HEAD_VAL": head,
-    "FM_TEST_GH_BASE_VAL": base,
-    "FM_PR_GITHUB_MERGEABLE_RETRY_DELAY": "0",
-    "PATH": f"{os.path.join(case_dir, 'fakebin')}:{os.environ.get('PATH', '')}",
-}
-if mode == "pty":
-    master, slave = pty.openpty()
-    try:
-        proc = subprocess.Popen(["bash", merge_bin, "task-x1", pr, *extra], stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
-        os.close(slave); slave = -1
-        out, err = proc.communicate()
-    finally:
-        if slave >= 0: os.close(slave)
-        os.close(master)
-    rc = proc.returncode
-else:
-    r = subprocess.run(["bash", merge_bin, "task-x1", pr, *extra], stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env)
-    out, err, rc = r.stdout, r.stderr, r.returncode
-sys.stdout.write(out); sys.stderr.write(err)
-raise SystemExit(rc)
-PY
-}
+# shellcheck source=tests/fm-review-record-captain-word-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fm-review-record-captain-word-helpers.sh"
 
 test_d1_slack_green_channel_binding_and_postures() {
   local case_dir out rc=0
   case_dir=$(make_cw_case slack-green)
   python3 - "$ROOT" "$RECORD" "$PR_MERGE" "$DOD_REG" "$case_dir" "$URL" "$HEAD1" "$BASE" "$COMMIT_TS" <<'PY' || fail "D1 Slack green/binding/posture checks failed"
-import contextlib, hashlib, http.server, json, os, pathlib, socketserver, subprocess, sys, threading, time
+import contextlib, hashlib, http.server, json, os, pathlib, shutil, socketserver, subprocess, sys, threading, time
 
 root, rec_bin, merge_bin, reg_bin, case_dir, pr_url, head1, base, commit_ts_s = sys.argv[1:10]
+orig_rec_bin = rec_bin
 case = pathlib.Path(case_dir)
 home = case / "home"
 state = home / "state"
@@ -215,15 +51,26 @@ sw_dir.mkdir(parents=True, exist_ok=True)
 commit_ts = int(commit_ts_s)
 future_ts = max(commit_ts, int(time.time())) + 3600
 
-# PYTHONPATH shim patching Slack.base ONLY for test HTTP mock server (via standard bin/fm_slack.py client)
-shim_dir = case / "py_shim"
-shim_dir.mkdir(parents=True, exist_ok=True)
-(shim_dir / "sitecustomize.py").write_text(
-    "import os, fm_slack\n"
-    "if os.environ.get('FM_TEST_SLACK_BASE'):\n"
-    "    fm_slack.Slack.base = os.environ['FM_TEST_SLACK_BASE']\n",
-    encoding="utf-8",
-)
+# Isolated test_bin copy with fm_slack.py patched ONLY for test HTTP mock server (no PYTHONPATH injection)
+test_bin = case / "test_bin"
+test_bin.mkdir(parents=True, exist_ok=True)
+for src in (pathlib.Path(root) / "bin").iterdir():
+    if src.name == "__pycache__" or not src.is_file():
+        continue
+    dst = test_bin / src.name
+    if src.name == "fm_slack.py":
+        dst.write_text(
+            src.read_text(encoding="utf-8").replace(
+                "base = 'https://slack.com/api/'",
+                "base = os.environ.get('FM_TEST_SLACK_BASE') or 'https://slack.com/api/'",
+                1,
+            ),
+            encoding="utf-8",
+        )
+    else:
+        shutil.copy2(src, dst)
+rec_bin = str(test_bin / "fm-review-record.py")
+merge_bin = str(test_bin / "fm-pr-merge.sh")
 
 MESSAGES = {}
 
@@ -258,10 +105,10 @@ base_env = {
     **os.environ,
     "FM_HOME": str(home),
     "FM_STATE_OVERRIDE": str(state),
+    "FM_ROOT_OVERRIDE": root,
     "SLACK_BOT_TOKEN": "xoxb-test-token-12345",
     "FM_SLACK_DM_USER": "U01OWNER99",
     "FM_TEST_SLACK_BASE": f"http://127.0.0.1:{port}/api/",
-    "PYTHONPATH": f"{shim_dir}:{os.path.join(root, 'bin')}",
     "FM_TEST_GH_LOG": str(case / "gh.log"),
     "FM_TEST_GH_MERGED_FILE": str(case / "gh.merged"),
     "FM_TEST_GH_HEAD_VAL": head1,
@@ -272,7 +119,7 @@ base_env = {
 
 def cw(*args, extra_env=None):
     env = {**base_env, **(extra_env or {})}
-    return subprocess.run([sys.executable, rec_bin, "captain-word", "--pr", pr_url, "--head", head1, *args],
+    return subprocess.run(["/usr/bin/python3", "-I", "-B", rec_bin, "captain-word", "--pr", pr_url, "--head", head1, *args],
                           stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env)
 
 try:
@@ -300,7 +147,7 @@ try:
     assert ledger_rows[0]["provenance"] == "slack"
 
     # check-slack-provenance verifies cleanly
-    rp = subprocess.run([sys.executable, rec_bin, "check-slack-provenance", "--pr", pr_url, "--head", head1, "--json"],
+    rp = subprocess.run(["/usr/bin/python3", "-I", "-B", rec_bin, "check-slack-provenance", "--pr", pr_url, "--head", head1, "--json"],
                         capture_output=True, text=True, env=base_env)
     assert rp.returncode == 0 and json.loads(rp.stdout)["ok"] is True, rp.stdout + rp.stderr
 
@@ -311,23 +158,23 @@ try:
 
     # RC-D1-green-channel + RC-D1-refusal-postures on fm-pr-merge.sh:
     # Default fm-pr-merge.sh refuses on captain-word-only PR (defaults to --review-only)
-    m_def = subprocess.run(["bash", merge_bin, "task-x1", pr_url], stdin=subprocess.DEVNULL, capture_output=True, text=True, env=base_env)
+    m_def = subprocess.run(["/bin/bash", "-p", merge_bin, "task-x1", pr_url], stdin=subprocess.DEVNULL, capture_output=True, text=True, env=base_env)
     assert m_def.returncode == 1 and "captain-word is not a substitute" in m_def.stderr, m_def.stderr
 
     # Autonomous / worker / sandbox / branch callers calling --attended-override or --allow-captain-word EVEN with Slack provenance REFUSED!
     for flag in ("--attended-override", "--allow-captain-word"):
         for bad_var in ({"FM_AUTONOMOUS_LOOP": "1"}, {"FM_TASK_ID": "ship-1"}, {"FM_WRITE_CONFINEMENT": "seatbelt-v1"}):
-            mb = subprocess.run(["bash", merge_bin, "task-x1", pr_url, flag],
+            mb = subprocess.run(["/bin/bash", "-p", merge_bin, "task-x1", pr_url, flag],
                                 stdin=subprocess.DEVNULL, capture_output=True, text=True, env={**base_env, **bad_var})
             assert mb.returncode == 2, f"autonomous {flag} with {bad_var} must exit 2: {mb.returncode} {mb.stderr}"
-        mb_br = subprocess.run(["bash", merge_bin, "task-x1", pr_url, flag],
+        mb_br = subprocess.run(["/bin/bash", "-p", merge_bin, "task-x1", pr_url, flag],
                                stdin=subprocess.DEVNULL, capture_output=True, text=True, env={**base_env, "FM_SUPERVISION_ACTOR": "branch"})
         assert mb_br.returncode in (2, 6), f"branch actor {flag} must refuse: {mb_br.returncode} {mb_br.stderr}"
 
     # Positive non-TTY unconfined main fm-pr-merge.sh with Slack provenance PASSES rc=0 for BOTH flags!
     for idx, flag in enumerate(("--attended-override", "--allow-captain-word"), 1):
         (case / "gh.merged").unlink(missing_ok=True)
-        m_ok = subprocess.run(["bash", merge_bin, "task-x1", pr_url, flag],
+        m_ok = subprocess.run(["/bin/bash", "-p", merge_bin, "task-x1", pr_url, flag],
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, env=base_env)
         assert m_ok.returncode == 0, f"non-TTY Slack merge with {flag} failed: {m_ok.stdout} {m_ok.stderr}"
     assert (case / "gh.log").read_text().count("pr merge") == 2
@@ -342,8 +189,7 @@ try:
 
     rep_p = case / "fail.md"
     rep_p.write_text(f"VERDICT: FAIL head={head1}\nCV-02 failure.\n", encoding="utf-8")
-    f_res = subprocess.run([
-        sys.executable, rec_bin, "review", "--pr", pr_url, "--head", head1, "--verdict", "FAIL",
+    f_res = subprocess.run(["/usr/bin/python3", "-I", "-B", rec_bin, "review", "--pr", pr_url, "--head", head1, "--verdict", "FAIL",
         "--reader-model", "claude-sonnet-5-5", "--author-groups", '{"ship":["gpt-5.1"]}',
         "--loosens-deny-allow-list", "no", "--widens-guard", "no", "--customer-data-billing-spend", "no",
         "--report", str(rep_p), "--dod-id", "DOD-CW-1", "--surface-tree-sha", tree_sha,
@@ -407,11 +253,11 @@ try:
                     "--override-reason", "Checked and safe", "--surface-tree-sha", tree_sha,
                     "--channel-evidence", str(ev_path), "--channel-ts", ovr_ts)
     assert r_ovr_home.returncode == 0, f"--dod-id Slack override failed: {r_ovr_home.stdout} {r_ovr_home.stderr}"
-    # Note 1: Real CLI without sitecustomize PYTHONPATH seam refuses SLACK_API_BASE / ignores FM_TEST_SLACK_BASE (0 requests hit local mock)
+    # Note 1: Real unmodified CLI refuses SLACK_API_BASE / ignores FM_TEST_SLACK_BASE (0 requests hit local mock)
     bad_base_env = {k: v for k, v in base_env.items() if k != "PYTHONPATH"}
     seen_before = sum(len(v) for v in MESSAGES.values())
-    r_nb = cw("--words", "Bad base env", "--override-reason", "Checked and safe", "--channel-evidence", str(ev_path), "--channel-ts", ovr_ts, extra_env={**bad_base_env, "SLACK_API_BASE": f"http://127.0.0.1:{port}/api/"})
-    r_nb2 = subprocess.run([sys.executable, rec_bin, "captain-word", "--pr", pr_url, "--head", head1, "--words", "Bad base 2", "--override-reason", "Checked and safe", "--channel-evidence", str(ev_path), "--channel-ts", ovr_ts], stdin=subprocess.DEVNULL, capture_output=True, text=True, env={**bad_base_env, "FM_TEST_SLACK_BASE": f"http://127.0.0.1:{port}/api/", "SLACK_BOT_TOKEN": "xoxb-bad", "FM_HOME": str(home), "FM_STATE_OVERRIDE": str(state)})
+    r_nb = subprocess.run(["/usr/bin/python3", "-I", "-B", orig_rec_bin, "captain-word", "--pr", pr_url, "--head", head1, "--words", "Bad base env", "--override-reason", "Checked and safe", "--channel-evidence", str(ev_path), "--channel-ts", ovr_ts], stdin=subprocess.DEVNULL, capture_output=True, text=True, env={**bad_base_env, "SLACK_API_BASE": f"http://127.0.0.1:{port}/api/"})
+    r_nb2 = subprocess.run(["/usr/bin/python3", "-I", "-B", orig_rec_bin, "captain-word", "--pr", pr_url, "--head", head1, "--words", "Bad base 2", "--override-reason", "Checked and safe", "--channel-evidence", str(ev_path), "--channel-ts", ovr_ts], stdin=subprocess.DEVNULL, capture_output=True, text=True, env={**bad_base_env, "FM_TEST_SLACK_BASE": f"http://127.0.0.1:{port}/api/", "SLACK_BOT_TOKEN": "xoxb-bad", "FM_HOME": str(home), "FM_STATE_OVERRIDE": str(state)})
     assert r_nb.returncode == 2 and r_nb2.returncode == 2, (r_nb.returncode, r_nb2.returncode)
     cw_row_h = json.loads((state / "review-records.jsonl").read_text().splitlines()[-1])
     fx_h = pathlib.Path(cw_row_h["override_fixture_path"])
@@ -419,8 +265,7 @@ try:
     assert hashlib.sha256(fx_h.read_bytes()).hexdigest() == cw_row_h["override_fixture_sha256"]
 
     # Record another FAIL, then test FM_DATA_OVERRIDE across register + captain-word --dod-id
-    subprocess.run([
-        sys.executable, rec_bin, "review", "--pr", pr_url, "--head", head1, "--verdict", "FAIL",
+    subprocess.run(["/usr/bin/python3", "-I", "-B", rec_bin, "review", "--pr", pr_url, "--head", head1, "--verdict", "FAIL",
         "--reader-model", "claude-sonnet-5-5", "--author-groups", '{"ship":["gpt-5.1"]}',
         "--loosens-deny-allow-list", "no", "--widens-guard", "no", "--customer-data-billing-spend", "no",
         "--report", str(rep_p),
@@ -565,7 +410,7 @@ for i in range(6):
     res = {}
     def do_fail():
         barrier.wait()
-        r = subprocess.run([sys.executable, rec_bin, "review", "--pr", pr_url, "--head", head1, "--verdict", "FAIL",
+        r = subprocess.run(["/usr/bin/python3", "-I", "-B", rec_bin, "review", "--pr", pr_url, "--head", head1, "--verdict", "FAIL",
                             "--reader-model", "claude-sonnet-5-5", "--author-groups", '{"ship":["gpt-5.1"]}',
                             "--loosens-deny-allow-list", "no", "--widens-guard", "no", "--customer-data-billing-spend", "no",
                             "--report", str(rep)], capture_output=True, text=True, env=env)
@@ -575,7 +420,7 @@ for i in range(6):
         m, s = pty.openpty()
         try:
             barrier.wait()
-            p = subprocess.Popen([sys.executable, rec_bin, "captain-word", "--pr", pr_url, "--head", head1,
+            p = subprocess.Popen(["/usr/bin/python3", "-I", "-B", rec_bin, "captain-word", "--pr", pr_url, "--head", head1,
                                   "--words", "Race merge", "--interactive-override", "--at", str(future_ts + 50 + i)],
                                  stdin=s, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
             os.close(s); s = -1; p.communicate()
@@ -603,7 +448,7 @@ subprocess.run([sys.executable, reg_bin, "register", "--dod-id", "DOD-CR-1", "--
 rep = case / "crash-write" / "fail.md"
 rep.write_text(f"VERDICT: FAIL head={head1}\nCrash test fail.\n")
 tree_sha = subprocess.check_output(["git", "-C", str(case / "wt"), "rev-parse", f"{head1}^{{tree}}"], text=True).strip()
-subprocess.run([sys.executable, rec_bin, "review", "--pr", pr_url, "--head", head1, "--verdict", "FAIL",
+subprocess.run(["/usr/bin/python3", "-I", "-B", rec_bin, "review", "--pr", pr_url, "--head", head1, "--verdict", "FAIL",
                 "--reader-model", "claude-sonnet-5-5", "--author-groups", '{"ship":["gpt-5.1"]}',
                 "--loosens-deny-allow-list", "no", "--widens-guard", "no", "--customer-data-billing-spend", "no",
                 "--report", str(rep)], check=True, env=c_env)
@@ -626,6 +471,9 @@ import fm_dod_store as dod_store
 spec = importlib.util.spec_from_file_location("rr_mod", rec_bin)
 rr_mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rr_mod)
+fmgr_inproc = rr_mod._load_guard_readiness_module(crash_home)
+orig_inproc_auth = fmgr_inproc._require_trusted_supervisor_caller
+fmgr_inproc._require_trusted_supervisor_caller = lambda *a, **kw: None
 old_stdin_isatty = sys.stdin.isatty
 os.environ["FM_HOME"] = str(crash_home)
 os.environ["FM_STATE_OVERRIDE"] = str(crash_home / "state")
@@ -687,12 +535,13 @@ finally:
     sys.stdin.isatty = old_stdin_isatty
 assert rc_fs2 == 2, f"retry after valid line landed must refuse double-mint rc=2, got {rc_fs2}"
 assert len((fs_home / "state" / "review-records.jsonl").read_text().splitlines()) == 1
+fmgr_inproc._require_trusted_supervisor_caller = orig_inproc_auth
 
 # (c) Trailing partial line without newline MUST refuse UnavailableError rc=1
 p_home = case / "partial" / "home"
 (p_home / "state").mkdir(parents=True, exist_ok=True)
 (p_home / "state" / "review-records.jsonl").write_bytes(b'{"schema":"fm-review-record.v1"')
-r_part = subprocess.run([sys.executable, rec_bin, "verify", "--pr", pr_url, "--head", head1,
+r_part = subprocess.run(["/usr/bin/python3", "-I", "-B", rec_bin, "verify", "--pr", pr_url, "--head", head1,
                          "--task", "task-x1", "--base", base],
                         capture_output=True, text=True,
                         env={**os.environ, "FM_HOME": str(p_home), "FM_STATE_OVERRIDE": str(p_home / "state")})
@@ -707,14 +556,14 @@ v_env = {**os.environ, "FM_HOME": str(wt_home), "FM_STATE_OVERRIDE": str(wt_home
 rep_f = case / "fx-verify" / "fail.md"
 rep_f.parent.mkdir(parents=True, exist_ok=True)
 rep_f.write_text(f"VERDICT: FAIL head={head1}\nFAIL note.\n")
-subprocess.run([sys.executable, rec_bin, "review", "--pr", pr_url, "--head", head1, "--verdict", "FAIL",
+subprocess.run(["/usr/bin/python3", "-I", "-B", rec_bin, "review", "--pr", pr_url, "--head", head1, "--verdict", "FAIL",
                 "--reader-model", "claude-sonnet-5-5", "--author-groups", '{"ship":["gpt-5.1"]}',
                 "--loosens-deny-allow-list", "no", "--widens-guard", "no", "--customer-data-billing-spend", "no",
                 "--report", str(rep_f)], check=True, env=v_env)
 import pty
 m, s = pty.openpty()
 try:
-    p = subprocess.Popen([sys.executable, rec_bin, "captain-word", "--pr", pr_url, "--head", head1, "--words", "Override.", "--override-reason", "Verified", "--interactive-override", "--at", str(future_ts + 300)], stdin=s, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=v_env)
+    p = subprocess.Popen(["/usr/bin/python3", "-I", "-B", rec_bin, "captain-word", "--pr", pr_url, "--head", head1, "--words", "Override.", "--override-reason", "Verified", "--interactive-override", "--at", str(future_ts + 300)], stdin=s, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=v_env)
     os.close(s); s = -1; p.communicate()
 finally:
     if s >= 0: os.close(s)
@@ -723,7 +572,7 @@ assert p.returncode == 0
 row_cw = json.loads((wt_home / "state" / "review-records.jsonl").read_text().splitlines()[-1])
 fx_file = pathlib.Path(row_cw["override_fixture_path"])
 fx_file.unlink()
-r_missing = subprocess.run([sys.executable, rec_bin, "verify", "--pr", pr_url, "--head", head1,
+r_missing = subprocess.run(["/usr/bin/python3", "-I", "-B", rec_bin, "verify", "--pr", pr_url, "--head", head1,
                             "--task", "task-x1", "--base", base, "--json"],
                            capture_output=True, text=True, env=v_env)
 assert r_missing.returncode == 1 and json.loads(r_missing.stdout)["error"]["code"] == "MISSING_FIXTURE", r_missing.stdout
@@ -732,11 +581,11 @@ assert r_missing.returncode == 1 and json.loads(r_missing.stdout)["error"]["code
 base_tomb = {"schema_version": "fm-dod-registry.v1", "event": "fixture-retired", "fixture_path": str(fx_file), "fixture_sha256": row_cw["override_fixture_sha256"], "pr_url": pr_url, "head": head1, "dod_id": "", "retired_at": "2026-12-11T00:00:00Z", "reason": "settled-pr-retirement"}
 for bad_t in (base_tomb, {**base_tomb, "fixture_sha256": "0"*64}, {**base_tomb, "reason": "manual-cleanup"}):
     reg_fx.write_text((json.dumps({"schema_version": "fm-dod-registry.v1", "event": "pr-settled", "pr_url": pr_url, "dod_id": "", "settled_at": "2026-12-11T00:00:00Z"}) + "\n" if bad_t is not base_tomb else "") + json.dumps(bad_t) + "\n", encoding="utf-8")
-    rb_t = subprocess.run([sys.executable, rec_bin, "verify", "--pr", pr_url, "--head", head1, "--task", "task-x1", "--base", base, "--json"], capture_output=True, text=True, env=v_env)
+    rb_t = subprocess.run(["/usr/bin/python3", "-I", "-B", rec_bin, "verify", "--pr", pr_url, "--head", head1, "--task", "task-x1", "--base", base, "--json"], capture_output=True, text=True, env=v_env)
     assert rb_t.returncode == 1 and json.loads(rb_t.stdout)["error"]["code"] == "MISSING_FIXTURE", rb_t.stdout
 # Now record lawful pr-settled + valid fixture-retired tombstone -> verify passes!
 reg_fx.write_text(json.dumps({"schema_version": "fm-dod-registry.v1", "event": "pr-settled", "pr_url": pr_url, "dod_id": "", "settled_at": "2026-12-11T00:00:00Z"}) + "\n" + json.dumps(base_tomb) + "\n", encoding="utf-8")
-r_tomb = subprocess.run([sys.executable, rec_bin, "verify", "--pr", pr_url, "--head", head1, "--task", "task-x1", "--base", base, "--json"], capture_output=True, text=True, env=v_env)
+r_tomb = subprocess.run(["/usr/bin/python3", "-I", "-B", rec_bin, "verify", "--pr", pr_url, "--head", head1, "--task", "task-x1", "--base", base, "--json"], capture_output=True, text=True, env=v_env)
 assert r_tomb.returncode == 0 and json.loads(r_tomb.stdout)["basis"] == "captain-word", r_tomb.stdout + r_tomb.stderr
 PY
   pass "D1 race barrier, pre-write crash/idempotent retry, fsync fault, partial JSONL line, and missing/tombstoned fixture verify pass"
@@ -753,8 +602,8 @@ orig_merge = pathlib.Path(merge_bin).read_text(encoding="utf-8")
 ctrl_root = pathlib.Path(tmp_root) / "d1-controls"
 ctrl_root.mkdir(parents=True, exist_ok=True)
 
-# Copy bin dir dependencies cleanly via symlink except target under fault
-def make_mutated_rec(name, old_snip, new_snip):
+# Copy bin dir dependencies cleanly via symlink except target & readiness module under fault
+def make_mutated_rec(name, old_snip, new_snip, mock_slack=False):
     assert old_snip in orig_rec, f"{name}: missing snippet {old_snip!r}"
     d = ctrl_root / name
     (d / "bin").mkdir(parents=True, exist_ok=True)
@@ -762,6 +611,17 @@ def make_mutated_rec(name, old_snip, new_snip):
         if src.name == "fm-review-record.py":
             (d / "bin" / src.name).write_text(orig_rec.replace(old_snip, new_snip, 1), encoding="utf-8")
             (d / "bin" / src.name).chmod(0o755)
+        elif src.name == "fm-guard-readiness.py" or (src.is_file() and src.name.startswith("fm_") and src.name.endswith(".py") and not (mock_slack and src.name == "fm_slack.py")):
+            shutil.copy2(src, d / "bin" / src.name)
+        elif mock_slack and src.name == "fm_slack.py":
+            (d / "bin" / src.name).write_text(
+                src.read_text(encoding="utf-8").replace(
+                    "base = 'https://slack.com/api/'",
+                    "base = os.environ.get('FM_TEST_SLACK_BASE') or 'https://slack.com/api/'",
+                    1,
+                ),
+                encoding="utf-8",
+            )
         elif not (d / "bin" / src.name).exists():
             os.symlink(src, d / "bin" / src.name)
     return str(d / "bin" / "fm-review-record.py")
@@ -782,17 +642,17 @@ def setup_fail_home(tag):
     (h / "state").mkdir(parents=True, exist_ok=True)
     rep = ctrl_root / tag / "fail.md"; rep.write_text(f"VERDICT: FAIL head={head1}\nFAIL.\n")
     env = {**os.environ, "FM_HOME": str(h), "FM_STATE_OVERRIDE": str(h / "state")}
-    subprocess.run([sys.executable, rec_bin, "review", "--pr", pr_url, "--head", head1, "--verdict", "FAIL", "--reader-model", "claude-sonnet-5-5", "--author-groups", '{"ship":["gpt-5.1"]}', "--loosens-deny-allow-list", "no", "--widens-guard", "no", "--customer-data-billing-spend", "no", "--report", str(rep)], check=True, env=env)
+    subprocess.run(["/usr/bin/python3", "-I", "-B", rec_bin, "review", "--pr", pr_url, "--head", head1, "--verdict", "FAIL", "--reader-model", "claude-sonnet-5-5", "--author-groups", '{"ship":["gpt-5.1"]}', "--loosens-deny-allow-list", "no", "--widens-guard", "no", "--customer-data-billing-spend", "no", "--report", str(rep)], check=True, env=env)
     return h, env
 
 # 1 & 2. RC-D1-F2b & RC-D1-F2d-rev
 h, env = setup_fail_home("f2b")
 m_rec = make_mutated_rec("f2b", "if standing_fail is not None and not override_reason:", "if False and standing_fail is not None and not override_reason:")
-assert run_pty([sys.executable, m_rec, "captain-word", "--pr", pr_url, "--head", head1, "--words", "bypass", "--interactive-override", "--at", str(future_ts + 50)], env)[0] == 0
+assert run_pty(["/usr/bin/python3", "-I", "-B", m_rec, "captain-word", "--pr", pr_url, "--head", head1, "--words", "bypass", "--interactive-override", "--at", str(future_ts + 50)], env)[0] == 0
 h, env = setup_fail_home("f2d-rev")
 m_rec = make_mutated_rec("f2d-rev", "def reject_review_override_reason(override_reason):", "def reject_review_override_reason(override_reason):\n    return")
 rep = ctrl_root / "f2d-rev" / "pass.md"; rep.write_text(f"VERDICT: PASS head={head1}\nPASS.\n")
-assert subprocess.run([sys.executable, m_rec, "review", "--pr", pr_url, "--head", head1, "--verdict", "PASS", "--reader-model", "claude-sonnet-5-5", "--author-groups", '{"ship":["gpt-5.1"]}', "--loosens-deny-allow-list", "no", "--widens-guard", "no", "--customer-data-billing-spend", "no", "--dod-grades-verified", "--skill-receipt-sha256", "1"*64, "--report", str(rep), "--override-reason", "bad"], env=env).returncode == 0
+assert subprocess.run(["/usr/bin/python3", "-I", "-B", m_rec, "review", "--pr", pr_url, "--head", head1, "--verdict", "PASS", "--reader-model", "claude-sonnet-5-5", "--author-groups", '{"ship":["gpt-5.1"]}', "--loosens-deny-allow-list", "no", "--widens-guard", "no", "--customer-data-billing-spend", "no", "--dod-grades-verified", "--skill-receipt-sha256", "1"*64, "--report", str(rep), "--override-reason", "bad"], env=env).returncode == 0
 
 # 3-7. RC-D1-F2c-{away,quiet,taskid,actor,sandbox}
 for cname, target, prep in [
@@ -804,14 +664,14 @@ for cname, target, prep in [
 ]:
     h = ctrl_root / cname / "home"; (h / "state").mkdir(parents=True, exist_ok=True); e = {**os.environ, "FM_HOME": str(h), "FM_STATE_OVERRIDE": str(h / "state")}; prep(h, e)
     m_rec = make_mutated_rec(cname, target, f"{target}\n    return")
-    rc, o, err = run_pty([sys.executable, m_rec, "captain-word", "--pr", pr_url, "--head", head1, "--words", "bypass", "--interactive-override", "--at", str(future_ts + 50)], e)
+    rc, o, err = run_pty(["/usr/bin/python3", "-I", "-B", m_rec, "captain-word", "--pr", pr_url, "--head", head1, "--words", "bypass", "--interactive-override", "--at", str(future_ts + 50)], e)
     assert rc == 0, f"{cname} control failed: rc={rc} {o} {err}"
 
 # 8. RC-D1-F2c-tty: skip sys.stdin.isatty() check
 h = ctrl_root / "f2c-tty" / "home"; (h / "state").mkdir(parents=True, exist_ok=True)
 e = {**os.environ, "FM_HOME": str(h), "FM_STATE_OVERRIDE": str(h / "state")}
 m_rec = make_mutated_rec("f2c-tty", "if interactive_override and not sys.stdin.isatty():", "if False and interactive_override and not sys.stdin.isatty():")
-r = subprocess.run([sys.executable, m_rec, "captain-word", "--pr", pr_url, "--head", head1, "--words", "pipe", "--interactive-override", "--at", str(future_ts + 50)], stdin=subprocess.DEVNULL, env=e)
+r = subprocess.run(["/usr/bin/python3", "-I", "-B", m_rec, "captain-word", "--pr", pr_url, "--head", head1, "--words", "pipe", "--interactive-override", "--at", str(future_ts + 50)], stdin=subprocess.DEVNULL, env=e)
 assert r.returncode == 0, "RC-D1-F2c-tty control failed"
 
 # 9. RC-D1-F2c-replay-dup: bypass check_causal_replay_lock (BOTH interactive & Slack)
@@ -819,20 +679,18 @@ h = ctrl_root / "f2c-dup" / "home"; (h / "state").mkdir(parents=True, exist_ok=T
 e = {**os.environ, "FM_HOME": str(h), "FM_STATE_OVERRIDE": str(h / "state")}
 m_rec = make_mutated_rec("f2c-dup", "def check_causal_replay_lock(pr_rows, all_rows, pr, head, slack_info, interactive_override):",
                          "def check_causal_replay_lock(pr_rows, all_rows, pr, head, slack_info, interactive_override):\n    return")
-rc1, _, _ = run_pty([sys.executable, m_rec, "captain-word", "--pr", pr_url, "--head", head1, "--words", "one", "--interactive-override", "--at", str(future_ts + 50)], e)
-rc2, _, _ = run_pty([sys.executable, m_rec, "captain-word", "--pr", pr_url, "--head", head1, "--words", "two", "--interactive-override", "--at", str(future_ts + 51)], e)
+rc1, _, _ = run_pty(["/usr/bin/python3", "-I", "-B", m_rec, "captain-word", "--pr", pr_url, "--head", head1, "--words", "one", "--interactive-override", "--at", str(future_ts + 50)], e)
+rc2, _, _ = run_pty(["/usr/bin/python3", "-I", "-B", m_rec, "captain-word", "--pr", pr_url, "--head", head1, "--words", "two", "--interactive-override", "--at", str(future_ts + 51)], e)
 assert rc1 == 0 and rc2 == 0, "RC-D1-F2c-replay-dup control failed"
 
 # 10. RC-D1-F2c-stale-ts: bypass check_causal_timestamp_order
 h, env = setup_fail_home("f2c-stale")
 m_rec = make_mutated_rec("f2c-stale", "def check_causal_timestamp_order(pr_rows, head, event_epoch, head_commit_at=None):",
                          "def check_causal_timestamp_order(pr_rows, head, event_epoch, head_commit_at=None):\n    return")
-rc, _, _ = run_pty([sys.executable, m_rec, "captain-word", "--pr", pr_url, "--head", head1, "--words", "stale", "--override-reason", "safe", "--interactive-override", "--at", str(commit_ts - 10)], env)
+rc, _, _ = run_pty(["/usr/bin/python3", "-I", "-B", m_rec, "captain-word", "--pr", pr_url, "--head", head1, "--words", "stale", "--override-reason", "safe", "--interactive-override", "--at", str(commit_ts - 10)], env)
 assert rc == 0, "RC-D1-F2c-stale-ts control failed"
 
 # 11 & 12. RC-D1-F2c-chan & RC-D1-F2c-bind via mock Slack (strict 1-gate isolation)
-shim_dir = ctrl_root / "shim"; shim_dir.mkdir(exist_ok=True)
-(shim_dir / "sitecustomize.py").write_text("import os, fm_slack\nif os.environ.get('FM_TEST_SLACK_BASE'): fm_slack.Slack.base = os.environ['FM_TEST_SLACK_BASE']\n")
 class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode("utf-8", "replace")
@@ -853,31 +711,31 @@ try:
     ]:
         h = ctrl_root / cname / "home"; (h / "state" / "slack-watch").mkdir(parents=True, exist_ok=True); evp = h / "state" / "slack-watch" / "state.json"
         evp.write_text(json.dumps({"schema": "fm-slack-watch.v1", "channel": chan_id, "user": "U01OWNER99", "latest_override_ts": f"{future_ts+60}.001"}))
-        e = {**os.environ, "FM_HOME": str(h), "FM_STATE_OVERRIDE": str(h / "state"), "SLACK_BOT_TOKEN": "xoxb-t", "FM_TEST_SLACK_BASE": f"http://127.0.0.1:{srv.server_address[1]}/api/", "PYTHONPATH": f"{shim_dir}:{os.path.join(root, 'bin')}"}
-        assert subprocess.run([sys.executable, make_mutated_rec(cname, old_s, new_s), "captain-word", "--pr", pr_url, "--head", head1, "--words", "slack", "--channel-evidence", str(evp)], env=e).returncode == 0
+        e = {**os.environ, "FM_HOME": str(h), "FM_STATE_OVERRIDE": str(h / "state"), "SLACK_BOT_TOKEN": "xoxb-t", "FM_TEST_SLACK_BASE": f"http://127.0.0.1:{srv.server_address[1]}/api/"}
+        assert subprocess.run(["/usr/bin/python3", "-I", "-B", make_mutated_rec(cname, old_s, new_s, mock_slack=True), "captain-word", "--pr", pr_url, "--head", head1, "--words", "slack", "--channel-evidence", str(evp)], env=e).returncode == 0
 finally: srv.shutdown()
 
 # 13. RC-D1-F2a-fx: skip verify_override_fixture
 h, env = setup_fail_home("f2a-fx"); src_wt = ctrl_root / "f2a-fx" / "wt"; shutil.copytree(os.path.join(tmp_root, "template-wt"), src_wt)
 (h / "state" / "task-x1.meta").write_text(f"worktree={src_wt}\nkind=ship\nmodel=gpt-5.1\n")
-assert run_pty([sys.executable, rec_bin, "captain-word", "--pr", pr_url, "--head", head1, "--words", "ovr", "--override-reason", "safe", "--interactive-override", "--at", str(future_ts + 50)], env)[0] == 0
+assert run_pty(["/usr/bin/python3", "-I", "-B", rec_bin, "captain-word", "--pr", pr_url, "--head", head1, "--words", "ovr", "--override-reason", "safe", "--interactive-override", "--at", str(future_ts + 50)], env)[0] == 0
 pathlib.Path(json.loads((h / "state" / "review-records.jsonl").read_text().splitlines()[-1])["override_fixture_path"]).unlink()
 m_rec = make_mutated_rec("f2a-fx", "def verify_override_fixture(home, word, rows, dod_rows=None):", "def verify_override_fixture(home, word, rows, dod_rows=None):\n    return")
-assert subprocess.run([sys.executable, m_rec, "verify", "--pr", pr_url, "--head", head1, "--task", "task-x1", "--base", base, "--json"], capture_output=True, text=True, env=env).returncode == 0
+assert subprocess.run(["/usr/bin/python3", "-I", "-B", m_rec, "verify", "--pr", pr_url, "--head", head1, "--task", "task-x1", "--base", base, "--json"], capture_output=True, text=True, env=env).returncode == 0
 
 # 13b. RC-D1-F2a-tomb: bypassing require_settled=True admits unsettled tombstone rc=0!
 h_tb, env_tb = setup_fail_home("f2a-tomb"); src_tb = ctrl_root / "f2a-tomb" / "wt"; shutil.copytree(os.path.join(tmp_root, "template-wt"), src_tb)
 (h_tb / "state" / "task-x1.meta").write_text(f"worktree={src_tb}\nkind=ship\nmodel=gpt-5.1\n")
-assert run_pty([sys.executable, rec_bin, "captain-word", "--pr", pr_url, "--head", head1, "--words", "ovr", "--override-reason", "safe", "--interactive-override", "--at", str(future_ts + 50)], env_tb)[0] == 0
+assert run_pty(["/usr/bin/python3", "-I", "-B", rec_bin, "captain-word", "--pr", pr_url, "--head", head1, "--words", "ovr", "--override-reason", "safe", "--interactive-override", "--at", str(future_ts + 50)], env_tb)[0] == 0
 row_tb = json.loads((h_tb / "state" / "review-records.jsonl").read_text().splitlines()[-1]); fx_tb = row_tb["override_fixture_path"]; pathlib.Path(fx_tb).unlink()
 (h_tb / "data" / "dod").mkdir(parents=True, exist_ok=True); (h_tb / "data" / "dod" / "dod-registry.jsonl").write_text(json.dumps({"schema_version": "fm-dod-registry.v1", "event": "fixture-retired", "fixture_path": fx_tb, "fixture_sha256": row_tb["override_fixture_sha256"], "pr_url": pr_url, "head": head1, "retired_at": "2026-12-11T00:00:00Z", "reason": "settled-pr-retirement"}) + "\n")
 m_tomb = make_mutated_rec("f2a-tomb", "review_rows=rows, state_dir=state_dir(home), require_settled=True,", "review_rows=rows, state_dir=state_dir(home), require_settled=False,")
-assert subprocess.run([sys.executable, m_tomb, "verify", "--pr", pr_url, "--head", head1, "--task", "task-x1", "--base", base], capture_output=True, env=env_tb).returncode == 0
+assert subprocess.run(["/usr/bin/python3", "-I", "-B", m_tomb, "verify", "--pr", pr_url, "--head", head1, "--task", "task-x1", "--base", base], capture_output=True, env=env_tb).returncode == 0
 
 # 14. RC-D1-F2d-atom: both real atomic rollback on unwritable fixture dir AND mutated pre-fixture append sensitivity control
 h, env = setup_fail_home("f2d-atom"); (h / "data" / "regression-fixtures").mkdir(parents=True, exist_ok=True); (h / "data" / "regression-fixtures").chmod(0o555)
 try:
-    assert run_pty([sys.executable, rec_bin, "captain-word", "--pr", pr_url, "--head", head1, "--words", "atom", "--override-reason", "safe", "--interactive-override", "--at", str(future_ts + 60)], env)[0] != 0
+    assert run_pty(["/usr/bin/python3", "-I", "-B", rec_bin, "captain-word", "--pr", pr_url, "--head", head1, "--words", "atom", "--override-reason", "safe", "--interactive-override", "--at", str(future_ts + 60)], env)[0] != 0
     assert not any(r["kind"] == "captain-word" for r in [json.loads(l) for l in (h / "state" / "review-records.jsonl").read_text().splitlines()])
     d_atom = ctrl_root / "f2d-atom-mut"; (d_atom / "bin").mkdir(parents=True, exist_ok=True)
     orig_store = pathlib.Path(root, "bin", "fm_dod_store.py").read_text(encoding="utf-8")
@@ -887,9 +745,9 @@ try:
     faulty = orig_store.replace(old_order, "        # moved", 1).replace(anchor, '        row = build_row_fn("", ""); review_validator(row)\n        _write_and_fsync_ledger_line(rfd, (json.dumps(row, separators=(",", ":"), ensure_ascii=True) + "\\n").encode("ascii"))\n        if fx_bytes is not None:', 1)
     for src in [p for p in (pathlib.Path(root) / "bin").iterdir() if p.name != "__pycache__"]:
         if src.name == "fm_dod_store.py": (d_atom / "bin" / src.name).write_text(faulty, encoding="utf-8")
-        elif src.name == "fm-review-record.py": shutil.copy2(src, d_atom / "bin" / src.name)
+        elif src.name in ("fm-review-record.py", "fm-guard-readiness.py") or (src.is_file() and src.name.startswith("fm_") and src.name.endswith(".py")): shutil.copy2(src, d_atom / "bin" / src.name)
         elif not (d_atom / "bin" / src.name).exists(): os.symlink(src, d_atom / "bin" / src.name)
-    assert run_pty([sys.executable, str(d_atom / "bin" / "fm-review-record.py"), "captain-word", "--pr", pr_url, "--head", head1, "--words", "atom-leak", "--override-reason", "safe", "--interactive-override", "--at", str(future_ts + 61)], env)[0] != 0
+    assert run_pty(["/usr/bin/python3", "-I", "-B", str(d_atom / "bin" / "fm-review-record.py"), "captain-word", "--pr", pr_url, "--head", head1, "--words", "atom-leak", "--override-reason", "safe", "--interactive-override", "--at", str(future_ts + 61)], env)[0] != 0
     assert any(r["kind"] == "captain-word" and r["words"] == "atom-leak" for r in [json.loads(l) for l in (h / "state" / "review-records.jsonl").read_text().splitlines()])
 finally: (h / "data" / "regression-fixtures").chmod(0o755)
 
@@ -899,11 +757,11 @@ src_wt = m_case / "wt"; shutil.copytree(os.path.join(tmp_root, "template-wt"), s
 (m_case / "home" / "state" / "task-x1.meta").write_text(f"worktree={src_wt}\nkind=ship\nmodel=gpt-5.1\nbranch=fm/fixture\nmode=direct-PR\npr={pr_url}\n"); (m_case / "home" / "state" / "task-x1.meta").chmod(0o600)
 for src in [p for p in (pathlib.Path(root) / "bin").iterdir() if p.name != "__pycache__"]:
     if src.name == "fm-pr-merge.sh": continue
-    if src.name == "fm-pr-poll.sh": shutil.copy2(src, m_case / "bin" / src.name)
+    if src.name in ("fm-pr-poll.sh", "fm-guard-readiness.py", "fm-review-record.py") or (src.is_file() and src.name.startswith("fm_") and src.name.endswith(".py")): shutil.copy2(src, m_case / "bin" / src.name)
     elif not (m_case / "bin" / src.name).exists(): os.symlink(src, m_case / "bin" / src.name)
 shutil.copy2(os.path.join(tmp_root, "slack-green", "fakebin", "gh"), m_case / "fakebin" / "gh"); shutil.copy2(os.path.join(tmp_root, "slack-green", "fakebin", "gh-axi"), m_case / "fakebin" / "gh-axi"); os.symlink(shutil.which("jq"), m_case / "fakebin" / "jq")
 m_env = {**os.environ, "FM_HOME": str(m_case / "home"), "FM_STATE_OVERRIDE": str(m_case / "home" / "state"), "FM_ROOT_OVERRIDE": root, "FM_TEST_GH_LOG": str(m_case / "gh.log"), "FM_TEST_GH_MERGED_FILE": str(m_case / "gh.merged"), "FM_TEST_GH_HEAD_VAL": head1, "FM_TEST_GH_BASE_VAL": base, "FM_PR_GITHUB_MERGEABLE_RETRY_DELAY": "0", "PATH": f"{m_case / 'fakebin'}:{os.environ.get('PATH', '')}"}
-run_pty([sys.executable, rec_bin, "captain-word", "--pr", pr_url, "--head", head1, "--words", "Merge.", "--interactive-override", "--at", str(future_ts + 70)], m_env)
+run_pty(["/usr/bin/python3", "-I", "-B", rec_bin, "captain-word", "--pr", pr_url, "--head", head1, "--words", "Merge.", "--interactive-override", "--at", str(future_ts + 70)], m_env)
 
 # F2e & F2e-auth
 for mname, old_m, new_m, xenv in [
@@ -911,7 +769,7 @@ for mname, old_m, new_m, xenv in [
     ("fm-pr-merge-f2ea.sh", 'require_attended_override_context || return "$?"', "true", {"FM_AUTONOMOUS_LOOP": "1"}),
 ]:
     (m_case / "gh.merged").unlink(missing_ok=True); assert old_m in orig_merge; mf = m_case / "bin" / mname; mf.write_text(orig_merge.replace(old_m, new_m, 1), encoding="utf-8"); mf.chmod(0o755)
-    assert subprocess.run(["bash", str(mf), "task-x1", pr_url, *(["--allow-captain-word"] if xenv else [])], stdin=subprocess.DEVNULL, capture_output=True, text=True, env={**m_env, **xenv}).returncode == 0
+    assert subprocess.run(["/bin/bash", "-p", str(mf), "task-x1", pr_url, *(["--allow-captain-word"] if xenv else [])], stdin=subprocess.DEVNULL, capture_output=True, text=True, env={**m_env, **xenv}).returncode == 0
 
 # 17. RC-D3-F4b-ovr: ignoring FM_DATA_OVERRIDE writes fixture outside $FM_DATA_OVERRIDE
 d_ovr = ctrl_root / "f4b-ovr"
@@ -922,13 +780,13 @@ assert old_ovr in orig_store, "FM_DATA_OVERRIDE anchor missing"
 for src in [p for p in (pathlib.Path(root) / "bin").iterdir() if p.name != "__pycache__"]:
     if src.name == "fm_dod_store.py":
         (d_ovr / "bin" / src.name).write_text(orig_store.replace(old_ovr, '""', 1), encoding="utf-8")
-    elif src.name == "fm-review-record.py":
+    elif src.name in ("fm-review-record.py", "fm-guard-readiness.py") or (src.is_file() and src.name.startswith("fm_") and src.name.endswith(".py")):
         shutil.copy2(src, d_ovr / "bin" / src.name)
     elif not (d_ovr / "bin" / src.name).exists():
         os.symlink(src, d_ovr / "bin" / src.name)
 h_ovr, env_ovr = setup_fail_home("f4b-ovr-home")
 ovr_dest = ctrl_root / "ovr-dir"
-rc_o, _, err_o = run_pty([sys.executable, str(d_ovr / "bin" / "fm-review-record.py"), "captain-word", "--pr", pr_url, "--head", head1,
+rc_o, _, err_o = run_pty(["/usr/bin/python3", "-I", "-B", str(d_ovr / "bin" / "fm-review-record.py"), "captain-word", "--pr", pr_url, "--head", head1,
                           "--words", "Ovr bypass", "--override-reason", "safe", "--interactive-override", "--at", str(future_ts + 80)],
                          {**env_ovr, "FM_DATA_OVERRIDE": str(ovr_dest)})
 assert rc_o == 0, f"f4b-ovr control run failed: {err_o}"
@@ -940,7 +798,7 @@ def make_mutated_store(name, old_s, new_s):
     d = ctrl_root / name; (d / "bin").mkdir(parents=True, exist_ok=True); assert old_s in orig_store, f"{name}: missing {old_s!r}"
     for src in [p for p in (pathlib.Path(root) / "bin").iterdir() if p.name != "__pycache__"]:
         if src.name == "fm_dod_store.py": (d / "bin" / src.name).write_text(orig_store.replace(old_s, new_s, 1), encoding="utf-8")
-        elif src.name == "fm-review-record.py": shutil.copy2(src, d / "bin" / src.name)
+        elif src.name in ("fm-review-record.py", "fm-guard-readiness.py") or (src.is_file() and src.name.startswith("fm_") and src.name.endswith(".py")): shutil.copy2(src, d / "bin" / src.name)
         elif not (d / "bin" / src.name).exists(): os.symlink(src, d / "bin" / src.name)
     return d / "bin"
 flock_bin = make_mutated_store("f2-lock", "fcntl.flock(fd, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH); yield fd", "pass; yield fd")
@@ -961,15 +819,19 @@ ds_lk.read_review_rows = paused_read_lk
 def fail_sub():
     try:
         ev_entered.wait()
-        subprocess.run([sys.executable, rec_bin, "review", "--pr", pr_url, "--head", head1, "--verdict", "FAIL", "--reader-model", "claude-sonnet-5-5", "--author-groups", '{"ship":["gpt-5.1"]}', "--loosens-deny-allow-list", "no", "--widens-guard", "no", "--customer-data-billing-spend", "no", "--report", str(rep_lk)], check=True, env=env_lk)
+        subprocess.run(["/usr/bin/python3", "-I", "-B", rec_bin, "review", "--pr", pr_url, "--head", head1, "--verdict", "FAIL", "--reader-model", "claude-sonnet-5-5", "--author-groups", '{"ship":["gpt-5.1"]}', "--loosens-deny-allow-list", "no", "--widens-guard", "no", "--customer-data-billing-spend", "no", "--report", str(rep_lk)], check=True, env=env_lk)
     finally:
         ev_fail_done.set()
 t_lk = threading.Thread(target=fail_sub); t_lk.start()
 old_isatty = sys.stdin.isatty; old_argv = sys.argv; os.environ["FM_HOME"] = str(h_lk); os.environ["FM_STATE_OVERRIDE"] = str(h_lk / "state"); sys.stdin.isatty = lambda: True
+fmgr_lk = rr_lk._load_guard_readiness_module(h_lk)
+orig_lk_auth = fmgr_lk._require_trusted_supervisor_caller
+fmgr_lk._require_trusted_supervisor_caller = lambda *a, **kw: None
 try:
     sys.argv = [str(flock_bin / "fm-review-record.py"), "captain-word", "--pr", pr_url, "--head", head1, "--words", "Race post-FAIL", "--interactive-override", "--at", str(future_ts + 90)]
     rc_lk = rr_lk.main()
 finally:
+    fmgr_lk._require_trusted_supervisor_caller = orig_lk_auth
     sys.stdin.isatty = old_isatty; sys.argv = old_argv; ds_lk.read_review_rows = orig_read_lk
 t_lk.join()
 lk_rows = [json.loads(l) for l in (h_lk / "state" / "review-records.jsonl").read_text().splitlines() if l.strip()]
@@ -983,10 +845,10 @@ h_pt = ctrl_root / "f2-part" / "home"; (h_pt / "state").mkdir(parents=True, exis
 (h_pt / "state" / "task-x1.meta").write_text(f"worktree={src_pt}\nkind=ship\nmodel=gpt-5.1\n")
 env_pt = {**os.environ, "FM_HOME": str(h_pt), "FM_STATE_OVERRIDE": str(h_pt / "state")}
 rep_pt = ctrl_root / "f2-part" / "pass.md"; rep_pt.write_text(f"VERDICT: PASS head={head1}\nPASS.\n")
-subprocess.run([sys.executable, rec_bin, "review", "--pr", pr_url, "--head", head1, "--verdict", "PASS", "--reader-model", "claude-sonnet-5-5", "--author-groups", '{"ship":["gpt-5.1"]}', "--loosens-deny-allow-list", "no", "--widens-guard", "no", "--customer-data-billing-spend", "no", "--dod-grades-verified", "--skill-receipt-sha256", "2"*64, "--report", str(rep_pt)], check=True, env=env_pt)
+subprocess.run(["/usr/bin/python3", "-I", "-B", rec_bin, "review", "--pr", pr_url, "--head", head1, "--verdict", "PASS", "--reader-model", "claude-sonnet-5-5", "--author-groups", '{"ship":["gpt-5.1"]}', "--loosens-deny-allow-list", "no", "--widens-guard", "no", "--customer-data-billing-spend", "no", "--dod-grades-verified", "--skill-receipt-sha256", "2"*64, "--report", str(rep_pt)], check=True, env=env_pt)
 with open(h_pt / "state" / "review-records.jsonl", "ab") as fh: fh.write(b'{"schema":"fm-review-record.v1"')
-assert subprocess.run([sys.executable, rec_bin, "verify", "--pr", pr_url, "--head", head1, "--task", "task-x1", "--base", base], capture_output=True, env=env_pt).returncode == 1
-assert subprocess.run([sys.executable, str(part_bin / "fm-review-record.py"), "verify", "--pr", pr_url, "--head", head1, "--task", "task-x1", "--base", base], capture_output=True, env=env_pt).returncode == 0
+assert subprocess.run(["/usr/bin/python3", "-I", "-B", rec_bin, "verify", "--pr", pr_url, "--head", head1, "--task", "task-x1", "--base", base], capture_output=True, env=env_pt).returncode == 1
+assert subprocess.run(["/usr/bin/python3", "-I", "-B", str(part_bin / "fm-review-record.py"), "verify", "--pr", pr_url, "--head", head1, "--task", "task-x1", "--base", base], capture_output=True, env=env_pt).returncode == 0
 PY
   pass "D1 single-fault sensitivity controls prove every refusal guard flips to pass on single-gate bypass"
 }
