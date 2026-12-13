@@ -5200,37 +5200,21 @@ validate_spawn_worktree() { # <source> <inspect-target>
     if ! nested_verdict=$(python3 - "$WT" <<'PY'
 import os, stat, subprocess, sys
 from pathlib import Path
-
 wt = Path(os.path.realpath(sys.argv[1]))
-enclosing = None
-for anc in wt.parents:
-    if str(anc) == anc.anchor:
-        continue
-    if os.path.lexists(anc / ".git"):
-        enclosing = anc
-        break
+enclosing = next((a for a in wt.parents if str(a) != a.anchor and os.path.lexists(a / ".git")), None)
 if enclosing is None:
     raise SystemExit(0)
-
-common = subprocess.run(
-    ["git", "-C", str(wt), "rev-parse", "--path-format=absolute", "--git-common-dir"],
-    capture_output=True, text=True, check=False,
-).stdout.strip()
-if common:
-    allowlist = Path(common) / "repair-allowlist.txt"
-    if os.path.lexists(allowlist):
-        fd = os.open(str(allowlist), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-        st = os.fstat(fd)
-        if stat.S_ISREG(st.st_mode):
-            with os.fdopen(fd, "r", encoding="utf-8", errors="replace") as fh:
-                for raw in fh:
-                    s = raw.strip()
-                    if s and not s.startswith("#") and os.path.realpath(s) == str(wt):
-                        raise SystemExit(0)
-        else:
-            os.close(fd)
-print(str(enclosing))
-raise SystemExit(1)
+common = subprocess.run(["git", "-C", str(wt), "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True, check=False).stdout.strip()
+allowlist = Path(common) / "repair-allowlist.txt" if common else None
+if allowlist and os.path.lexists(allowlist):
+    fd = os.open(str(allowlist), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    if stat.S_ISREG(os.fstat(fd).st_mode):
+        with os.fdopen(fd, "r", encoding="utf-8", errors="replace") as fh:
+            if any(s and not s.startswith("#") and os.path.realpath(s) == str(wt) for s in (r.strip() for r in fh)):
+                raise SystemExit(0)
+    else:
+        os.close(fd)
+print(str(enclosing)); raise SystemExit(1)
 PY
     ); then
       echo "error: fresh spawn refused nested worktree '$WT' inside git checkout '${nested_verdict:-unknown}'; allocate an external pool slot via Treehouse or bin/fm-slot-lease.sh (or register a temporary drain entry in <git-common-dir>/repair-allowlist.txt). Inspect target $inspect_target" >&2

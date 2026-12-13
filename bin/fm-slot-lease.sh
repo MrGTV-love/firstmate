@@ -14,7 +14,6 @@ CALLER_PPID="${PPID:-0}"
 main() {
   exec python3 - "$SCRIPT_DIR" "$CALLER_PPID" "$@" <<'PY'
 from __future__ import annotations
-
 import argparse
 import errno
 import fcntl
@@ -28,12 +27,10 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-
 SCRIPT_DIR = Path(sys.argv[1]).resolve()
 FM_HOME = Path(os.environ.get("FM_HOME", str(SCRIPT_DIR.parent))).resolve()
 CALLER_PPID = int(sys.argv[2]) if sys.argv[2].isdigit() else 0
 CLI_ARGS = sys.argv[3:]
-
 DEFAULT_PRIMARY_POOL = "/Volumes/Mac-HD-extension/treehouse"
 DEFAULT_TTL_SECONDS = 0
 # measured: value=15 date=2026-12-12 host=Mac-Studio.local margin=7x samples=5 max=2.0745 stopped=0 runaway=hung_external_volume_lsof_scan
@@ -42,15 +39,12 @@ LSOF_TIMEOUT_SECONDS = 15
 CMD_TIMEOUT_SECONDS = 15
 SLUG_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
-
 def _die(msg: str, code: int = 1) -> None:
     sys.stderr.write(f"fm-slot-lease: refused: {msg}\n")
     raise SystemExit(code)
 
-
 def _iso_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
 
 def _fsync_dir(directory: Path) -> None:
     fd = os.open(str(directory), os.O_RDONLY)
@@ -58,7 +52,6 @@ def _fsync_dir(directory: Path) -> None:
         os.fsync(fd)
     finally:
         os.close(fd)
-
 
 def _ensure_dir_fsync(directory: Path) -> None:
     if directory.is_symlink():
@@ -69,7 +62,6 @@ def _ensure_dir_fsync(directory: Path) -> None:
     if created and parent.is_dir():
         _fsync_dir(parent)
     _fsync_dir(directory)
-
 
 def _write_wal_atomic(wal_dir: Path, lease_id: str, record: dict[str, object]) -> Path:
     target = wal_dir / f"{lease_id}.json"
@@ -85,7 +77,6 @@ def _write_wal_atomic(wal_dir: Path, lease_id: str, record: dict[str, object]) -
     _fsync_dir(wal_dir)
     return target
 
-
 def _unlink_wal_fsync(wal_dir: Path, lease_id: str) -> None:
     target = wal_dir / f"{lease_id}.json"
     try:
@@ -93,7 +84,6 @@ def _unlink_wal_fsync(wal_dir: Path, lease_id: str) -> None:
     except FileNotFoundError:
         return
     _fsync_dir(wal_dir)
-
 
 def _has_git_ancestor(target: Path, *, include_self: bool = True) -> Path | None:
     norm = Path(os.path.normpath(str(target)))
@@ -112,20 +102,11 @@ def _has_git_ancestor(target: Path, *, include_self: bool = True) -> Path | None
             return anc
     return None
 
-
 def _run_git(cwd: Path, args: list[str], *, timeout: int = CMD_TIMEOUT_SECONDS) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
     for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
         env.pop(k, None)
-    return subprocess.run(
-        ["git", "-C", str(cwd), *args],
-        capture_output=True,
-        text=True,
-        env=env,
-        check=False,
-        timeout=timeout,
-    )
-
+    return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, env=env, check=False, timeout=timeout)
 
 def _resolve_repo_context(repo_arg: str | None) -> tuple[Path, Path]:
     base = Path(repo_arg).resolve() if repo_arg else Path.cwd().resolve()
@@ -147,7 +128,6 @@ def _resolve_repo_context(repo_arg: str | None) -> tuple[Path, Path]:
         _die(f"cannot determine primary checkout for {base}")
     return primary, common_dir
 
-
 def _load_pool_config() -> tuple[Path, Path, Path]:
     pool_str = os.environ.get("FM_POOL_ROOT", "").strip()
     if not pool_str:
@@ -167,10 +147,8 @@ def _load_pool_config() -> tuple[Path, Path, Path]:
     fallback_pool = Path(fb_str) if fb_str else (Path.home() / ".fm-slot-pool")
     return primary_pool, sentinel, fallback_pool
 
-
 def _treehouse_bin() -> str:
     return os.environ.get("FM_TREEHOUSE_BIN", "treehouse")
-
 
 def _preflight_treehouse(th_bin: str) -> None:
     if not shutil.which(th_bin) and not os.access(th_bin, os.X_OK):
@@ -188,7 +166,6 @@ def _preflight_treehouse(th_bin: str) -> None:
         _die(f"{th_bin} status lacks required --json support")
     if "--if-lease-holder" not in rt_text or "--if-lease-id" not in rt_text:
         _die(f"{th_bin} return lacks required --if-lease-holder / --if-lease-id flags")
-
 
 def _resolve_owner_identity(explicit_pid: int | None, explicit_pane: str | None) -> tuple[int, str]:
     pane = (explicit_pane if explicit_pane is not None else os.environ.get("TMUX_PANE", "")).strip()
@@ -217,7 +194,6 @@ def _resolve_owner_identity(explicit_pid: int | None, explicit_pane: str | None)
     _die("cannot determine stable owner_pid; pass --owner-pid")
     return 0, pane
 
-
 def _maybe_test_seam_hook(stage: str) -> None:
     if os.environ.get("FM_TEST_SEAM") != "1":
         return
@@ -241,7 +217,6 @@ def _maybe_test_seam_hook(stage: str) -> None:
             Path(marker).write_text("holding_flock\n", encoding="utf-8")
         time.sleep(ms / 1000.0)
 
-
 def _record_sentinel_marker(common_dir: Path, sentinel: Path) -> None:
     marker = common_dir / "treehouse-sentinel"
     s_str = str(sentinel)
@@ -251,7 +226,6 @@ def _record_sentinel_marker(common_dir: Path, sentinel: Path) -> None:
     if s_str not in existing:
         existing.append(s_str)
         marker.write_text("\n".join(existing) + "\n", encoding="utf-8")
-
 
 def _check_pid_terminated(pid: int) -> tuple[bool, str]:
     if pid <= 1:
@@ -266,7 +240,6 @@ def _check_pid_terminated(pid: int) -> tuple[bool, str]:
     except OSError as exc:
         if exc.errno != errno.ESRCH:
             return False, f"kill_error:{exc.errno}"
-
     try:
         ps_proc = subprocess.run(
             ["ps", "-p", str(pid), "-o", "pid="],
@@ -284,11 +257,9 @@ def _check_pid_terminated(pid: int) -> tuple[bool, str]:
         return False, "owner_pid_ps_alive"
     return True, "owner_pid_terminated"
 
-
 def _tmux_server_absent(stderr: str) -> bool:
     low = stderr.lower()
     return any(tok in low for tok in ("no server running", "error connecting to", "no such file or directory"))
-
 
 def _check_tmux_pane_terminated(pane: str) -> tuple[bool, str]:
     if not pane:
@@ -313,7 +284,6 @@ def _check_tmux_pane_terminated(pane: str) -> tuple[bool, str]:
         return False, "tmux_pane_alive"
     return True, "tmux_pane_terminated"
 
-
 def _check_slot_unoccupied(slot_path: Path) -> tuple[bool, str]:
     if not slot_path.exists() and not slot_path.is_symlink():
         return True, "slot_absent"
@@ -330,7 +300,6 @@ def _check_slot_unoccupied(slot_path: Path) -> tuple[bool, str]:
         return False, "liveness_unknown_lsof_error"
     if lsof_proc.returncode not in (0, 1) or lsof_proc.stdout.strip() != "" or lsof_proc.stderr.strip() != "":
         return False, "liveness_unknown_lsof_busy_or_failed"
-
     if shutil.which("tmux"):
         try:
             tm_proc = subprocess.run(
@@ -355,7 +324,6 @@ def _check_slot_unoccupied(slot_path: Path) -> tuple[bool, str]:
                     return False, "occupied_tmux_cwd"
     return True, "unoccupied"
 
-
 def _check_clean_and_merged(primary_repo: Path, slot_path: Path, base_ref: str) -> tuple[bool, str]:
     if not slot_path.exists():
         return True, "slot_absent"
@@ -371,7 +339,6 @@ def _check_clean_and_merged(primary_repo: Path, slot_path: Path, base_ref: str) 
     if anc.returncode != 0:
         return False, f"unmerged_into_{base_ref}"
     return True, "clean_and_merged"
-
 
 def _query_treehouse_status(primary_repo: Path, pool_root: Path) -> tuple[bool, list[dict[str, object]], str]:
     th_bin = _treehouse_bin()
@@ -401,13 +368,11 @@ def _query_treehouse_status(primary_repo: Path, pool_root: Path) -> tuple[bool, 
         return True, parsed, "ok"
     return False, [], "treehouse_status_bad_type"
 
-
 def _entry_fields(item: dict[str, object]) -> tuple[str, str, str]:
     p = str(item.get("path") or item.get("worktree") or "")
     holder = str(item.get("lease_holder") or item.get("holder") or "")
     lid = str(item.get("lease_id") or item.get("id") or "")
     return (os.path.realpath(p) if p else ""), holder, lid
-
 
 def _retire_worktree_and_branch(
     primary_repo: Path,
@@ -421,14 +386,11 @@ def _retire_worktree_and_branch(
     holder = str(rec.get("holder") or f"fm-slot-{lease_id}")
     slot_str = str(rec.get("slot_path") or "")
     stage = str(rec.get("release_stage") or "worktree_remove")
-
     _maybe_test_seam_hook("pause_during_release")
-
     if rec.get("status") != "releasing":
         rec = {**rec, "status": "releasing", "release_stage": "worktree_remove", "updated_at": _iso_now()}
         _write_wal_atomic(wal_dir, lease_id, rec)
         stage = "worktree_remove"
-
     th_items: list[dict[str, object]] = []
     pool_root = Path(str(rec.get("pool_root") or DEFAULT_PRIMARY_POOL))
     if pool_kind == "treehouse":
@@ -438,7 +400,6 @@ def _retire_worktree_and_branch(
         ok_st, th_items, st_err = _query_treehouse_status(primary_repo, pool_root)
         if not ok_st:
             return False, st_err
-
     if stage == "worktree_remove":
         if pool_kind == "treehouse":
             slot_real = os.path.realpath(slot_str) if slot_str else ""
@@ -453,7 +414,6 @@ def _retire_worktree_and_branch(
                     break
                 if slot_real and ip == slot_real and ih and ih != holder:
                     reassigned = True
-
             if matched is not None and matched[0]:
                 m_path = Path(matched[0])
                 unocc, u_why = _check_slot_unoccupied(m_path)
@@ -493,7 +453,6 @@ def _retire_worktree_and_branch(
                                 reassigned_fb = True
                         elif cur_br.returncode == 0 and cur_br.stdout.strip() and branch and cur_br.stdout.strip() != branch:
                             reassigned_fb = True
-
                     if not reassigned_fb:
                         unocc, u_why = _check_slot_unoccupied(slot_p)
                         if not unocc:
@@ -507,21 +466,17 @@ def _retire_worktree_and_branch(
                         rm = _run_git(primary_repo, ["worktree", "remove", str(slot_p)])
                         if rm.returncode != 0 and slot_p.exists():
                             return False, f"worktree_remove_failed:{rm.stderr.strip()}"
-
         rec = {**rec, "status": "releasing", "release_stage": "branch_delete", "updated_at": _iso_now()}
         _write_wal_atomic(wal_dir, lease_id, rec)
         _maybe_test_seam_hook("releasing_post_remove")
-
     if branch and rec.get("branch_owned", True) is not False:
         ref_chk = _run_git(primary_repo, ["show-ref", "--verify", "--quiet", f"refs/heads/{branch}"])
         if ref_chk.returncode == 0:
             br_del = _run_git(primary_repo, ["branch", "-d", branch])
             if br_del.returncode != 0:
                 return False, f"branch_delete_held:{br_del.stderr.strip()}"
-
     _unlink_wal_fsync(wal_dir, lease_id)
     return True, "released"
-
 
 def _load_all_wals(wal_dir: Path) -> list[dict[str, object]]:
     records: list[dict[str, object]] = []
@@ -538,7 +493,6 @@ def _load_all_wals(wal_dir: Path) -> list[dict[str, object]]:
             continue
     return records
 
-
 def _do_lease(args: argparse.Namespace, primary_repo: Path, common_dir: Path, wal_dir: Path) -> int:
     primary_pool, sentinel, fallback_pool = _load_pool_config()
     owner_pid, tmux_pane = _resolve_owner_identity(args.owner_pid, args.tmux_pane)
@@ -547,18 +501,14 @@ def _do_lease(args: argparse.Namespace, primary_repo: Path, common_dir: Path, wa
     if base_proc.returncode != 0 or not base_proc.stdout.strip():
         _die(f"cannot resolve --base {base_ref!r} in {primary_repo}: {base_proc.stderr.strip()}")
     base_sha = base_proc.stdout.strip()
-
     lease_id = str(uuid.uuid4())
     holder = f"fm-slot-{lease_id}"
     repo_slug = SLUG_RE.sub("-", primary_repo.name).strip("-") or "repo"
     topic_slug = SLUG_RE.sub("-", args.slug or "work").strip("-") or "work"
     branch = args.branch or f"repair/session-{topic_slug}-{lease_id[:8]}"
-    branch_owned = (
-        _run_git(primary_repo, ["show-ref", "--verify", "--quiet", f"refs/heads/{branch}"]).returncode != 0
-    )
+    branch_owned = (_run_git(primary_repo, ["show-ref", "--verify", "--quiet", f"refs/heads/{branch}"]).returncode != 0)
     now_epoch = int(time.time())
     force_fb = os.environ.get("FM_SLOT_FORCE_FALLBACK", "").strip() == "1"
-
     use_treehouse = (not force_fb) and sentinel.is_dir()
     if use_treehouse:
         th_bin = _treehouse_bin()
@@ -656,13 +606,11 @@ def _do_lease(args: argparse.Namespace, primary_repo: Path, common_dir: Path, wa
         _maybe_test_seam_hook("creating_post_add")
         rec = {**rec, "status": "active", "slot_path": str(os.path.realpath(str(slot_path))), "updated_at": _iso_now()}
         _write_wal_atomic(wal_dir, lease_id, rec)
-
     if args.json:
         sys.stdout.write(json.dumps(rec, sort_keys=True) + "\n")
     else:
         sys.stdout.write(str(rec["slot_path"]) + "\n")
     return 0
-
 
 def _do_release(args: argparse.Namespace, primary_repo: Path, wal_dir: Path) -> int:
     records = _load_all_wals(wal_dir)
@@ -678,7 +626,6 @@ def _do_release(args: argparse.Namespace, primary_repo: Path, wal_dir: Path) -> 
             break
     if target_rec is None:
         _die(f"no tracked slot lease matches lease_id={args.lease_id!r} slot={args.slot!r}")
-
     ok, why = _retire_worktree_and_branch(primary_repo, wal_dir, target_rec)
     out = {"ok": ok, "lease_id": target_rec["lease_id"], "result": why}
     if args.json:
@@ -689,7 +636,6 @@ def _do_release(args: argparse.Namespace, primary_repo: Path, wal_dir: Path) -> 
         sys.stdout.write(f"released {target_rec['lease_id']}\n")
     return 0 if ok else 1
 
-
 def _do_reap(args: argparse.Namespace, primary_repo: Path, wal_dir: Path) -> int:
     primary_pool, sentinel, fallback_pool = _load_pool_config()
     now_epoch = int(time.time())
@@ -698,7 +644,6 @@ def _do_reap(args: argparse.Namespace, primary_repo: Path, wal_dir: Path) -> int
     held: list[dict[str, object]] = []
     known_holders = {str(r.get("holder") or "") for r in records}
     known_fb_paths = {os.path.realpath(str(r.get("slot_path"))) for r in records if r.get("slot_path")}
-
     for rec in records:
         lid = str(rec["lease_id"])
         st = str(rec.get("status") or "")
@@ -706,7 +651,6 @@ def _do_reap(args: argparse.Namespace, primary_repo: Path, wal_dir: Path) -> int
         tmux_pane = str(rec.get("tmux_pane") or "")
         created_ep = int(rec.get("created_epoch") or 0)
         ttl = int(rec.get("ttl") or DEFAULT_TTL_SECONDS)
-
         if st == "releasing":
             ok, why = _retire_worktree_and_branch(primary_repo, wal_dir, rec)
             if ok:
@@ -714,10 +658,8 @@ def _do_reap(args: argparse.Namespace, primary_repo: Path, wal_dir: Path) -> int
             else:
                 held.append({"lease_id": lid, "status": st, "reason": why})
             continue
-
         pid_dead, pid_why = _check_pid_terminated(owner_pid)
         pane_dead, pane_why = _check_tmux_pane_terminated(tmux_pane)
-
         if st == "creating":
             if not (pid_dead and pane_dead):
                 held.append({"lease_id": lid, "status": st, "reason": f"creator_alive:{pid_why}:{pane_why}"})
@@ -728,20 +670,17 @@ def _do_reap(args: argparse.Namespace, primary_repo: Path, wal_dir: Path) -> int
             else:
                 held.append({"lease_id": lid, "status": st, "reason": why})
             continue
-
         if ttl > 0 and now_epoch < created_ep + ttl:
             held.append({"lease_id": lid, "status": st, "reason": "ttl_active"})
             continue
         if not (pid_dead and pane_dead):
             held.append({"lease_id": lid, "status": st, "reason": f"owner_alive:{pid_why}:{pane_why}"})
             continue
-
         ok, why = _retire_worktree_and_branch(primary_repo, wal_dir, rec)
         if ok:
             reaped.append(lid)
         else:
             held.append({"lease_id": lid, "status": st, "reason": why})
-
     unknown_preserved: list[dict[str, str]] = []
     repo_slug = SLUG_RE.sub("-", primary_repo.name).strip("-") or "repo"
     fb_ws = fallback_pool / "workspaces" / repo_slug
@@ -750,7 +689,6 @@ def _do_reap(args: argparse.Namespace, primary_repo: Path, wal_dir: Path) -> int
             er = os.path.realpath(str(entry))
             if er not in known_fb_paths:
                 unknown_preserved.append({"kind": "fallback_directory", "path": er, "reason": "unknown_provenance_preserved"})
-
     force_fb = os.environ.get("FM_SLOT_FORCE_FALLBACK", "").strip() == "1"
     if (not force_fb) and sentinel.is_dir() and (shutil.which(_treehouse_bin()) or os.access(_treehouse_bin(), os.X_OK)):
         ok_st, items, _ = _query_treehouse_status(primary_repo, primary_pool)
@@ -761,14 +699,12 @@ def _do_reap(args: argparse.Namespace, primary_repo: Path, wal_dir: Path) -> int
                 ip, ih, _ = _entry_fields(item)
                 if ih and ih not in known_holders:
                     unknown_preserved.append({"kind": "treehouse_holder", "holder": ih, "path": ip, "reason": "unknown_provenance_preserved"})
-
     report = {"reaped": reaped, "held": held, "unknown_provenance_preserved": unknown_preserved}
     if args.json:
         sys.stdout.write(json.dumps(report, sort_keys=True) + "\n")
     else:
         sys.stdout.write(f"reaped={len(reaped)} held={len(held)} unknown_preserved={len(unknown_preserved)}\n")
     return 0
-
 
 def _do_status(args: argparse.Namespace, wal_dir: Path) -> int:
     records = _load_all_wals(wal_dir)
@@ -781,11 +717,9 @@ def _do_status(args: argparse.Namespace, wal_dir: Path) -> int:
             )
     return 0
 
-
 def py_main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="fm-slot-lease.sh")
     sub = parser.add_subparsers(dest="action", required=True)
-
     p_lease = sub.add_parser("lease")
     p_lease.add_argument("--repo", default=None)
     p_lease.add_argument("--base", default="origin/main")
@@ -795,25 +729,20 @@ def py_main(argv: list[str]) -> int:
     p_lease.add_argument("--slug", default="work")
     p_lease.add_argument("--branch", default=None)
     p_lease.add_argument("--json", action="store_true")
-
     p_rel = sub.add_parser("release")
     p_rel.add_argument("--repo", default=None)
     p_rel.add_argument("--lease-id", default=None)
     p_rel.add_argument("--slot", default=None)
     p_rel.add_argument("--json", action="store_true")
-
     p_reap = sub.add_parser("reap")
     p_reap.add_argument("--repo", default=None)
     p_reap.add_argument("--json", action="store_true")
-
     p_stat = sub.add_parser("status")
     p_stat.add_argument("--repo", default=None)
     p_stat.add_argument("--json", action="store_true")
-
     args = parser.parse_args(argv)
     if args.action == "release" and not args.lease_id and not args.slot:
         _die("release requires --lease-id or --slot", code=2)
-
     primary_repo, common_dir = _resolve_repo_context(args.repo)
     wal_dir = common_dir / "fm-slot-leases"
     _ensure_dir_fsync(wal_dir)
@@ -833,8 +762,6 @@ def py_main(argv: list[str]) -> int:
             fcntl.flock(lock_fd, fcntl.LOCK_UN)
         finally:
             os.close(lock_fd)
-
-
 raise SystemExit(py_main(CLI_ARGS))
 PY
 }
