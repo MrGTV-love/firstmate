@@ -179,12 +179,35 @@ esac
 
 # shellcheck source=bin/fm-hook-host-lib.sh
 . "$SCRIPT_DIR/fm-hook-host-lib.sh"
-if fm_is_non_supervisor_session; then
-  [ -t 0 ] || cat >/dev/null 2>&1 || true
-  exit 0
-fi
 # shellcheck source=bin/fm-primary-scope-lib.sh
 . "$SCRIPT_DIR/fm-primary-scope-lib.sh"
+
+# Consume the Stop payload once before sourcing fm-wake-lib.sh (which creates
+# $STATE on load) so non-supervisor postures and absent state dirs stay untouched.
+PAYLOAD=
+[ -t 0 ] || PAYLOAD=$(cat 2>/dev/null || true)
+PAYLOAD_SID=
+fm_posture_payload_session_id_to PAYLOAD_SID "$PAYLOAD"
+
+fm_hook_payload_is_foreign_host "$PAYLOAD" && exit 0
+
+if [ -n "$PAYLOAD" ] && command -v jq >/dev/null 2>&1; then
+  printf '%s' "$PAYLOAD" | jq -e '(.transcript_path // "") | type == "string" and contains("/.pi/")' >/dev/null 2>&1 && exit 0
+fi
+
+# --- scope: genuine active supervisor checkout only -------------------------
+fm_supervisor_hook_active "$FM_ROOT" "$FM_HOME" "$STATE" "$PAYLOAD_SID" || exit 0
+if [ -n "${FM_POSTURE_EFFECTIVE_HOME:-}" ]; then
+  FM_HOME=$FM_POSTURE_EFFECTIVE_HOME
+  STATE=$FM_POSTURE_EFFECTIVE_STATE
+  OWNER_LOCK="$STATE/.claude-autoarm.lock"
+  FAILURE_NOTICE="$STATE/.claude-autoarm-failure-notified"
+  FAILURE_ALARM="$STATE/.claude-autoarm-failure-alarmed"
+  STOPFAIL_REWAKE_MARKER="$STATE/.claude-autoarm-stopfailure-rewake"
+fi
+
+HOOK_EVENT_NAME=$(printf '%s' "$PAYLOAD" | jq -r '.hook_event_name // empty' 2>/dev/null || true)
+
 # shellcheck source=bin/fm-supervision-lib.sh
 . "$SCRIPT_DIR/fm-supervision-lib.sh"
 # shellcheck source=bin/fm-wake-lib.sh
@@ -201,43 +224,7 @@ fi
 # shellcheck source=bin/fm-supervision-engine-lib.sh
 . "$SCRIPT_DIR/fm-supervision-engine-lib.sh"
 
-# The watcher's progress beats do not change the terminal wait's POLL-second
-# allowance. fm_poll_derived_grace (bin/fm-wake-lib.sh) is the single owner of
-# max(300, poll+60); see docs/turnend-guard.md "Guard grace and the poll cadence".
 GRACE=${FM_GUARD_GRACE:-$(fm_poll_derived_grace)}
-
-# Consume the Stop payload once. The decisions below are state-based; the
-# payload is read so a slow writer can never wedge on a full pipe, and its host
-# is inspected before anything else runs. The hook event name distinguishes a
-# StopFailure firing (the API-error turn end) from an ordinary Stop; an absent
-# or unreadable name behaves as Stop everywhere below.
-PAYLOAD=$(cat 2>/dev/null || true)
-HOOK_EVENT_NAME=$(printf '%s' "$PAYLOAD" | jq -r '.hook_event_name // empty' 2>/dev/null || true)
-
-# Cursor loads the tracked Claude settings too. Cursor has no asyncRewake, so if
-# a future Cursor build starts firing the Claude-shaped Stop entry, this arm
-# would run SYNCHRONOUSLY inside Cursor's stop step and hold that turn open for
-# the declared multi-hour timeout - the exact wedge grok 1.0.0 produced
-# (docs/turnend-guard.md "Harness integrations"). Cursor's own park adapter owns
-# its turn boundary, so stand down on a Cursor-delivered payload.
-fm_hook_payload_is_foreign_host "$PAYLOAD" && exit 0
-
-# pi-code (Pi's Claude-hook compatibility extension) also loads the tracked
-# Claude settings and has no asyncRewake, so it awaits every Stop hook and this
-# arm would run SYNCHRONOUSLY inside Pi's turn end, holding that turn open for
-# the declared multi-hour timeout - the same wedge as Cursor above (issue
-# #3343). Pi's own native extensions own Pi supervision, so stand down on a
-# pi-code-delivered payload. The signal is again the PAYLOAD, not the
-# environment: pi-code stamps every hook payload's transcript_path with Pi's
-# own session file under .pi/, which a Claude transcript path never contains.
-# Fail direction matches the guard above: no payload, no jq, or no
-# transcript_path means the hook RUNS.
-if [ -n "$PAYLOAD" ] && command -v jq >/dev/null 2>&1; then
-  printf '%s' "$PAYLOAD" | jq -e '(.transcript_path // "") | type == "string" and contains("/.pi/")' >/dev/null 2>&1 && exit 0
-fi
-
-# --- scope: genuine primary checkout only -----------------------------------
-fm_supervisor_hook_active "$FM_ROOT" "$FM_HOME" "$STATE" || exit 0
 
 # --- identity: only the lock-owning session's hooks may arm ------------------
 # A prior session may have died after leaving its numeric harness pid in .lock.

@@ -54,6 +54,7 @@ BACKGROUND=""
 CLAUDE_MODE=0
 CURSOR_MODE=0
 AGY_MODE=0
+EXPLICIT_SESSION_ID=""
 
 usage() {
   cat <<'EOF'
@@ -104,6 +105,15 @@ while [ "$#" -gt 0 ]; do
       ;;
     --agy)
       AGY_MODE=1
+      shift
+      ;;
+    --session-id)
+      [ "$#" -gt 1 ] || { echo "error: --session-id requires a value" >&2; exit 2; }
+      EXPLICIT_SESSION_ID=$2
+      shift 2
+      ;;
+    --session-id=*)
+      EXPLICIT_SESSION_ID=${1#--session-id=}
       shift
       ;;
     -h|--help)
@@ -179,14 +189,34 @@ case "$CMD" in
 esac
 
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P) || exit 0
-ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/.." 2>/dev/null && pwd -P) || exit 0
+CODE_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/.." 2>/dev/null && pwd -P) || exit 0
+ROOT="${FM_ROOT_OVERRIDE:-$CODE_ROOT}"
 ACTIVE_HOME=${FM_HOME:-$ROOT}
-POLICY="$ROOT/bin/fm-arm-command-policy.mjs"
+POLICY="$SCRIPT_DIR/fm-arm-command-policy.mjs"
+[ -f "$POLICY" ] || POLICY="$ROOT/bin/fm-arm-command-policy.mjs"
+
+NON_SUPERVISOR_POSTURE=""
+if [ -r "$SCRIPT_DIR/fm-posture-lib.sh" ]; then
+  # shellcheck source=bin/fm-posture-lib.sh
+  . "$SCRIPT_DIR/fm-posture-lib.sh"
+  PAYLOAD_SID=$EXPLICIT_SESSION_ID
+  if [ -z "$PAYLOAD_SID" ]; then
+    fm_posture_payload_session_id_to PAYLOAD_SID "${PAYLOAD:-}"
+  fi
+  fm_resolve_posture "$ROOT" "$ACTIVE_HOME" "${FM_STATE_OVERRIDE:-}" "$PAYLOAD_SID"
+  case "$FM_RESOLVED_POSTURE" in
+    repair-slot|direct-dev) NON_SUPERVISOR_POSTURE=$FM_RESOLVED_POSTURE ;;
+  esac
+  ACTIVE_HOME=${FM_POSTURE_EFFECTIVE_HOME:-$ACTIVE_HOME}
+fi
 
 command -v node >/dev/null 2>&1 || exit 0
 [ -f "$POLICY" ] || exit 0
-
-POLICY_OUTPUT=$(node "$POLICY" --command "$CMD" --root "$ROOT" --home "$ACTIVE_HOME" 2>/dev/null) || exit 0
+if [ -n "$NON_SUPERVISOR_POSTURE" ]; then
+  POLICY_OUTPUT=$(node "$POLICY" --command "$CMD" --root "$ROOT" --home "$ACTIVE_HOME" --posture "$NON_SUPERVISOR_POSTURE" 2>/dev/null) || exit 0
+else
+  POLICY_OUTPUT=$(node "$POLICY" --command "$CMD" --root "$ROOT" --home "$ACTIVE_HOME" 2>/dev/null) || exit 0
+fi
 [ -n "$POLICY_OUTPUT" ] || exit 0
 
 TAB=$(printf '\t')

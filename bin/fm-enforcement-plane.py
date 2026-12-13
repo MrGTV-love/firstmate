@@ -59,6 +59,7 @@ FM_PROTECTED_FILES = frozenset({
     "bin/fm-guard-sites.py",
     "bin/fm-guard-refcheck.sh",
     "bin/fm-guard-registry-lib.sh",
+    "bin/fm-size-ratchet.py",
     "bin/fm-defaults-lint.py",
     "bin/fm-correct-lint.py",
     "bin/fm-sweep-config-lint.py",
