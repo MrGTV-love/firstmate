@@ -7,7 +7,7 @@
 #   byte, sets the fragment's exact bytes aside in a read-only torn file beside the registry, and
 #   appends its own row. The fragment is bytes, not text: it need not decode. It leaves the
 #   registry only once its copy would survive a crash, and stays there when other bytes already
-#   hold that copy's name. A complete line that is invalid stops reads and every writer with
+#   hold that copy's name, or anything else takes the name before the cut. A complete line that is invalid stops reads and every writer with
 #   REGISTRY_CORRUPT and is never moved, torn line or not, and a registry that ends in a complete
 #   line is only appended to. The review-record ledger keeps refusing a torn last line.
 # - Authority: registered contract registry-torn-line-r1, cards T1 and T2.
@@ -107,21 +107,49 @@ PY
 # directory that holds its name (directory), or the registry itself (registry). Any write, cut,
 # rename, link, removal or opening for rewrite of the registry is traced, through the interpreter's
 # own audit events, so a rewrite through a path a case did not think of still shows.
-# usage: shim.py <registry> <fragment-file> <trace-file> <registry-cli> <trace|fail-file|fail-directory|fail-registry> <cli args...>
+# A flush-<fails|unsupported>-<errno> mode makes F_FULLFSYNC raise that error, and gives a platform
+# without the flush one that does, so the case runs there too. After an unsupported flush fsync is
+# the strongest sync there is, so what was synced counts as durable.
+# A swap-<kind>-<n> mode acts as another user of the directory at the nth moment between the
+# fragment's copy getting its name and the registry being cut: each opening of that name, and each
+# sync or flush once it is done. The moments are traced; swap-none-0 only counts them. The kinds put
+# at the name a link to <home>/victim (symlink, hard-link), other bytes in a new file (other-file)
+# or in the same one (rewritten), nothing (removed), or a link to the copy itself, moved away (moved).
+# A die-linked mode kills the writer as soon as a file it wrote is linked to a second name.
+# usage: shim.py <registry> <fragment-file> <trace-file> <registry-cli> <mode> <cli args...>
+# modes: trace, fail-<file|directory|registry>, flush-<fails|unsupported>-<errno>, swap-<kind>-<n>, die-linked
 cat > "$SHIM" <<'PY'
 import errno, fcntl, os, pathlib, runpy, stat, sys
 ledger, fragment, trace_file, cli, mode = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]).read_bytes(), sys.argv[3], sys.argv[4], sys.argv[5]
-real_fsync, real_fcntl, real_ftruncate, real_write, real_pwrite = os.fsync, fcntl.fcntl, os.ftruncate, os.write, os.pwrite
+real_fsync, real_fcntl, real_ftruncate, real_write, real_pwrite, real_link = os.fsync, fcntl.fcntl, os.ftruncate, os.write, os.pwrite, os.link
 def identity(st): return st.st_dev, st.st_ino
 ledger_id, ledger_name = identity(ledger.stat()), os.path.realpath(ledger)
+if mode.startswith("flush-") and not hasattr(fcntl, "F_FULLFSYNC"): fcntl.F_FULLFSYNC = 51
 full_sync = getattr(fcntl, "F_FULLFSYNC", None)
-cached, durable, trace = {}, {}, []
+cached, durable, trace, own_opens = {}, {}, [], []
 def is_ledger(target):
     try: return identity(os.fstat(target)) == ledger_id if isinstance(target, int) else os.path.realpath(os.fsdecode(target)) == ledger_name
     except (OSError, TypeError, ValueError): return False
 def beside():  # identity -> bytes, and name -> identity, of every file beside the registry
+    own_opens.append(True)
     found = {e.name: (identity(e.stat()), e.read_bytes()) for e in ledger.parent.iterdir() if e.is_file()}
+    own_opens.pop()
     return {i: data for i, data in found.values()}, {name: i for name, (i, _) in found.items()}
+def moment():
+    saved = next((e for e in ledger.parent.iterdir() if "torn" in e.name and not e.name.startswith(".")), None)
+    if not mode.startswith("swap-") or saved is None or "cut registry" in trace or own_opens: return
+    kind, at = mode[len("swap-"):].rsplit("-", 1)
+    trace.append("moment")
+    if trace.count("moment") != int(at): return
+    trace.append("swap"); own_opens.append(True)
+    victim = ledger.parents[2] / "victim"
+    if kind == "rewritten": saved.chmod(0o644); saved.write_bytes(b"other bytes"); saved.chmod(0o444)
+    elif kind == "moved": saved.rename(victim.with_name("moved")); saved.symlink_to(victim.with_name("moved"))
+    else: saved.unlink()
+    if kind == "symlink": saved.symlink_to(victim)
+    elif kind == "hard-link": real_link(victim, saved)
+    elif kind == "other-file": saved.write_bytes(b"other bytes")
+    own_opens.pop()
 def fsync(fd):
     st = os.fstat(fd)
     kind = "directory" if stat.S_ISDIR(st.st_mode) else "registry" if identity(st) == ledger_id else "file"
@@ -131,11 +159,18 @@ def fsync(fd):
     if kind == "directory": cached["names"] = names
     elif identity(st) in contents: cached[identity(st)] = contents[identity(st)]
     trace.append(f"sync {'fragment' if kind == 'file' and fragment and cached.get(identity(st)) == fragment else kind}")
-    if full_sync is None: durable.update(cached)
+    if full_sync is None or mode.startswith("flush-unsupported-"): durable.update(cached)
+    moment()
 def full_fcntl(fd, command, *rest):
+    if command == full_sync and mode.startswith("flush-"):
+        trace.append("flush refused")
+        raise OSError(getattr(errno, mode.rsplit("-", 1)[1]), "injected flush failure")
     result = real_fcntl(fd, command, *rest)
-    if command == full_sync: durable.update(cached); trace.append("flush drive")
+    if command == full_sync: durable.update(cached); trace.append("flush drive"); moment()
     return result
+def link(*args, **kwargs):
+    real_link(*args, **kwargs)
+    if mode == "die-linked": os._exit(9)
 def ftruncate(fd, size):
     if is_ledger(fd) and not any("torn" in name and durable.get(i) == fragment for name, i in durable.get("names", {}).items()):
         raise SystemExit("the registry was cut before its fragment would survive a crash")
@@ -149,11 +184,12 @@ def pwrite(fd, data, offset):
 def audit(event, args):
     if event == "open" and is_ledger(args[0]) and isinstance(args[2], int) and (args[2] & os.O_TRUNC or (args[2] & os.O_ACCMODE != os.O_RDONLY and not args[2] & os.O_APPEND)):
         trace.append("open registry for rewrite")
+    elif event == "open" and isinstance(args[0], (str, bytes, os.PathLike)) and "torn" in (name := os.path.basename(os.fsdecode(args[0]))) and not name.startswith("."): moment()
     elif event == "os.truncate" and is_ledger(args[0]): trace.append("cut registry")
     elif event in ("os.rename", "os.link") and (is_ledger(args[0]) or is_ledger(args[1])): trace.append(f"{event[3:]} registry")
     elif event == "os.remove" and is_ledger(args[0]): trace.append("remove registry")
     elif event == "shutil.copyfile" and is_ledger(args[1]): trace.append("copy onto registry")
-os.fsync, fcntl.fcntl, os.ftruncate, os.write, os.pwrite = fsync, full_fcntl, ftruncate, write, pwrite
+os.fsync, fcntl.fcntl, os.ftruncate, os.write, os.pwrite, os.link = fsync, full_fcntl, ftruncate, write, pwrite, link
 sys.addaudithook(audit)
 sys.path.insert(0, os.path.dirname(cli)); sys.argv = [cli, *sys.argv[6:]]
 try: runpy.run_path(cli, run_name="__main__")
@@ -172,12 +208,26 @@ new_home() {
 
 reg() { FM_HOME="$HOME_DIR" python3 "$REG" "$@"; }
 
+# new_torn_home <name> <fresh|reused> <fragment-file>: a fresh home whose registry is torn, with no
+# saved copy yet or with the one an interrupted recovery left; the registry's bytes are in "before".
+new_torn_home() {
+  new_home "$1"
+  cat "$CLEAN" "$3" > "$LEDGER"
+  if [ "$2" = reused ]; then
+    reg settle --dod-id DOD-A >/dev/null || fail "$1: first recovery failed"
+    cat "$CLEAN" "$3" > "$LEDGER"
+  fi
+  cp "$LEDGER" "$HOME_DIR/before"
+}
+
 register() {  # <dod-id>
   reg register --dod-id "$1" --contract "$CONTRACT" --stage implementation --repo example/repo --json
 }
 
 # identity_of <path>: the file's device and inode, which a move or a rewrite into a new file changes.
 identity_of() { python3 -c 'import os,sys; st = os.stat(sys.argv[1]); print(f"{st.st_dev}:{st.st_ino}")' "$1"; }
+
+mode_of() { python3 -c 'import os,stat,sys; print(format(stat.S_IMODE(os.stat(sys.argv[1]).st_mode), "o"))' "$1"; }
 
 # run_shim <trace-file> <fragment-file> <mode> <cli args...>: the registry CLI under the sync shim.
 run_shim() {
@@ -227,8 +277,7 @@ expect_set_aside() {
   found=$(torn_files)
   [ -f "$found" ] || fail "$2: expected exactly one torn file beside the registry, got: ${found:-none}"
   cmp "$1" "$found" || fail "$2: torn file does not hold the fragment's exact bytes"
-  assert_equals 444 "$(python3 -c 'import os,stat,sys; print(format(stat.S_IMODE(os.stat(sys.argv[1]).st_mode), "o"))' "$found")" \
-    "$2: torn file mode is not 0444"
+  assert_equals 444 "$(mode_of "$found")" "$2: torn file mode is not 0444"
 }
 
 # expect_recoverable <fragment-file> <label>: after a refused write the fragment is still whole
@@ -247,7 +296,7 @@ assert data.endswith(fragment) or torn, "the fragment was cut from the registry 
 PY
 }
 
-# expect_refused <code> <message-part> <label> <command...>: the command fails and its own
+# expect_refused <code[|code]> <message-part> <label> <command...>: the command fails and its own
 # diagnostic carries that code and names that place, so an unrelated failure cannot pass.
 expect_refused() {
   local code=$1 part=$2 label=$3 out
@@ -256,7 +305,7 @@ expect_refused() {
   python3 - "$code" "$part" "$out" <<'PY' || fail "$label: expected the $code diagnostic naming '$part', got: $out"
 import json, sys
 code, part, refusal = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
-sys.exit(not (refusal["ok"] is False and refusal["code"] == code and part in refusal["message"]))
+sys.exit(not (refusal["ok"] is False and refusal["code"] in code.split("|") and part in refusal["message"]))
 PY
 }
 
@@ -313,9 +362,10 @@ test_writer_that_does_not_read_first_also_recovers() {
 }
 
 # A recovery can itself die after the fragment is set aside and before the registry is cut back,
-# which leaves the torn file in place and the registry still torn.
+# which leaves the torn file in place and the registry still torn. Dying the moment the fragment gets
+# its name also leaves whatever name it was written under.
 test_write_finishes_an_interrupted_recovery() {
-  local fragment name out saved id
+  local fragment name out saved id rc
   for fragment in "$FRAGMENTS"/*; do
     name=${fragment##*/}
     new_home "interrupted-$name"
@@ -331,6 +381,16 @@ test_write_finishes_an_interrupted_recovery() {
     expect_set_aside "$fragment" "interrupted $name"
     assert_equals "$id" "$(identity_of "$(torn_files)")" "$name: the saved fragment was replaced instead of reused"
   done
+  new_home interrupted-linked
+  fragment="$FRAGMENTS/nul-fill"
+  cat "$CLEAN" "$fragment" > "$LEDGER"
+  cp "$LEDGER" "$HOME_DIR/before"
+  rc=0; run_shim "$HOME_DIR/trace" "$fragment" die-linked settle --dod-id DOD-A >/dev/null 2>&1 || rc=$?
+  assert_equals 9 "$rc" "the recovery did not die right after naming the saved fragment"
+  cmp "$HOME_DIR/before" "$LEDGER" || fail "the recovery that died had already changed the registry"
+  out=$(register DOD-NEW 2>&1) || fail "register could not finish a recovery that died right after naming the saved fragment: $out"
+  expect_appended "$CLEAN" registered "died after naming"
+  expect_set_aside "$fragment" "died after naming"
   pass "register finishes a recovery that died after setting the fragment aside"
 }
 
@@ -467,6 +527,84 @@ test_a_failed_sync_stops_the_write_and_keeps_the_fragment() {
   pass "a failed sync of the fragment, its directory entry or the registry stops the write, appends nothing and keeps the fragment recoverable"
 }
 
+# fsync hands the bytes to the drive and the flush makes the drive keep them, so a failed flush is a
+# failed sync: the registry may not be cut on the strength of it.
+test_a_failed_drive_flush_stops_the_write_before_the_cut() {
+  local fragment="$FRAGMENTS/nul-fill" state error label out trace
+  for state in fresh reused; do
+    for error in EIO ENXIO ENOSPC; do
+      label="$state fragment, drive flush failing with $error"
+      new_torn_home "failed-flush-$state-$error" "$state" "$fragment"
+      trace="$HOME_DIR/trace"
+      expect_refused REGISTRY_UNAVAILABLE "injected flush failure" "$label" \
+        run_shim "$trace" "$fragment" "flush-fails-$error" settle --dod-id DOD-A --json
+      cmp "$HOME_DIR/before" "$LEDGER" || fail "$label: the registry changed although its fragment could not be made durable"
+      assert_equals "" "$(registry_events "$trace")" "$label: the failed write acted on the registry"
+      expect_recoverable "$fragment" "$label"
+      out=$(run_shim "$trace" "$fragment" trace settle --dod-id DOD-A --json 2>&1) || fail "$label, retry: $out"
+      assert_equals "$DURABLE_ORDER" "$(recovery_order "$trace")" "$label, retry: the retry did not keep the durable order"
+      expect_appended "$CLEAN" pr-settled "$label, retry"
+      expect_set_aside "$fragment" "$label, retry"
+    done
+  done
+  pass "a failed drive flush stops the write before the registry is cut, and the next write goes through the whole recovery"
+}
+
+# The shim still stops a cut that comes before the fragment and its name are synced.
+test_a_file_system_without_the_drive_flush_relies_on_fsync() {
+  local fragment="$FRAGMENTS/nul-fill" state error label out trace
+  for state in fresh reused; do
+    for error in ENOTSUP EOPNOTSUPP ENOTTY; do
+      label="$state fragment, drive flush refused with $error"
+      new_torn_home "no-flush-$state-$error" "$state" "$fragment"
+      trace="$HOME_DIR/trace"
+      out=$(run_shim "$trace" "$fragment" "flush-unsupported-$error" settle --dod-id DOD-A --json 2>&1) || fail "$label: $out"
+      grep -qx 'flush refused' "$trace" || fail "$label: the write never asked for the drive flush"
+      expect_appended "$CLEAN" pr-settled "$label"
+      expect_set_aside "$fragment" "$label"
+    done
+  done
+  pass "a file system without the drive flush falls back to fsync and the write still recovers the line"
+}
+
+# The registry lock does not cover the directory, so another user who can write there can put
+# something else at the saved fragment's name at any moment. Each kind is tried at every moment
+# between the copy getting its name and the cut: a link to the writer's own file must not change that
+# file, and the registry may lose the fragment only while the name still holds it. The victim has the
+# fragment's exact bytes, so only refusing the link itself, not comparing bytes, can tell it apart.
+test_write_refuses_when_the_saved_fragment_is_swapped_before_the_cut() {
+  local fragment="$FRAGMENTS/nul-fill" state kind at moments label out trace victim id
+  for state in fresh reused; do
+    new_torn_home "swap-$state-count" "$state" "$fragment"
+    out=$(run_shim "$HOME_DIR/trace" "$fragment" swap-none-0 settle --dod-id DOD-A --json 2>&1) || fail "$state fragment, counting moments: $out"
+    moments=$(grep -cx moment "$HOME_DIR/trace")
+    [ "$moments" -ge 3 ] || fail "$state fragment: expected at least an opening, a file sync and a directory sync before the cut, got $moments moments"
+    for kind in symlink hard-link other-file rewritten removed moved; do
+      for ((at = 1; at <= moments; at++)); do
+        label="$state fragment, $kind at moment $at of $moments"
+        new_torn_home "swap-$state-$kind-$at" "$state" "$fragment"
+        trace="$HOME_DIR/trace"
+        victim="$HOME_DIR/victim"
+        cp "$fragment" "$victim"
+        chmod 640 "$victim"
+        id=$(identity_of "$victim")
+        expect_refused "REGISTRY_UNAVAILABLE|FILE_UNREADABLE|FILE_NOT_FOUND" "$LEDGER" "$label" \
+          run_shim "$trace" "$fragment" "swap-$kind-$at" settle --dod-id DOD-A --json
+        grep -qx swap "$trace" || fail "$label: nothing was swapped"
+        cmp "$HOME_DIR/before" "$LEDGER" || fail "$label: the registry changed although its fragment was not at the saved name"
+        assert_equals "" "$(registry_events "$trace")" "$label: the refused write acted on the registry"
+        cmp "$fragment" "$victim" || fail "$label: the refused write changed the bytes of a file it was pointed at"
+        assert_equals "$id 640" "$(identity_of "$victim") $(mode_of "$victim")" "$label: the refused write changed a file it was pointed at"
+      done
+      find "$DOD_DIR" -name '*torn*' -exec rm -f {} +
+      reg settle --dod-id DOD-A >/dev/null || fail "$state fragment, $kind: the write still fails once the name is free again"
+      expect_appended "$CLEAN" pr-settled "$state fragment, $kind, name freed"
+      expect_set_aside "$fragment" "$state fragment, $kind, name freed"
+    done
+  done
+  pass "a write refuses, and changes neither the registry nor a file it is pointed at, when the saved fragment is swapped before the cut"
+}
+
 test_complete_invalid_line_still_stops_writes_and_is_never_moved() {
   local place tail label kind line
   for place in first middle last; do
@@ -571,6 +709,9 @@ torn_test_cases=(
   test_saved_fragment_differing_only_in_nul_bytes_is_not_the_fragment
   test_fragment_is_durable_before_the_registry_is_cut
   test_a_failed_sync_stops_the_write_and_keeps_the_fragment
+  test_a_failed_drive_flush_stops_the_write_before_the_cut
+  test_a_file_system_without_the_drive_flush_relies_on_fsync
+  test_write_refuses_when_the_saved_fragment_is_swapped_before_the_cut
   test_complete_invalid_line_still_stops_writes_and_is_never_moved
   test_registry_ending_in_a_complete_line_is_only_appended_to
   test_reads_skip_a_torn_last_line_and_change_nothing

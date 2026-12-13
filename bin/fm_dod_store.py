@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 from datetime import datetime, timezone
+import errno
 import fcntl
 import hashlib
 import json
@@ -76,8 +77,7 @@ def resolve_state_dir(home: Path | None = None) -> Path | None:
 def resolve_storage_paths(scope: str = "home", repo_root: str | None = None, registry_override: str | None = None, home: Path | str | None = None) -> tuple[Path, Path, Path]:
     data_ovr = os.environ.get("FM_DATA_OVERRIDE", "").strip()
     if scope == "repo":
-        if not repo_root or not (root := Path(repo_root).resolve()).is_dir():
-            raise RegistryError("INVALID_INPUT", f"--repo-root missing or nonexistent for --scope repo: {repo_root}", 2)
+        if not repo_root or not (root := Path(repo_root).resolve()).is_dir(): raise RegistryError("INVALID_INPUT", f"--repo-root missing or nonexistent for --scope repo: {repo_root}", 2)
         dod_dir, fixtures_dir = root / "docs" / "canon" / ".build-ledger" / "dod", root / "docs" / "canon" / ".build-ledger" / "regression-fixtures"
     else:
         fm_home = str(home) if home else os.environ.get("FM_HOME", "").strip()
@@ -146,11 +146,20 @@ def _set_aside_torn_tail(fd: int, registry_path: Path) -> None:
     _atomic_link_0444(torn := registry_path.parent / f"{registry_path.name}.torn-{hashlib.sha256(fragment).hexdigest()}", fragment, staging_path=None, allow_identical=True,
                       exists_code="REGISTRY_UNAVAILABLE", exists_msg=f"{torn} already holds other bytes; move it away before retrying",
                       staging_code="REGISTRY_UNAVAILABLE", io_code="REGISTRY_UNAVAILABLE", any_bytes=True)
-    try:  # the copy must be durable before the cut, including one reused from a recovery that died before syncing it
-        with open(torn, "rb") as saved: os.fchmod(saved.fileno(), 0o444); os.fsync(saved.fileno())
-        dfd = os.open(str(torn.parent), os.O_RDONLY); os.fsync(dfd); os.close(dfd)
-        with contextlib.suppress(AttributeError, OSError): fcntl.fcntl(fd, fcntl.F_FULLFSYNC)  # macOS only: fsync stops at the drive's cache
-        os.ftruncate(fd, keep); os.fsync(fd)
+    def check_saved() -> None:  # Lock 2 does not cover the directory: whoever can write there can put another file or link at this name
+        if not (stat.S_ISREG(os.fstat(sfd).st_mode) and os.pread(sfd, len(fragment) + 1, 0) == fragment and (st := os.fstat(sfd)).st_nlink == 1 and os.path.samestat(st, os.lstat(torn))):
+            raise OSError(f"{torn} is not a regular single-link file holding exactly that line; move it away before retrying")
+    try:
+        for left in [p for p in torn.parent.iterdir() if p.name.startswith(f".{torn.name}.") and p.name.endswith(".tmp")]: os.unlink(left)  # a recovery that died before unlinking its staging name left a second link; only Lock 2's holder stages here
+        with os.fdopen(os.open(torn, os.O_RDONLY | O_NOFOLLOW | O_NONBLOCK), "rb") as saved:
+            sfd = saved.fileno(); check_saved()
+            os.fchmod(sfd, 0o444); os.fsync(sfd)  # the copy must be durable before the cut, including one reused from a recovery that died before syncing it
+            dfd = os.open(str(torn.parent), os.O_RDONLY); os.fsync(dfd); os.close(dfd)
+            try: fcntl.fcntl(sfd, fcntl.F_FULLFSYNC)  # fsync stops at the drive's cache on macOS
+            except AttributeError: pass  # no such flush on this platform
+            except OSError as exc:
+                if exc.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOTTY): raise  # these three: this file system has no such flush, so fsync is all it offers
+            check_saved(); os.ftruncate(fd, keep); os.fsync(fd)
     except OSError as exc: raise RegistryError("REGISTRY_UNAVAILABLE", f"cannot set aside the torn last line of {registry_path}: {exc}", 1) from exc
 
 
@@ -250,8 +259,7 @@ def write_regression_fixture(fixtures_dir: Path, dest_name: str, raw_bytes: byte
 
 def verify_fixture_identity(fx_doc: dict, expected_dod_id: str = "", expected_contract_sha256: str = "", expected_surface_tree_sha: str = "",
                             expected_commit_sha: str = "", expected_verdict: str = "", expected_override_reason: str | None = None) -> None:
-    if not isinstance(fx_doc, dict) or fx_doc.get("schema_version") != FIXTURE_SCHEMA_VERSION:
-        raise RegistryError("FIXTURE_INVALID", "supplied --regression-fixture-path lacks fm-regression-fixture.v1 schema", 2)
+    if not isinstance(fx_doc, dict) or fx_doc.get("schema_version") != FIXTURE_SCHEMA_VERSION: raise RegistryError("FIXTURE_INVALID", "supplied --regression-fixture-path lacks fm-regression-fixture.v1 schema", 2)
     csec, isec, bsec = fx_doc.get("contract") or {}, fx_doc.get("input_state") or {}, fx_doc.get("bad_output") or {}
     for bad, msg in (
         (expected_dod_id and fx_doc.get("dod_id") != expected_dod_id, f"fixture dod_id '{fx_doc.get('dod_id')}' does not match '{expected_dod_id}'"),
@@ -416,9 +424,7 @@ def enforce_fixture_store_capacity(fixtures_dir: Path, limit_count: int | None =
 
 def enforce_repo_ledger_gitignore(repo_root: Path | None, ack_tracked_ledger: bool = False) -> None:
     if repo_root is None: raise RegistryError("INVALID_INPUT", "--repo-root is required when --scope repo", 2)
-    if not ack_tracked_ledger and subprocess.run(
-        ["git", "-C", str(repo_root), "check-ignore", "-q", "docs/canon/.build-ledger/regression-fixtures/probe.json"], capture_output=True, text=True, check=False,
-    ).returncode != 0:
+    if not ack_tracked_ledger and subprocess.run(["git", "-C", str(repo_root), "check-ignore", "-q", "docs/canon/.build-ledger/regression-fixtures/probe.json"], capture_output=True, text=True, check=False).returncode != 0:
         raise RegistryError("REPO_LEDGER_UNIGNORED", "docs/canon/.build-ledger/ is not ignored by git; add it to .gitignore or pass --ack-tracked-ledger", 1)
 
 
@@ -464,8 +470,7 @@ def register_contract(*, dod_id: str, contract_path: Path, raw_bytes: bytes, sta
         rows = read_all_rows(dfd)
         if any(r.get("event") == "registered" and r.get("dod_id") == dod_id for r in rows):
             raise RegistryError("DOD_ALREADY_REGISTERED", f"DOD-ID '{dod_id}' is already registered; mint a new -r<N> revision with --supersedes-dod-id {dod_id}", 2)
-        if supersedes_dod_id and not any(r.get("event") == "registered" and r.get("dod_id") == supersedes_dod_id for r in rows):
-            raise RegistryError("SUPERSEDED_DOD_NOT_FOUND", f"--supersedes-dod-id '{supersedes_dod_id}' is not registered", 2)
+        if supersedes_dod_id and not any(r.get("event") == "registered" and r.get("dod_id") == supersedes_dod_id for r in rows): raise RegistryError("SUPERSEDED_DOD_NOT_FOUND", f"--supersedes-dod-id '{supersedes_dod_id}' is not registered", 2)
         created = contract_path.resolve() != dest_path
         write_immutable_contract(dest_path, raw_bytes) if created else os.chmod(str(dest_path), 0o444)
         stored_path = str(dest_path)
@@ -502,8 +507,7 @@ def record_outcome(*, dod_id: str, verdict: str, repo: str, commit_sha: str, bas
                 surface_tree_sha=surface_tree_sha, reader_model=reader_model, author_families=author_families, isolated=isolated,
                 skill_receipt_sha256=skill_receipt_sha256, round_num=round_num, criteria_grades=criteria_grades, assumption_grades=assumption_grades,
                 failure_fingerprints=failure_fingerprints, pr_url=pr_url, v3_evidence_receipt_sha=v3_evidence_receipt_sha,
-                regression_fixture_path=regression_fixture_path, override_reason=override_reason, report_path=report_path,
-            )
+                regression_fixture_path=regression_fixture_path, override_reason=override_reason, report_path=report_path)
         except policy.PolicyError as exc: raise RegistryError(exc.code, str(exc), exc.exit_code) from exc
         if serialize_fixture or verdict == "FAIL" or bool(override_reason):
             if regression_fixture_path:
@@ -556,8 +560,7 @@ def verify_carryover(*, dod_id: str = "", contract_sha256: str = "", surface_tre
 
 def settle_entry(*, pr_url: str = "", dod_id: str = "", scope: str = "home", repo_root: str | None = None,
                  registry_override: str | None = None, home: Path | str | None = None, ack_tracked_ledger: bool = False) -> dict:
-    if not pr_url and not dod_id:
-        raise RegistryError("INVALID_INPUT", "supply --pr-url or --dod-id to settle", 2)
+    if not pr_url and not dod_id: raise RegistryError("INVALID_INPUT", "supply --pr-url or --dod-id to settle", 2)
     hdir, _, _, reg_path, _ = _prepare_store_ctx(scope, repo_root, registry_override, home, write_repo=True, ack_tracked_ledger=ack_tracked_ledger)
     with _acquire_custody_locks(hdir, reg_path, exclusive=True, create_registry=True, use_state_lock=(scope != "repo")) as (_, dfd):
         row = {"schema_version": SCHEMA_VERSION, "event": "pr-settled", "pr_url": pr_url, "dod_id": dod_id,
@@ -576,11 +579,8 @@ def record_unregistered_fail_fixture(home: Path, dod_id: str, contract_info: dic
 def record_override_transaction(home: Path, review_validator, pre_check_fn, build_row_fn, *, dod_id: str = "", max_fixtures: int | None = None,
                                 max_bytes: int | None = None, retention_days: int | None = None, staging_path: Path | None = None) -> dict:
     _, reg_path, fx_dir = resolve_storage_paths(scope="home", home=home)
-    with _acquire_custody_locks(
-        home, reg_path, exclusive=True, create_review_ledger=True,
-        create_registry=bool(dod_id or any(v is not None for v in (max_fixtures, max_bytes, retention_days))),
-        use_state_lock=True,
-    ) as (rfd, dfd):
+    with _acquire_custody_locks(home, reg_path, exclusive=True, create_review_ledger=True, use_state_lock=True,
+                                create_registry=bool(dod_id or any(v is not None for v in (max_fixtures, max_bytes, retention_days)))) as (rfd, dfd):
         review_rows, dod_rows = read_review_rows(rfd, validator=review_validator), read_all_rows(dfd)
         tx = pre_check_fn(review_rows, dod_rows, reg_path); fx_bytes, fx_path_str, fx_sha = tx.get("fixture_bytes"), "", ""
         if fx_bytes is not None:
