@@ -116,20 +116,66 @@ assert_contains "$reap_clean" "\"$lid_exp\"" "C07: clean+merged+expired+dead-own
 assert_absent "$slot_exp" "C07: reaped slot removed from disk"
 assert_absent "$REPO/.git/fm-slot-leases/$lid_exp.json" "C07: reaped WAL unlinked"
 
-# --- C07: Continuous fcntl.flock serialization proof ---
+# --- C07: Continuous fcntl.flock serialization proof (deterministic FIFO + LOCK_NB, zero sleep/wall-clock threshold) ---
 j_flk=$(FM_SLOT_FORCE_FALLBACK=1 FM_SLOT_FALLBACK_POOL="$FB_POOL" bash "$LEASE_CLI" lease --repo "$REPO" --json)
 lid_flk=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["lease_id"])' "$j_flk")
-PAUSE_MARK="$TMP_ROOT/holding-flock.mark"
-FM_TEST_SEAM=1 FM_SLOT_LEASE_TEST_CRASH_AT="pause_during_release_ms:1200" FM_SLOT_LEASE_TEST_PAUSE_MARKER="$PAUSE_MARK" \
+READY_FIFO="$TMP_ROOT/flock-ready.fifo"
+RESUME_FIFO="$TMP_ROOT/flock-resume.fifo"
+STATUS_LAUNCHED_FIFO="$TMP_ROOT/status-launched.fifo"
+STATUS_DONE_MARK="$TMP_ROOT/status-done.mark"
+mkfifo "$READY_FIFO" "$RESUME_FIFO" "$STATUS_LAUNCHED_FIFO"
+
+FM_TEST_SEAM=1 FM_SLOT_LEASE_TEST_CRASH_AT="pause_during_release_fifo" \
+  FM_SLOT_LEASE_TEST_READY_FIFO="$READY_FIFO" FM_SLOT_LEASE_TEST_RESUME_FIFO="$RESUME_FIFO" \
   FM_SLOT_FORCE_FALLBACK=1 FM_SLOT_FALLBACK_POOL="$FB_POOL" bash "$LEASE_CLI" release --repo "$REPO" --lease-id "$lid_flk" >/dev/null &
 BG_PID=$!
-for _ in 1 2 3 4 5 6 7 8 9 10; do [ -f "$PAUSE_MARK" ] && break; sleep 0.05; done
-t0=$(python3 -c 'import time; print(time.monotonic())')
-FM_SLOT_FORCE_FALLBACK=1 FM_SLOT_FALLBACK_POOL="$FB_POOL" bash "$LEASE_CLI" status --repo "$REPO" >/dev/null
-t1=$(python3 -c 'import time; print(time.monotonic())')
+
+# Block deterministically until release confirms it holds fcntl.flock(LOCK_EX)
+read -r ready_tok < "$READY_FIFO"
+assert_equals "holding_flock" "$ready_tok" "C07: release signaled FIFO inside fcntl.flock(LOCK_EX)"
+
+# Non-blocking OS flock probe proves .leases.lock is actively locked by BG_PID
+lock_held=$(python3 - "$REPO/.git/fm-slot-leases/.leases.lock" <<'PY'
+import errno, fcntl, os, sys
+fd = os.open(sys.argv[1], os.O_RDWR)
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    print("0")
+except OSError as exc:
+    print("1" if exc.errno in (errno.EAGAIN, errno.EACCES) else f"err:{exc.errno}")
+finally:
+    os.close(fd)
+PY
+)
+assert_equals "1" "$lock_held" "C07: non-blocking LOCK_NB confirms continuous fcntl.flock(LOCK_EX) is held"
+
+# Launch concurrent status and verify it cannot complete while release holds the lock
+(
+  printf 'started\n' > "$STATUS_LAUNCHED_FIFO"
+  FM_SLOT_FORCE_FALLBACK=1 FM_SLOT_FALLBACK_POOL="$FB_POOL" bash "$LEASE_CLI" status --repo "$REPO" >/dev/null && \
+    touch "$STATUS_DONE_MARK"
+) &
+STATUS_PID=$!
+read -r _ < "$STATUS_LAUNCHED_FIFO"
+# Spin on process table until status python child is live (bounded iteration, zero fixed sleep assertion)
+python3 - "$STATUS_PID" "$STATUS_DONE_MARK" <<'PY'
+import os, subprocess, sys
+spid, done_mark = sys.argv[1], sys.argv[2]
+for _ in range(200):
+    p = subprocess.run(["ps", "-o", "pid=,ppid=,comm="], capture_output=True, text=True, check=False)
+    if any(parts[1] == spid for line in p.stdout.splitlines() if len(parts := line.split()) >= 3):
+        break
+assert not os.path.exists(done_mark), "status completed while release still held LOCK_EX!"
+PY
+assert_absent "$STATUS_DONE_MARK" "C07: concurrent status remains blocked while release holds fcntl.flock(LOCK_EX)"
+
+# Unblock release via RESUME_FIFO and verify both complete cleanly
+printf 'resume\n' > "$RESUME_FIFO"
 wait "$BG_PID"
-waited_ok=$(python3 -c "import sys; print('1' if (float('$t1') - float('$t0')) >= 0.4 else '0')")
-assert_equals "1" "$waited_ok" "C07: concurrent status waited on continuous fcntl.flock(LOCK_EX)"
+assert_equals "0" "$?" "C07: paused release completed exit 0"
+wait "$STATUS_PID"
+assert_equals "0" "$?" "C07: concurrent status completed exit 0 after flock release"
+assert_present "$STATUS_DONE_MARK" "C07: concurrent status finished after release dropped fcntl.flock(LOCK_EX)"
 
 # --- C08 & D9: Crash recovery (creating post-add, two-stage releasing post-remove, branch -d safety, fake Treehouse & unmount preservation, unknown provenance) ---
 # 1) Crash after fallback add while WAL is still status="creating" + dead creator PID -> reconciled cleanly!
@@ -242,5 +288,85 @@ assert_contains "$reap_mnt" "\"$lid_th\"" "C08: remounted treehouse lease reaps 
 assert_contains "$reap_mnt" "foreign-agent" "C08: unmatched foreign treehouse holder preserved"
 assert_contains "$reap_mnt" "unknown_provenance_preserved" "C08: unknown provenance reported"
 assert_present "$UNREC_DIR" "C08: unrecorded fallback directory still untouched"
+
+# 4) Interrupted Treehouse release at release_stage="branch_delete" followed by unmounted sentinel MUST preserve WAL & branch!
+j_th_stg=$(FM_TREEHOUSE_BIN="$FAKE_TH_OK" FM_POOL_ROOT="$FAKE_TH_POOL" bash "$LEASE_CLI" lease --repo "$REPO" --owner-pid "$DEAD_PID" --json)
+assert_equals "0" "$?" "C08: treehouse lease for interrupted branch_delete stage test succeeds"
+lid_th_stg=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["lease_id"])' "$j_th_stg")
+br_th_stg=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["branch"])' "$j_th_stg")
+FM_TEST_SEAM=1 FM_SLOT_LEASE_TEST_CRASH_AT="releasing_post_remove" \
+  FM_TREEHOUSE_BIN="$FAKE_TH_OK" FM_POOL_ROOT="$FAKE_TH_POOL" bash "$LEASE_CLI" release --repo "$REPO" --lease-id "$lid_th_stg" >/dev/null 2>&1
+assert_equals "99" "$?" "C08: simulated crash at treehouse releasing_post_remove exited 99"
+rmdir "$FAKE_TH_POOL/.treehouse"
+reap_stg_off=$(FM_TREEHOUSE_BIN="$FAKE_TH_OK" FM_POOL_ROOT="$FAKE_TH_POOL" FM_SLOT_FALLBACK_POOL="$FB_POOL" bash "$LEASE_CLI" reap --repo "$REPO" --json)
+assert_contains "$reap_stg_off" "sentinel_unmounted_preserved" "C08/D9: unmounted sentinel preserves interrupted branch_delete Treehouse WAL"
+assert_present "$REPO/.git/fm-slot-leases/$lid_th_stg.json" "C08/D9: interrupted branch_delete WAL preserved while sentinel unmounted"
+git -C "$REPO" show-ref --verify --quiet "refs/heads/$br_th_stg"
+assert_equals "0" "$?" "C08/D9: branch preserved while Treehouse sentinel is unmounted at branch_delete stage"
+mkdir -p "$FAKE_TH_POOL/.treehouse"
+reap_stg_on=$(FM_TREEHOUSE_BIN="$FAKE_TH_OK" FM_POOL_ROOT="$FAKE_TH_POOL" FM_SLOT_FALLBACK_POOL="$FB_POOL" bash "$LEASE_CLI" reap --repo "$REPO" --json)
+assert_contains "$reap_stg_on" "\"$lid_th_stg\"" "C08: remounted interrupted branch_delete Treehouse WAL completes cleanly"
+assert_absent "$REPO/.git/fm-slot-leases/$lid_th_stg.json" "C08: interrupted branch_delete WAL unlinked after remount"
+
+# 5) Nonzero treehouse get AFTER creating partial side effects reconciles/preserves WAL custody instead of blindly erasing WAL!
+FAKE_TH_PARTIAL="$TMP_ROOT/fake-th-partial"
+cat > "$FAKE_TH_PARTIAL" <<EOF
+#!/usr/bin/env python3
+import json, os, subprocess, sys
+from pathlib import Path
+args = sys.argv[1:]
+st_file = Path("$TH_STATE_JSON")
+if "--help" in args:
+    print("--json --if-lease-holder --if-lease-id --if-clean")
+    sys.exit(0)
+if args[0] == "status":
+    if os.environ.get("FAKE_STATUS_FAIL") == "1":
+        sys.exit(2)
+    print(st_file.read_text())
+    sys.exit(0)
+if args[0] == "get":
+    holder = args[args.index("--lease-holder") + 1]
+    br = args[args.index("-b") + 1]
+    base = args[args.index("--base") + 1]
+    slot = Path("$FAKE_TH_POOL") / ("partial-" + br.split("-")[-1])
+    subprocess.run(["git", "worktree", "add", "-q", "-b", br, str(slot), base], check=True)
+    if os.environ.get("FAKE_DIRTY_PARTIAL") == "1":
+        (slot / "dirty.txt").write_text("unclean partial side effect\n")
+    rows = json.loads(st_file.read_text())
+    rows.append({"path": str(slot), "lease_holder": holder, "lease_id": "th-part"})
+    st_file.write_text(json.dumps(rows))
+    sys.stderr.write("simulated partial failure after side effects\n")
+    sys.exit(1)
+if args[0] == "return":
+    slot = os.path.realpath(args[1])
+    subprocess.run(["git", "worktree", "remove", slot], check=True)
+    rows = [r for r in json.loads(st_file.read_text()) if os.path.realpath(r["path"]) != slot]
+    st_file.write_text(json.dumps(rows))
+    sys.exit(0)
+EOF
+chmod 0755 "$FAKE_TH_PARTIAL"
+
+# 5a) Dirty partial side effect + nonzero get -> WAL MUST remain on disk (never erased) so custody is preserved!
+before_wals=$(find "$REPO/.git/fm-slot-leases" -maxdepth 1 -name '*.json' | wc -l | tr -d ' ')
+FAKE_DIRTY_PARTIAL=1 FM_TREEHOUSE_BIN="$FAKE_TH_PARTIAL" FM_POOL_ROOT="$FAKE_TH_POOL" \
+  bash "$LEASE_CLI" lease --repo "$REPO" --owner-pid "$DEAD_PID" >/dev/null 2>&1
+assert_equals "1" "$?" "C08/D9: nonzero treehouse get with dirty partial side effect exits 1"
+after_wals=$(find "$REPO/.git/fm-slot-leases" -maxdepth 1 -name '*.json' | wc -l | tr -d ' ')
+assert_not_equals "$before_wals" "$after_wals" "C08/D9: WAL custody preserved on disk when nonzero get left dirty partial slot"
+dirty_wal=$(find "$REPO/.git/fm-slot-leases" -maxdepth 1 -name '*.json' | head -n 1)
+dirty_holder=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["holder"])' "$dirty_wal")
+dirty_slot=$(python3 -c 'import json,sys; rows=json.load(open(sys.argv[1])); print([r["path"] for r in rows if r["lease_holder"]==sys.argv[2]][0])' "$TH_STATE_JSON" "$dirty_holder")
+rm -f "$dirty_slot/dirty.txt"
+reap_part=$(FM_TREEHOUSE_BIN="$FAKE_TH_PARTIAL" FM_POOL_ROOT="$FAKE_TH_POOL" FM_SLOT_FALLBACK_POOL="$FB_POOL" bash "$LEASE_CLI" reap --repo "$REPO" --json)
+assert_equals "0" "$?" "C08: reap on cleaned partial slot exits 0"
+assert_contains "$reap_part" "${dirty_holder#fm-slot-}" "C08: reap output records retired partial lease id"
+assert_absent "$dirty_wal" "C08: once partial slot is clean, reap retires slot, branch, and WAL safely"
+
+# 5b) Clean partial side effect + nonzero get -> reconciled immediately without stranding slot or branch!
+FM_TREEHOUSE_BIN="$FAKE_TH_PARTIAL" FM_POOL_ROOT="$FAKE_TH_POOL" \
+  bash "$LEASE_CLI" lease --repo "$REPO" --branch "repair/clean-partial-test" --owner-pid "$DEAD_PID" >/dev/null 2>&1
+assert_equals "1" "$?" "C08: nonzero treehouse get with clean partial side effect exits 1"
+git -C "$REPO" show-ref --verify --quiet "refs/heads/repair/clean-partial-test"
+assert_not_equals "0" "$?" "C08: clean partial branch retired automatically on failed get"
 
 pass "fm-slot-lease"

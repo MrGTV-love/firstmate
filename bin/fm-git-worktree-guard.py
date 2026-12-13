@@ -360,7 +360,7 @@ def resolve_alias_and_dispatch(
                 [real_git, *fwd_opts, "config", "--get", f"alias.{subcmd}"],
                 capture_output=True,
                 text=True,
-                cwd=str(effective_cwd) if effective_cwd.is_dir() else None,
+                cwd=str(start_cwd) if start_cwd.is_dir() else None,
                 env=env,
                 check=False,
                 # measured: value=5 date=2026-12-12 host=Mac-Studio.local margin=192x (local git config --get measured 0.0260s)
@@ -768,7 +768,7 @@ def check_hook_bypass(
                 _refuse(f"disabling git hook ({key}={val!r}) is forbidden on git {subcmd}")
 
 
-def _discover_required_sentinels(real_git: str, fwd_opts: list[str], effective_cwd: Path, stripped_path: str) -> list[str]:
+def _discover_required_sentinels(real_git: str, fwd_opts: list[str], start_cwd: Path, stripped_path: str) -> list[str]:
     sentinels: list[str] = []
     env_sent = os.environ.get("FM_TREEHOUSE_SENTINEL", "").strip()
     if env_sent:
@@ -781,7 +781,7 @@ def _discover_required_sentinels(real_git: str, fwd_opts: list[str], effective_c
             [real_git, *fwd_opts, "rev-parse", "--path-format=absolute", "--git-common-dir"],
             capture_output=True,
             text=True,
-            cwd=str(effective_cwd) if effective_cwd.is_dir() else None,
+            cwd=str(start_cwd) if start_cwd.is_dir() else None,
             env=env,
             check=False,
             # measured: value=5 date=2026-12-12 host=Mac-Studio.local margin=306x (local git rev-parse --git-common-dir measured 0.0163s)
@@ -823,7 +823,7 @@ def _discover_required_sentinels(real_git: str, fwd_opts: list[str], effective_c
 def check_worktree_prune_sentinel(
     real_git: str,
     fwd_opts: list[str],
-    effective_cwd: Path,
+    start_cwd: Path,
     stripped_path: str,
     subcmd: str,
     sub_args: list[str],
@@ -834,13 +834,19 @@ def check_worktree_prune_sentinel(
     if not is_prune and not is_gc:
         return []
 
-    sentinels = _discover_required_sentinels(real_git, fwd_opts, effective_cwd, stripped_path)
+    sentinels = _discover_required_sentinels(real_git, fwd_opts, start_cwd, stripped_path)
     missing = [s for s in sentinels if not os.path.exists(s)]
     if not missing:
         return []
 
     if is_prune:
         _refuse(f"git worktree prune blocked while Treehouse mount sentinel is absent: {missing[0]}")
+    raw_cnt = os.environ.get("GIT_CONFIG_COUNT", "").strip()
+    if raw_cnt.isdigit():
+        cnt = int(raw_cnt)
+        os.environ[f"GIT_CONFIG_KEY_{cnt}"] = "gc.worktreePruneExpire"
+        os.environ[f"GIT_CONFIG_VALUE_{cnt}"] = "never"
+        os.environ["GIT_CONFIG_COUNT"] = str(cnt + 1)
     return ["-c", "gc.worktreePruneExpire=never"]
 
 
@@ -868,10 +874,10 @@ def main(cli_argv: list[str] | None = None) -> int:
 
     check_hook_bypass(subcmd, sub_args, inline_configs, effective_cwd)
     injected_opts = check_worktree_prune_sentinel(
-        real_git, fwd_opts, effective_cwd, stripped_path, subcmd, sub_args
+        real_git, fwd_opts, start_cwd, stripped_path, subcmd, sub_args
     )
 
-    exec_argv = [real_git, *injected_opts, *global_opts, subcmd, *sub_args]
+    exec_argv = [real_git, *global_opts, *injected_opts, subcmd, *sub_args]
     os.execv(real_git, exec_argv)
     return 0
 

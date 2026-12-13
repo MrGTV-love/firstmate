@@ -224,6 +224,16 @@ def _maybe_test_seam_hook(stage: str) -> None:
     hook = os.environ.get("FM_SLOT_LEASE_TEST_CRASH_AT", "").strip()
     if hook == stage:
         os._exit(99)
+    if stage == "pause_during_release" and hook == "pause_during_release_fifo":
+        ready_fifo = os.environ.get("FM_SLOT_LEASE_TEST_READY_FIFO", "").strip()
+        resume_fifo = os.environ.get("FM_SLOT_LEASE_TEST_RESUME_FIFO", "").strip()
+        if ready_fifo:
+            with open(ready_fifo, "w", encoding="utf-8") as rf:
+                rf.write("holding_flock\n")
+        if resume_fifo:
+            with open(resume_fifo, "r", encoding="utf-8") as wf:
+                wf.readline()
+        return
     if stage == "pause_during_release" and hook.startswith("pause_during_release_ms:"):
         ms = int(hook.split(":", 1)[1])
         marker = os.environ.get("FM_SLOT_LEASE_TEST_PAUSE_MARKER", "").strip()
@@ -419,20 +429,22 @@ def _retire_worktree_and_branch(
         _write_wal_atomic(wal_dir, lease_id, rec)
         stage = "worktree_remove"
 
+    th_items: list[dict[str, object]] = []
+    pool_root = Path(str(rec.get("pool_root") or DEFAULT_PRIMARY_POOL))
+    if pool_kind == "treehouse":
+        sentinel = Path(str(rec.get("sentinel") or ""))
+        if not sentinel.is_dir():
+            return False, "sentinel_unmounted_preserved"
+        ok_st, th_items, st_err = _query_treehouse_status(primary_repo, pool_root)
+        if not ok_st:
+            return False, st_err
+
     if stage == "worktree_remove":
         if pool_kind == "treehouse":
-            sentinel = Path(str(rec.get("sentinel") or ""))
-            pool_root = Path(str(rec.get("pool_root") or DEFAULT_PRIMARY_POOL))
-            if not sentinel.is_dir():
-                return False, "sentinel_unmounted_preserved"
-            ok_st, items, st_err = _query_treehouse_status(primary_repo, pool_root)
-            if not ok_st:
-                return False, st_err
-
             slot_real = os.path.realpath(slot_str) if slot_str else ""
             matched: tuple[str, str, str] | None = None
             reassigned = False
-            for item in items:
+            for item in th_items:
                 if not isinstance(item, dict):
                     continue
                 ip, ih, ilid = _entry_fields(item)
@@ -581,7 +593,7 @@ def _do_lease(args: argparse.Namespace, primary_repo: Path, common_dir: Path, wa
             timeout=120,
         )
         if th_proc.returncode != 0:
-            _unlink_wal_fsync(wal_dir, lease_id)
+            _retire_worktree_and_branch(primary_repo, wal_dir, rec)
             _die(f"treehouse get --lease failed (rc={th_proc.returncode}): {th_proc.stderr.strip()}")
         try:
             th_json = json.loads(th_proc.stdout.strip())
@@ -634,7 +646,7 @@ def _do_lease(args: argparse.Namespace, primary_repo: Path, common_dir: Path, wa
             timeout=120,
         )
         if add_proc.returncode != 0:
-            _unlink_wal_fsync(wal_dir, lease_id)
+            _retire_worktree_and_branch(primary_repo, wal_dir, rec)
             _die(f"fallback git worktree add failed: {add_proc.stderr.strip()}")
         _maybe_test_seam_hook("creating_post_add")
         rec = {**rec, "status": "active", "slot_path": str(os.path.realpath(str(slot_path))), "updated_at": _iso_now()}

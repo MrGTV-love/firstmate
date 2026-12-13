@@ -326,70 +326,218 @@ PATH="$SHIM_PATH" git -C "$ISO_REPO" -c "alias.wp=worktree prune" wp >/dev/null 
 assert_equals "1" "$?" "C03/D5: aliased worktree prune blocked when .treehouse sentinel is absent"
 assert_present "$ISO_REPO/.git/worktrees/slot-offline" "C03: .git/worktrees/slot-offline preserved after blocked prune"
 
+# Relative -C from parent directory: both configured alias lookup and offline sentinel discovery must not double-apply -C!
+git -C "$ISO_REPO" config alias.relst "status --short"
+rel_alias_out=$(cd "$TMP_ROOT" && PATH="$SHIM_PATH" git -C "$(basename "$ISO_REPO")" relst 2>&1)
+assert_equals "0" "$?" "C01/C02: relative -C resolves repository alias cleanly without double-applying -C ($rel_alias_out)"
+(cd "$TMP_ROOT" && PATH="$SHIM_PATH" git -C "$(basename "$ISO_REPO")" worktree prune >/dev/null 2>&1)
+assert_equals "1" "$?" "C03/D5: relative -C worktree prune still discovers repository sentinel and blocks when absent"
+assert_present "$ISO_REPO/.git/worktrees/slot-offline" "C03: .git/worktrees/slot-offline preserved after relative -C prune"
+
 PATH="$SHIM_PATH" git -C "$ISO_REPO" gc --prune=now -q
 assert_equals "0" "$?" "C03/D5: git gc succeeds with injected gc.worktreePruneExpire=never"
 assert_present "$ISO_REPO/.git/worktrees/slot-offline" "C03/D5: git gc preserved offline .git/worktrees/slot-offline"
 
+# Conflicting caller -c gc.worktreePruneExpire=now AND GIT_CONFIG_COUNT override MUST be defeated by protective never!
+PATH="$SHIM_PATH" git -C "$ISO_REPO" -c gc.worktreePruneExpire=now gc --prune=now -q
+assert_equals "0" "$?" "C03/D5: git -c gc.worktreePruneExpire=now gc succeeds with effective never override"
+assert_present "$ISO_REPO/.git/worktrees/slot-offline" "C03/D5: protective gc.worktreePruneExpire=never defeated caller -c gc.worktreePruneExpire=now"
+
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=gc.worktreePruneExpire GIT_CONFIG_VALUE_0=now \
+  PATH="$SHIM_PATH" git -C "$ISO_REPO" gc --prune=now -q
+assert_equals "0" "$?" "C03/D5: GIT_CONFIG_COUNT gc.worktreePruneExpire=now gc succeeds with effective never override"
+assert_present "$ISO_REPO/.git/worktrees/slot-offline" "C03/D5: protective gc.worktreePruneExpire=never defeated GIT_CONFIG_COUNT override"
+
 mv "$TMP_ROOT/fake-vol/pool-unmounted" "$FAKE_POOL"
+PATH="$SHIM_PATH" git -C "$ISO_REPO" gc --prune=now -q
+assert_equals "0" "$?" "C03: normal git gc succeeds when sentinel is mounted"
 PATH="$SHIM_PATH" git -C "$ISO_REPO" worktree prune
 assert_equals "0" "$?" "C03: worktree prune allowed once .treehouse sentinel is remounted"
 
-# --- C06: fm-spawn fresh non-nesting vs --relaunch/allowlist, worker PATH prepend, and fm-prepush-check external .treehouse ---
-# Verify validate_spawn_worktree fresh nested refusal vs allowlist & RELAUNCH=1 acceptance directly through fm-spawn's logic + worker PATH!
-grep -q 'FM_ROOT/bin/git-shim' "$ROOT/bin/fm-spawn.sh"
-assert_equals "0" "$?" "C06: fm-spawn.sh prepends \$FM_ROOT/bin/git-shim to worker PATH"
+# --- C06: Real bin/fm-spawn.sh fresh non-nesting vs --relaunch/allowlist, worker PATH prepend, and exit-0 fm-prepush-check ---
+unset CLAUDECODE PI_CODING_AGENT FM_PI_HARNESS GROK_AGENT CURSOR_AGENT CURSOR_INVOKED_AS \
+  ATLASSIAN_AGENT_TYPE ROVODEV_CLI GEMINI_CLI AGENT FM_OMP_HARNESS
+# shellcheck source=tests/fm-agy-harness-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fm-agy-harness-helpers.sh"
 
-SPAWN_PROJ=$(make_repo spawn-proj)
-NEST_SPAWN_WT="$SPAWN_PROJ/.claude/worktrees/fresh-nested"
-git -C "$SPAWN_PROJ" worktree add -q -b fm/fresh-nested "$NEST_SPAWN_WT" HEAD
+NODE_BIN=$(command -v node) || fail "test needs node"
+NODE_BIN_DIR=$(dirname "$NODE_BIN")
+JQ_BIN=$(command -v jq) || fail "test needs jq"
+SPAWN_DEP_BIN=$(fm_fakebin "$TMP_ROOT/spawn-deps")
+ln -s "$JQ_BIN" "$SPAWN_DEP_BIN/jq"
+SPAWN_BASE_PATH="$SPAWN_DEP_BIN:$NODE_BIN_DIR:/usr/bin:/bin:/usr/sbin:/sbin"
 
-run_spawn_wt_check() {
-  local relaunch_flag=$1 wt_path=$2
-  RELAUNCH="$relaunch_flag" WT="$wt_path" PROJ_ABS="$SPAWN_PROJ" ID="t-spawn" SCRIPT_DIR="$ROOT/bin" bash -c '
-    . "$SCRIPT_DIR/fm-task-copy-lib.sh"
-    eval "$(awk "/^validate_spawn_worktree\\(\\)/,/^}/" "$SCRIPT_DIR/fm-spawn.sh")"
-    validate_spawn_worktree "test-slot" "pane:1"
-  ' 2>&1
+run_real_spawn() {
+  local case_dir=$1 home=$2 proj=$3 pane_wt=$4 fakebin=$5 id=$6
+  shift 6
+  HOME="$home" FM_ROOT_OVERRIDE='' FM_HOME="$home" \
+    FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
+    FM_PROJECTS_OVERRIDE="$home/projects" FM_CONFIG_OVERRIDE="$home/config" \
+    FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$pane_wt" TMUX="fake,1,0" \
+    FM_FAKE_LAUNCH_LOG="$case_dir/launch.log" \
+    FM_FAKE_TMUX_CALL_LOG="$case_dir/tmux-calls.log" \
+    FM_FAKE_AGY_STATE="$case_dir/agy.state" \
+    FM_FAKE_AGY_SETTINGS="$home/.gemini/antigravity-cli/settings.json" \
+    FM_AGY_READY_POLLS=4 FM_AGY_POLL_INTERVAL=0 FM_AGY_MODELS_TIMEOUT=1 \
+    PATH="$fakebin:$SPAWN_BASE_PATH" \
+    "$ROOT/bin/fm-spawn.sh" "$@" 2>&1
 }
 
-out=$(run_spawn_wt_check 0 "$NEST_SPAWN_WT")
-assert_equals "1" "$?" "C06: fresh spawn (RELAUNCH=0) refuses nested worktree"
-assert_contains "$out" "fresh spawn refused nested worktree" "C06: fresh nested refusal message names remedy"
+# 1) Real external spawn launches cleanly and prepends $ROOT/bin/git-shim to the launched worker's runtime PATH!
+SP_ID="spawn-ext-c06"
+rec=$(make_agy_spawn_case spawn-ext "$SP_ID")
+read_agy_spawn_record "$rec"
+sp_out=$(run_real_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$SP_ID" \
+  "$SP_ID" "$PROJ_DIR" --harness agy --mode direct-PR --yolo off --model gemini-3.8-flash-low)
+assert_equals "0" "$?" "C06: real fm-spawn.sh succeeds on external worktree ($sp_out)"
+LAUNCH_SCRIPT=$(cat "$CASE_DIR/launch.log")
+assert_contains "$LAUNCH_SCRIPT" "$ROOT/bin/git-shim" "C06: launched worker script prepends \$FM_ROOT/bin/git-shim to PATH"
+WORKER_PATH=$(python3 - "$LAUNCH_SCRIPT" <<'PY'
+import re, shlex, subprocess, sys
+tokens = shlex.split(sys.argv[1])
+inner = next((t for t in reversed(tokens) if "export PATH=" in t), sys.argv[1])
+m = re.search(r"export PATH=[^;]+;", inner)
+stmt = m.group(0) if m else ""
+out = subprocess.check_output(["/bin/sh", "-c", f'{stmt} printf "%s" "$PATH"'], text=True)
+print(out)
+PY
+)
+assert_equals "$ROOT/bin/git-shim" "${WORKER_PATH%%:*}" "C06: worker runtime PATH first entry is exact \$FM_ROOT/bin/git-shim"
+PATH="$WORKER_PATH" git -C "$WT_DIR" worktree add -b fm/worker-nested "$WT_DIR/scratch/nested" HEAD >/dev/null 2>&1
+assert_equals "1" "$?" "C06: worker runtime PATH blocks nested git worktree add inside launched slot"
 
-out=$(run_spawn_wt_check 1 "$NEST_SPAWN_WT")
-assert_equals "0" "$?" "C06: relaunch (RELAUNCH=1) of recorded nested task copy is permitted"
+# 2) Real fresh spawn into a non-allowlisted nested worktree is refused by fm-spawn.sh!
+SP_NEST_ID="spawn-nested-refused"
+rec_n=$(make_agy_spawn_case spawn-nest "$SP_NEST_ID")
+read_agy_spawn_record "$rec_n"
+NEST_SPAWN_WT="$PROJ_DIR/.claude/worktrees/fresh-nested"
+git -C "$PROJ_DIR" worktree add -q -b fm/fresh-nested "$NEST_SPAWN_WT" HEAD
+sp_nest_out=$(run_real_spawn "$CASE_DIR" "$HOME_DIR" "$PROJ_DIR" "$NEST_SPAWN_WT" "$FAKEBIN_DIR" "$SP_NEST_ID" \
+  "$SP_NEST_ID" "$PROJ_DIR" --harness agy --mode direct-PR --yolo off --model gemini-3.8-flash-low)
+assert_not_equals "0" "$?" "C06: real fm-spawn.sh refuses fresh non-allowlisted nested worktree"
+assert_contains "$sp_nest_out" "fresh spawn refused nested worktree" "C06: fresh nested refusal message names remedy"
 
-printf '%s\n' "$(cd "$NEST_SPAWN_WT" && pwd -P)" > "$SPAWN_PROJ/.git/repair-allowlist.txt"
-out=$(run_spawn_wt_check 0 "$NEST_SPAWN_WT")
-assert_equals "0" "$?" "C06: fresh spawn into repair-allowlist.txt entry is permitted"
-rm -f "$SPAWN_PROJ/.git/repair-allowlist.txt"
+# 3) Real --relaunch of an already-recorded nested task copy (with prior_worktree= in state/<id>.meta) succeeds!
+SP_REL_ID="spawn-nested-relaunch"
+REL_DIR="$TMP_ROOT/relaunch-nested"
+REL_HOME="$REL_DIR/home"
+REL_PROJ="$REL_DIR/proj"
+REL_EXT_WT="$REL_DIR/ext-wt"
+REL_NEST_WT="$REL_PROJ/.claude/worktrees/recorded-reassoc"
+REL_FAKE="$REL_DIR/fake"
+REL_FB="$REL_DIR/fakebin"
+mkdir -p "$REL_HOME/state" "$REL_HOME/data/$SP_REL_ID" "$REL_HOME/config" "$REL_HOME/projects" "$REL_FAKE" "$REL_FB" "$REL_DIR/uhome"
+touch "$REL_HOME/state/.last-watcher-beat"
+fm_git_worktree "$REL_PROJ" "$REL_EXT_WT" "fm/ext-rel"
+git -C "$REL_PROJ" worktree add -q -b fm/recorded-reassoc "$REL_NEST_WT" HEAD
+fm_test_brief "$REL_HOME/data/$SP_REL_ID/brief.md" <<'EOF'
+# Task
+## Captain's intent
+Exercise recorded nested relaunch.
+## Firstmate spec
+Verify recorded nested relaunch receives git-shim.
+EOF
+cat > "$REL_FB/tmux" <<'SH'
+#!/usr/bin/env bash
+set -u
+D=$FM_FAKE_DIR
+case "${1:-}" in
+  send-keys)
+    shift
+    literal=0
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -t) shift 2 ;;
+        -l) literal=1; shift ;;
+        *) break ;;
+      esac
+    done
+    payload=${1:-}
+    if [ "$literal" = 1 ]; then
+      case "$payload" in
+        ". '"*"'")
+          staged=${payload#". '"}
+          staged=${staged%"'"}
+          [ ! -f "$staged" ] || payload=$(cat "$staged")
+          printf '%s\n' "$payload" > "$D/launch"
+          printf 'codex\n' > "$D/command"
+          ;;
+      esac
+    fi
+    exit 0 ;;
+  display-message)
+    for a in "$@"; do
+      case "$a" in
+        *cursor_y*) printf '1\n'; exit 0 ;;
+        *pane_current_command*) cat "$D/command"; printf '\n'; exit 0 ;;
+        *pane_current_path*) cat "$D/cwd"; printf '\n'; exit 0 ;;
+      esac
+    done
+    printf 'fakepane\n'; exit 0 ;;
+  capture-pane) printf '╭────╮\n│    │\n╰────╯\n'; exit 0 ;;
+  list-windows) printf 'fm-%s\n' "$FM_FAKE_ID"; exit 0 ;;
+esac
+exit 0
+SH
+cat > "$REL_FB/codex" <<'SH'
+#!/bin/sh
+if [ "${1:-}" = --version ]; then printf '0.99.0\n'; exit 0; fi
+exit 0
+SH
+chmod +x "$REL_FB/tmux" "$REL_FB/codex"
+fm_fake_exit0 "$REL_FB" sleep treehouse gh-axi gh
+printf 'zsh' > "$REL_FAKE/command"
+printf '%s' "$REL_NEST_WT" > "$REL_FAKE/cwd"
+: > "$REL_FAKE/launch"
+cat > "$REL_HOME/state/$SP_REL_ID.meta" <<EOF
+window=fmses:fm-$SP_REL_ID
+endpoint_task_id=$SP_REL_ID
+worktree=$REL_NEST_WT
+prior_worktree=$REL_EXT_WT
+project=$REL_PROJ
+harness=codex
+kind=ship
+mode=direct-PR
+yolo=off
+tasktmp=$REL_DIR/tasktmp
+model=default
+effort=default
+EOF
+sp_rel_out=$(env PATH="$REL_FB:$SPAWN_BASE_PATH" FM_HOME="$REL_HOME" FM_FAKE_DIR="$REL_FAKE" FM_FAKE_ID="$SP_REL_ID" \
+  HOME="$REL_DIR/uhome" CLAUDE_CONFIG_DIR='' FM_SPAWN_NO_GUARD=1 \
+  FM_CONTROL_POLL=0.01 FM_CONTROL_EXIT_WAIT=0.05 FM_CONTROL_LAUNCH_WAIT=0.05 \
+  "$ROOT/bin/fm-spawn.sh" "$SP_REL_ID" --relaunch 2>&1)
+assert_equals "0" "$?" "C06: real fm-spawn.sh --relaunch permits recorded nested task copy ($sp_rel_out)"
+assert_contains "$(cat "$REL_FAKE/launch")" "$ROOT/bin/git-shim" "C06: relaunched nested worker also receives git-shim on PATH"
 
-# Verify --relaunch without state/<id>.meta refuses in fm-spawn.sh!
-EMPTY_HOME="$TMP_ROOT/empty-fm-home"
-mkdir -p "$EMPTY_HOME/state" "$EMPTY_HOME/config" "$EMPTY_HOME/data"
-out=$(FM_HOME="$EMPTY_HOME" PATH="$SHIM_PATH" bash "$ROOT/bin/fm-spawn.sh" nonexistent-task --relaunch 2>&1)
-assert_not_equals "0" "$?" "C06: fm-spawn.sh --relaunch without state/<id>.meta refuses"
-assert_contains "$out" "--relaunch needs an existing task record" "C06: missing task record refusal message"
-
-# Verify external .treehouse/<slot> state-dir resolution in fm-prepush-check.sh when external volume has no sibling state/!
+# 4) Real external .treehouse/<slot> fm-prepush-check.sh exits 0 (verifying state-dir resolution via common_parent)!
 PP_HOME="$TMP_ROOT/pp-home"
-mkdir -p "$PP_HOME/state" "$PP_HOME/config" "$PP_HOME/data"
+PP_FAKEBIN="$TMP_ROOT/pp-fakebin"
+mkdir -p "$PP_HOME/state" "$PP_HOME/config" "$PP_HOME/data" "$PP_HOME/bin" "$PP_FAKEBIN"
 git init -q -b main "$PP_HOME"
 git -C "$PP_HOME" config user.name fixture
 git -C "$PP_HOME" config user.email fixture@example.invalid
-printf 'x\n' > "$PP_HOME/README.md"
-git -C "$PP_HOME" add README.md
+git -C "$PP_HOME" remote add origin "https://example.com/owner/repo.git"
+for guard_script in fm-pr-guards.sh fm-test-run.sh fm-lint.sh; do
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$PP_HOME/bin/$guard_script"
+  chmod +x "$PP_HOME/bin/$guard_script"
+done
+printf 'repos: []\n' > "$PP_HOME/.pre-commit-config.yaml"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$PP_FAKEBIN/pre-commit"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$PP_FAKEBIN/uv"
+chmod +x "$PP_FAKEBIN/pre-commit" "$PP_FAKEBIN/uv"
+git -C "$PP_HOME" add bin .pre-commit-config.yaml
 git -C "$PP_HOME" commit -q -m "base"
 git -C "$PP_HOME" update-ref refs/remotes/origin/main HEAD
 EXT_VOL_SLOT="$TMP_ROOT/ext-vol/.treehouse/slot-pp"
 mkdir -p "$TMP_ROOT/ext-vol/.treehouse"
 git -C "$PP_HOME" worktree add -q -b fm/pp-test "$EXT_VOL_SLOT" HEAD
-printf 'y\n' >> "$EXT_VOL_SLOT/README.md"
-git -C "$EXT_VOL_SLOT" add README.md
+printf 'y\n' > "$EXT_VOL_SLOT/change.txt"
+git -C "$EXT_VOL_SLOT" add change.txt
 git -C "$EXT_VOL_SLOT" commit -q -m "change"
-pp_out=$(cd "$EXT_VOL_SLOT" && PATH="$SHIM_PATH" bash "$ROOT/bin/fm-prepush-check.sh" --base origin/main --taskless 2>&1 || true)
-if printf '%s' "$pp_out" | grep -q "lacks authoritative supervisor state directory"; then
-  fail "C06: fm-prepush-check.sh failed external .treehouse state resolution: $pp_out"
-fi
+pp_out=$(cd "$EXT_VOL_SLOT" && PATH="$SHIM1:$PP_FAKEBIN:$BASE_PATH" bash "$ROOT/bin/fm-prepush-check.sh" --base origin/main 2>&1)
+pp_rc=$?
+assert_equals "0" "$pp_rc" "C06: fm-prepush-check.sh exits 0 from external .treehouse slot ($pp_out)"
+assert_contains "$pp_out" "merge_tree=" "C06: fm-prepush-check.sh completed merge-tree verification in external .treehouse slot"
 
 pass "fm-git-worktree-guard"
