@@ -526,7 +526,7 @@ function runChecker(script: string, command: string): Promise<{ code: number; st
   return new Promise((resolveResult) => {
     const invocation = firstmateShellInvocation(
       `${root}/bin/${script}`,
-      ["--command", command],
+      ["--command", command, ...(latestSessionId ? ["--session-id", latestSessionId] : [])],
     );
     let child: ChildProcess;
     try {
@@ -591,7 +591,8 @@ export default function (pi: ExtensionAPI) {
       ? startupRebuildSource(ctx) ?? "startup"
       : { new: "clear", resume: "resume", fork: "fork" }[reason];
     markLoaded();
-    if (!source || Boolean(process.env.FM_TASK_ID) || resolveFirstmatePosture(root, fmHome, state, latestSessionId).posture === "inert") {
+    const startPosture = resolveFirstmatePosture(root, fmHome, state, latestSessionId);
+    if (!source || Boolean(process.env.FM_TASK_ID) || (startPosture.posture === "inert" && !isSupervisorPosture(root, fmHome, state, latestSessionId))) {
       sessionstartGeneration = null;
       return;
     }
@@ -615,7 +616,8 @@ export default function (pi: ExtensionAPI) {
   pi.on?.("session_compact", async (_event, ctx) => {
     const sid = sessionIdFromContext(ctx);
     if (sid) latestSessionId = sid;
-    if (Boolean(process.env.FM_TASK_ID) || resolveFirstmatePosture(root, fmHome, state, latestSessionId).posture === "inert") return;
+    const compactPosture = resolveFirstmatePosture(root, fmHome, state, latestSessionId);
+    if (Boolean(process.env.FM_TASK_ID) || (compactPosture.posture === "inert" && !isSupervisorPosture(root, fmHome, state, latestSessionId))) return;
     registerSessionstartExitListener();
     const generation = createSessionstartGeneration("compact", sid);
     sessionstartGeneration = generation;
@@ -638,7 +640,9 @@ export default function (pi: ExtensionAPI) {
     }
   });
 
-  pi.on("tool_call", async (event) => {
+  pi.on("tool_call", async (event, ctx) => {
+    const sid = sessionIdFromContext(ctx);
+    if (sid) latestSessionId = sid;
     if (event.type !== "tool_call" || event.toolName !== "bash") return {};
     const command = String((event.input as { command?: unknown })?.command ?? "");
     if (!command) return {};
@@ -648,7 +652,9 @@ export default function (pi: ExtensionAPI) {
     return { block: true, reason: result.stderr.trim() || "denied by the watcher-arm PreToolUse seatbelt" };
   });
 
-  pi.on("agent_settled", async () => {
+  pi.on("agent_settled", async (_event, ctx) => {
+    const sid = sessionIdFromContext(ctx);
+    if (sid) latestSessionId = sid;
     if (!isSupervisorPosture(root, fmHome, state, latestSessionId)) return;
     if (guardFollowupActive) {
       guardFollowupActive = false;

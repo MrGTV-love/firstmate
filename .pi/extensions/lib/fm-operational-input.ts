@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
+import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -93,19 +93,36 @@ function pathLexists(filePath: string): boolean {
   }
 }
 
+function readRegularFileNoFollow(
+  filePath: string,
+): { status: "ok"; text: string } | { status: "absent" | "invalid" } {
+  let fd: number;
+  try {
+    fd = openSync(filePath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+  } catch (err: unknown) {
+    const code = (err as { code?: string } | undefined)?.code;
+    return code === "ENOENT" ? { status: "absent" } : { status: "invalid" };
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) return { status: "invalid" };
+    return { status: "ok", text: readFileSync(fd, "utf8") };
+  } catch {
+    return { status: "invalid" };
+  } finally {
+    try { closeSync(fd); } catch {}
+  }
+}
+
 function readPostureConfigFile(
   filePath: string,
 ): { status: "valid"; mode: "supervisor" | "repair-slot" | "direct-dev" } | { status: "absent" | "invalid" } {
-  if (!pathLexists(filePath)) return { status: "absent" };
-  if (!isRegularNonSymlinkFile(filePath)) return { status: "invalid" };
-  try {
-    for (const rawLine of readFileSync(filePath, "utf8").split(/\r?\n/)) {
-      const token = rawLine.replace(/#.*$/, "").trim();
-      if (!token) continue;
-      return isValidPostureMode(token) ? { status: "valid", mode: token } : { status: "invalid" };
-    }
-  } catch {
-    return { status: "invalid" };
+  const opened = readRegularFileNoFollow(filePath);
+  if (opened.status !== "ok") return opened;
+  for (const rawLine of opened.text.split(/\r?\n/)) {
+    const token = rawLine.replace(/#.*$/, "").trim();
+    if (!token) continue;
+    return isValidPostureMode(token) ? { status: "valid", mode: token } : { status: "invalid" };
   }
   return { status: "absent" };
 }
@@ -140,22 +157,19 @@ function readPidBirth(pid: number): string {
 }
 
 function parseOverrideEnvFile(filePath: string): { posture?: "supervisor" | "repair-slot" | "direct-dev"; pidIdentity?: string } | undefined {
-  if (!isRegularNonSymlinkFile(filePath)) return undefined;
-  try {
-    let posture: "supervisor" | "repair-slot" | "direct-dev" | undefined;
-    let pidIdentity: string | undefined;
-    for (const line of readFileSync(filePath, "utf8").split(/\r?\n/)) {
-      const eq = line.indexOf("=");
-      if (eq <= 0) continue;
-      const key = line.slice(0, eq);
-      const val = line.slice(eq + 1);
-      if (key === "posture" && isValidPostureMode(val)) posture = val;
-      if (key === "pid_identity") pidIdentity = val;
-    }
-    return posture ? { posture, pidIdentity } : undefined;
-  } catch {
-    return undefined;
+  const opened = readRegularFileNoFollow(filePath);
+  if (opened.status !== "ok") return undefined;
+  let posture: "supervisor" | "repair-slot" | "direct-dev" | undefined;
+  let pidIdentity: string | undefined;
+  for (const line of opened.text.split(/\r?\n/)) {
+    const eq = line.indexOf("=");
+    if (eq <= 0) continue;
+    const key = line.slice(0, eq);
+    const val = line.slice(eq + 1);
+    if (key === "posture" && isValidPostureMode(val)) posture = val;
+    if (key === "pid_identity") pidIdentity = val;
   }
+  return posture ? { posture, pidIdentity } : undefined;
 }
 
 export function resolveFirstmateEffectivePaths(
@@ -182,6 +196,29 @@ export function resolveFirstmateEffectivePaths(
   return { effectiveRoot: canonRoot, effectiveHome, effectiveState, effectiveConfig };
 }
 
+function collectAncestorPids(maxHops = 16): number[] {
+  const pids: number[] = [];
+  let walkPid = process.pid;
+  for (let hop = 0; hop < maxHops && Number.isInteger(walkPid) && walkPid > 1; hop += 1) {
+    if (pids.includes(walkPid)) break;
+    pids.push(walkPid);
+    if (hop === 0 && Number.isInteger(process.ppid) && process.ppid > 1) {
+      walkPid = process.ppid;
+      continue;
+    }
+    try {
+      const pp = spawnSync("ps", ["-o", "ppid=", "-p", String(walkPid)], { encoding: "utf8" });
+      if (pp.status !== 0) break;
+      const nextPid = Number.parseInt((pp.stdout ?? "").trim(), 10);
+      if (!Number.isInteger(nextPid) || nextPid <= 1 || nextPid === walkPid) break;
+      walkPid = nextPid;
+    } catch {
+      break;
+    }
+  }
+  return pids;
+}
+
 function matchSessionOverride(
   sessionsDir: string,
   sessionId?: string,
@@ -199,72 +236,84 @@ function matchSessionOverride(
   } catch {
     return undefined;
   }
-  const livePidEntries = new Set<string>();
+
+  const validPidRecords = new Map<number, "supervisor" | "repair-slot" | "direct-dev">();
+  let hasConvEntries = false;
   for (const name of entries) {
-    if (!name.startsWith("pid-") || !name.endsWith(".env")) continue;
     const full = join(sessionsDir, name);
+    if (name.startsWith("conv-") && name.endsWith(".env")) {
+      try {
+        if (lstatSync(full).isSymbolicLink()) {
+          unlinkSync(full);
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      hasConvEntries = true;
+      continue;
+    }
+    if (!name.startsWith("pid-") || !name.endsWith(".env")) continue;
     const numStr = name.slice(4, -4);
     const pidNum = /^\d+$/.test(numStr) ? Number.parseInt(numStr, 10) : NaN;
-    if (!isRegularNonSymlinkFile(full) || !Number.isInteger(pidNum) || !isPidAlive(pidNum)) {
+    if (!Number.isInteger(pidNum) || pidNum <= 1 || !isPidAlive(pidNum)) {
       try { unlinkSync(full); } catch {}
       continue;
     }
-    livePidEntries.add(name);
-  }
-
-  const candidateIds: string[] = [];
-  if (sessionId) candidateIds.push(sessionId);
-  const envPiSid = process.env.PI_SESSION_ID;
-  const ownerPid = process.env.PI_TERMINAL_OWNER_PID;
-  if (envPiSid && (!ownerPid || ownerPid === String(process.pid) || ownerPid === String(process.ppid))) {
-    if (!candidateIds.includes(envPiSid)) candidateIds.push(envPiSid);
-  }
-  for (const cid of candidateIds) {
-    const safe = safeSessionKey(cid);
-    if (!safe) continue;
-    const rec = parseOverrideEnvFile(join(sessionsDir, `conv-${safe}.env`));
-    if (rec?.posture) return rec.posture;
-  }
-
-  if (livePidEntries.size === 0) return undefined;
-
-  const candidatePids: number[] = [];
-  let walkPid = process.pid;
-  for (let hop = 0; hop < 16 && Number.isInteger(walkPid) && walkPid > 1; hop += 1) {
-    if (candidatePids.includes(walkPid)) break;
-    candidatePids.push(walkPid);
-    if (hop === 0 && Number.isInteger(process.ppid) && process.ppid > 1) {
-      walkPid = process.ppid;
+    const rec = parseOverrideEnvFile(full);
+    if (!rec?.posture || !rec.pidIdentity) {
+      try { unlinkSync(full); } catch {}
       continue;
     }
-    try {
-      const pp = spawnSync("ps", ["-o", "ppid=", "-p", String(walkPid)], { encoding: "utf8" });
-      if (pp.status !== 0) break;
-      const nextPid = Number.parseInt((pp.stdout ?? "").trim(), 10);
-      if (!Number.isInteger(nextPid) || nextPid <= 1 || nextPid === walkPid) break;
-      walkPid = nextPid;
-    } catch {
-      break;
+    const liveBirth = readPidBirth(pidNum);
+    if (!liveBirth || liveBirth !== rec.pidIdentity) {
+      try { unlinkSync(full); } catch {}
+      continue;
+    }
+    validPidRecords.set(pidNum, rec.posture);
+  }
+
+  if (sessionId && hasConvEntries) {
+    const safe = safeSessionKey(sessionId);
+    if (safe) {
+      const rec = parseOverrideEnvFile(join(sessionsDir, `conv-${safe}.env`));
+      if (rec?.posture) return rec.posture;
     }
   }
+
+  if (!hasConvEntries && validPidRecords.size === 0) return undefined;
+
+  const ancestorPids = collectAncestorPids(16);
+
+  if (hasConvEntries) {
+    const trustedEnvIds: string[] = [];
+    const claudeSid = process.env.CLAUDE_CODE_SESSION_ID;
+    const claudePid = Number.parseInt(process.env.CLAUDE_PID ?? "", 10);
+    if (claudeSid && Number.isInteger(claudePid) && ancestorPids.includes(claudePid)) {
+      trustedEnvIds.push(claudeSid);
+    }
+    const envPiSid = process.env.PI_SESSION_ID;
+    const ownerPid = Number.parseInt(process.env.PI_TERMINAL_OWNER_PID ?? "", 10);
+    if (envPiSid && Number.isInteger(ownerPid) && ancestorPids.includes(ownerPid)) {
+      trustedEnvIds.push(envPiSid);
+    }
+    for (const cid of trustedEnvIds) {
+      const safe = safeSessionKey(cid);
+      if (!safe) continue;
+      const rec = parseOverrideEnvFile(join(sessionsDir, `conv-${safe}.env`));
+      if (rec?.posture) return rec.posture;
+    }
+  }
+
+  if (validPidRecords.size === 0) return undefined;
+  const candidatePids = [...ancestorPids];
   const ownerNum = Number.parseInt(process.env.PI_TERMINAL_OWNER_PID ?? "", 10);
   if (Number.isInteger(ownerNum) && ownerNum > 1 && !candidatePids.includes(ownerNum)) {
     candidatePids.push(ownerNum);
   }
   for (const pid of candidatePids) {
-    const recPath = join(sessionsDir, `pid-${pid}.env`);
-    if (!livePidEntries.has(`pid-${pid}.env`)) continue;
-    const rec = parseOverrideEnvFile(recPath);
-    if (!rec?.posture || !rec.pidIdentity) {
-      try { unlinkSync(recPath); } catch {}
-      continue;
-    }
-    const liveBirth = readPidBirth(pid);
-    if (!liveBirth || liveBirth !== rec.pidIdentity) {
-      try { unlinkSync(recPath); } catch {}
-      continue;
-    }
-    return rec.posture;
+    const matched = validPidRecords.get(pid);
+    if (matched) return matched;
   }
   return undefined;
 }
@@ -325,6 +374,7 @@ export function resolveFirstmatePosture(
   }
 
   const validRoot =
+    existsSync(join(paths.effectiveRoot, "AGENTS.md")) &&
     existsSync(join(paths.effectiveRoot, "bin")) &&
     existsSync(paths.effectiveState);
   if (!validRoot) {
@@ -333,8 +383,19 @@ export function resolveFirstmatePosture(
   if (isSecondmateHome(paths.effectiveHome) || isRegularNonSymlinkFile(join(paths.effectiveHome, ".fm-primary-home"))) {
     return { posture: "supervisor", source: "default", ...paths };
   }
-  const checkDir = hasGitMarker(paths.effectiveHome) ? paths.effectiveHome : paths.effectiveRoot;
+  let checkDir = "";
+  if (hasGitMarker(paths.effectiveHome)) {
+    checkDir = paths.effectiveHome;
+  } else if (paths.effectiveHome !== paths.effectiveRoot) {
+    if (isSecondmateHome(paths.effectiveRoot) || isRegularNonSymlinkFile(join(paths.effectiveRoot, ".fm-primary-home"))) {
+      return { posture: "supervisor", source: "default", ...paths };
+    }
+    if (hasGitMarker(paths.effectiveRoot)) {
+      checkDir = paths.effectiveRoot;
+    }
+  }
   if (
+    !checkDir ||
     isRegularNonSymlinkFile(join(checkDir, ".fm-dev-checkout")) ||
     (!isSecondmateHome(checkDir) && isLinkedGitWorktree(checkDir))
   ) {
@@ -350,7 +411,9 @@ export function isSupervisorPosture(
   sessionId?: string,
 ): boolean {
   const resolved = resolveFirstmatePosture(root, home, stateOverride, sessionId);
-  return resolved.posture === "supervisor" && existsSync(resolved.effectiveState);
+  if (!existsSync(resolved.effectiveState)) return false;
+  if (resolved.posture === "supervisor") return true;
+  return resolved.posture === "inert" && resolved.source === "default" && !existsSync(join(canonicalizeDir(root), "AGENTS.md"));
 }
 
 // True strictly for silent background/helper markers that suppress all

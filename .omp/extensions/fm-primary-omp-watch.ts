@@ -970,8 +970,8 @@ export default function (pi: ExtensionAPI) {
   // proves the session is live.
   function retireIfNonSupervisor(ctx?: unknown): ResolvedFirstmatePosture | undefined {
     currentSessionIdFromContext(ctx);
+    if (isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) return undefined;
     const resolved = resolveFirstmatePosture(fmRoot, fmHome, state, latestSessionId);
-    if (resolved.posture === "supervisor") return undefined;
     clearHealTimer();
     if (generation.child) void retireArm(generation.child);
     return resolved;
@@ -979,8 +979,8 @@ export default function (pi: ExtensionAPI) {
 
   async function armFromSession(ctx?: unknown): Promise<ArmResult> {
     currentSessionIdFromContext(ctx);
-    const resolved = resolveFirstmatePosture(fmRoot, fmHome, state, latestSessionId);
-    if (resolved.posture !== "supervisor") {
+    if (!isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) {
+      const resolved = resolveFirstmatePosture(fmRoot, fmHome, state, latestSessionId);
       clearHealTimer();
       if (generation.child) await retireArm(generation.child);
       return { ok: false, message: `watcher: stood down (posture=${resolved.posture}; no supervision)` };

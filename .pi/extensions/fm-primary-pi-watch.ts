@@ -769,8 +769,7 @@ export default function (pi: ExtensionAPI) {
 
   function retireIfNonSupervisor(ctx?: unknown): boolean {
     captureContextSessionId(ctx);
-    const resolved = resolveFirstmatePosture(fmRoot, fmHome, state, latestSessionId);
-    if (resolved.posture === "supervisor") return false;
+    if (isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) return false;
     clearSuccessorTimer();
     const child = liveArmChild(generation);
     if (child) void retireArm(child);
@@ -779,8 +778,8 @@ export default function (pi: ExtensionAPI) {
 
   async function armFromSession(ctx?: unknown): Promise<ArmResult> {
     captureContextSessionId(ctx);
-    const resolved = resolveFirstmatePosture(fmRoot, fmHome, state, latestSessionId);
-    if (resolved.posture !== "supervisor") {
+    if (!isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) {
+      const resolved = resolveFirstmatePosture(fmRoot, fmHome, state, latestSessionId);
       clearSuccessorTimer();
       const child = liveArmChild(generation);
       if (child) await retireArm(child);

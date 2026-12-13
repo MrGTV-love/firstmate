@@ -518,7 +518,8 @@ function runGuard(stopHookActive: boolean): Promise<{ code: number; stderr: stri
 // docs/arm-pretool-check.md), sharing the turn-end extension entry point.
 function runChecker(script: string, command: string): Promise<{ code: number; stderr: string }> {
   return new Promise((resolveResult) => {
-    const child = spawn(`${root}/bin/${script}`, ["--command", command], {
+    const args = ["--command", command, ...(latestSessionId ? ["--session-id", latestSessionId] : [])];
+    const child = spawn(`${root}/bin/${script}`, args, {
       env: { ...process.env, FM_ROOT_OVERRIDE: root, FM_HOME: fmHome, FM_STATE_OVERRIDE: state },
       stdio: ["ignore", "ignore", "pipe"],
     });
@@ -624,7 +625,8 @@ export default function (pi: ExtensionAPI) {
     const sid = sessionIdFromContext(ctx);
     if (sid) latestSessionId = sid;
     sessionStarts += 1;
-    if (resolveFirstmatePosture(root, fmHome, state, latestSessionId).posture === "inert") {
+    const startPosture = resolveFirstmatePosture(root, fmHome, state, latestSessionId);
+    if (startPosture.posture === "inert" && !isSupervisorPosture(root, fmHome, state, latestSessionId)) {
       sessionstartGeneration = null;
       return;
     }

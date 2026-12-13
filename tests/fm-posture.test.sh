@@ -28,30 +28,14 @@ make_checkout() {  # <dir> [with_state]
 
 setup_mock_pi_node_modules() {  # <dir>
   local dir=$1
-  mkdir -p "$dir/node_modules/@earendil-works/pi-coding-agent" \
-    "$dir/node_modules/@earendil-works/pi-tui" \
-    "$dir/node_modules/typebox"
+  mkdir -p "$dir/node_modules/@earendil-works/pi-coding-agent" "$dir/node_modules/@earendil-works/pi-tui" "$dir/node_modules/typebox"
   printf '{"type":"module"}\n' > "$dir/package.json"
-  printf '{"name":"@earendil-works/pi-coding-agent","type":"module","exports":"./index.js"}\n' \
-    > "$dir/node_modules/@earendil-works/pi-coding-agent/package.json"
-  cat > "$dir/node_modules/@earendil-works/pi-coding-agent/index.js" <<'JS'
-export function getMarkdownTheme() { return {}; }
-export class UserMessageComponent { render() { return []; } invalidate() {} }
-JS
-  printf '{"name":"@earendil-works/pi-tui","type":"module","exports":"./index.js"}\n' \
-    > "$dir/node_modules/@earendil-works/pi-tui/index.js"
-  printf '{"name":"@earendil-works/pi-tui","type":"module","exports":"./index.js"}\n' \
-    > "$dir/node_modules/@earendil-works/pi-tui/package.json"
-  cat > "$dir/node_modules/@earendil-works/pi-tui/index.js" <<'JS'
-export class Box { addChild() {} clear() {} setBgFn() {} }
-export class Container {}
-export class Text {}
-JS
-  printf '{"name":"typebox","type":"module","exports":"./index.js"}\n' \
-    > "$dir/node_modules/typebox/package.json"
-  cat > "$dir/node_modules/typebox/index.js" <<'JS'
-export const Type = { Object(properties) { return { type: "object", properties, additionalProperties: false }; } };
-JS
+  printf '{"name":"@earendil-works/pi-coding-agent","type":"module","exports":"./index.js"}\n' > "$dir/node_modules/@earendil-works/pi-coding-agent/package.json"
+  printf 'export function getMarkdownTheme() { return {}; }\nexport class UserMessageComponent { render() { return []; } invalidate() {} }\n' > "$dir/node_modules/@earendil-works/pi-coding-agent/index.js"
+  printf '{"name":"@earendil-works/pi-tui","type":"module","exports":"./index.js"}\n' > "$dir/node_modules/@earendil-works/pi-tui/package.json"
+  printf 'export class Box { addChild() {} clear() {} setBgFn() {} }\nexport class Container {}\nexport class Text {}\n' > "$dir/node_modules/@earendil-works/pi-tui/index.js"
+  printf '{"name":"typebox","type":"module","exports":"./index.js"}\n' > "$dir/node_modules/typebox/package.json"
+  printf 'export const Type = { Object(p) { return { type: "object", properties: p, additionalProperties: false }; } };\n' > "$dir/node_modules/typebox/index.js"
 }
 
 clean_posture_env() {
@@ -372,11 +356,11 @@ test_claude_agy_cursor_hooks_across_modes_and_session_bypasses() {
     assert_contains "$out" "watcher-non-supervisor" "Claude PreToolUse arm check emits non-supervisor diagnostic in $mode"
 
     rc=0
-    out=$(printf '{"tool_name":"Bash","tool_input":{"command":"git status"},"session_id":"c-1"}' \
+    out=$(printf '{"tool_name":"Bash","tool_input":{"command":"printf '\''%%s\\n'\'' fm-watch"},"session_id":"c-1"}' \
       | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$home" \
         "$ROOT/bin/fm-arm-pretool-check.sh" --claude 2>&1) || rc=$?
-    expect_code 0 "$rc" "Claude PreToolUse arm check allows ordinary commands in $mode"
-    [ -z "$out" ] || fail "Claude PreToolUse arm check must stay silent on ordinary commands in $mode, got: $out"
+    expect_code 0 "$rc" "Claude PreToolUse arm check allows ordinary commands mentioning fm-watch text in $mode"
+    [ -z "$out" ] || fail "Claude PreToolUse arm check must stay silent on ordinary commands mentioning fm-watch in $mode, got: $out"
 
     rc=0
     out=$(clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$home" \
@@ -473,22 +457,12 @@ test_omp_and_pi_extensions_across_modes_and_midsession_bypasses() {
   make_checkout "$main_home" 1
   printf '%s\n' "$$" > "$main_home/state/.lock"
 
-  # Copy the real repo checkout files needed to load .omp and .pi extensions in-place,
-  # overriding bin/fm-watch-arm.sh with a deterministic background sleeper that records
-  # its PID so live watcher retirement on mid-session posture transitions is proven directly.
+  # Use the UNMODIFIED real bin/fm-watch-arm.sh and bin/fm-watch.sh so live watcher
+  # daemon startup (state/.watch.lock/pid) and full descendant retirement on posture
+  # transitions are proven end-to-end without stubs.
   make_checkout "$repo" 1
-  cp -RL "$ROOT/bin/." "$repo/bin/"
-  cat > "$repo/bin/fm-watch-arm.sh" <<'SH'
-#!/usr/bin/env bash
-set -u
-STATE="${FM_STATE_OVERRIDE:-${FM_HOME:-$(cd "$(dirname "$0")/.." && pwd)}/state}"
-trap 'rm -f "$STATE/.live-watch-arm.pid"; exit 0' TERM INT
-printf '%s\n' "$$" > "$STATE/.live-watch-arm.pid"
-echo "armed: pid=$$"
-sleep 60 &
-wait $!
-SH
-  chmod +x "$repo/bin/fm-watch-arm.sh"
+  rmdir "$repo/bin"
+  ln -s "$ROOT/bin" "$repo/bin"
   ln -s "$ROOT/docs" "$repo/docs"
   : > "$repo/state/task1.meta"
   : > "$repo/config/supervision-host-off"
@@ -501,6 +475,7 @@ SH
   rc=0
   out=$(clean_posture_env \
     NODE_NO_WARNINGS=1 \
+    FM_WATCH_POLL=1 \
     FM_HOME="$main_home" \
     FM_CONFIG_OVERRIDE="$main_home/config" \
     PI_SESSION_ID="omp-conv-1" \
@@ -566,8 +541,8 @@ for (const h of handlers.get("tool_call") ?? []) {
 }
 if (!blockedNonSupWatch) throw new Error("omp tool_call did not deny fm-watch-arm.sh in repair-slot mode");
 for (const h of handlers.get("tool_call") ?? []) {
-  const res = await h({ type: "tool_call", toolName: "bash", input: { command: "git status" } }, ctx);
-  if (res?.block) throw new Error(`omp tool_call blocked ordinary command in repair-slot mode: ${JSON.stringify(res)}`);
+  const res = await h({ type: "tool_call", toolName: "bash", input: { command: "printf '%s\\n' fm-watch" } }, ctx);
+  if (res?.block) throw new Error(`omp tool_call blocked ordinary command mentioning fm-watch in repair-slot mode: ${JSON.stringify(res)}`);
 }
 for (const h of handlers.get("session_stop") ?? []) {
   const res = await h({ type: "session_stop", stop_hook_active: false }, ctx);
@@ -604,8 +579,8 @@ for (const h of handlers.get("session_stop") ?? []) {
 }
 if (!blockedStop) throw new Error("mid-session toggle to supervisor did not re-enable omp session_stop turn-end guard");
 
-// Own state/.lock and arm a real live watcher child in supervisor posture:
-const { readFileSync, writeFileSync } = await import("node:fs");
+// Own state/.lock and arm the REAL bin/fm-watch-arm.sh -> bin/fm-watch.sh daemon in supervisor posture:
+const { readdirSync, readFileSync, unlinkSync, writeFileSync } = await import("node:fs");
 writeFileSync(`${repo}/state/.lock`, `${process.pid}\n`);
 const armLive = await armTool.execute("tc-2", {}, undefined, undefined, ctx);
 if (armLive?.details?.ok !== true) {
@@ -618,21 +593,36 @@ async function waitUntilJs(pred) {
   }
   return true;
 }
-const pidPath = `${repo}/state/.live-watch-arm.pid`;
-if (!(await waitUntilJs(() => existsSync(pidPath)))) throw new Error("live omp watcher child did not write pid file");
-const liveWatchPid = Number.parseInt(readFileSync(pidPath, "utf8").trim(), 10);
-process.kill(liveWatchPid, 0); // throws if not alive
+const watchPidFile = `${repo}/state/.watch.lock/pid`;
+if (!(await waitUntilJs(() => existsSync(watchPidFile) && existsSync(`${repo}/state/.last-watcher-beat`)))) {
+  throw new Error("real omp watcher daemon did not establish state/.watch.lock/pid and .last-watcher-beat");
+}
+const realWatcherPid = Number.parseInt(readFileSync(watchPidFile, "utf8").trim(), 10);
+if (!Number.isInteger(realWatcherPid) || realWatcherPid <= 1) throw new Error(`invalid watcher pid: ${realWatcherPid}`);
+process.kill(realWatcherPid, 0); // proves real fm-watch.sh descendant is alive
 
-// 3. Switch to direct-dev mid-session and fire an ordinary agent_end turn WITHOUT calling fm_watch_arm_omp:
+// 3. Switch to direct-dev mid-session (conversation-only override, removing pid-*.env to also test CV-06 --session-id forwarding):
 const setDev = spawnSync(process.env.POSTURE_CLI, ["session", "direct-dev", "--root", repo, "--session-id", "omp-conv-1"], { encoding: "utf8" });
 if (setDev.status !== 0) throw new Error(`session direct-dev failed: ${setDev.stderr}`);
+for (const f of readdirSync(`${repo}/state/posture-sessions`)) {
+  if (f.startsWith("pid-")) unlinkSync(`${repo}/state/posture-sessions/${f}`);
+}
 
+// Verify conversation-only override denies watcher arming via forwarded --session-id while allowing printf fm-watch:
+let convOnlyDenied = false;
+for (const h of handlers.get("tool_call") ?? []) {
+  const res = await h({ type: "tool_call", toolName: "bash", input: { command: "bin/fm-watch-arm.sh" } }, ctx);
+  if (res?.block && String(res.reason).includes("watcher-non-supervisor")) convOnlyDenied = true;
+}
+if (!convOnlyDenied) throw new Error("omp tool_call missed conversation-only direct-dev override (CV-06)");
+
+// Fire an ordinary agent_end turn WITHOUT calling fm_watch_arm_omp and verify the REAL fm-watch.sh daemon terminates:
 for (const h of handlers.get("agent_end") ?? []) await h({ type: "agent_end" }, ctx);
 const ompWatchDead = await waitUntilJs(() => {
-  try { process.kill(liveWatchPid, 0); return false; }
+  try { process.kill(realWatcherPid, 0); return false; }
   catch { return true; }
 });
-if (!ompWatchDead) throw new Error(`live omp watcher pid ${liveWatchPid} was NOT retired on ordinary agent_end after switching to direct-dev`);
+if (!ompWatchDead) throw new Error(`real omp fm-watch.sh daemon pid ${realWatcherPid} was NOT terminated on ordinary agent_end`);
 
 for (const h of handlers.get("session_stop") ?? []) {
   const res = await h({ type: "session_stop", stop_hook_active: false }, ctx);
@@ -649,27 +639,19 @@ JS
   rc=0
   out=$(clean_posture_env \
     NODE_NO_WARNINGS=1 \
+    FM_WATCH_POLL=1 \
     FM_HOME="$main_home" \
     REPO="$repo" \
     node --input-type=module 2>&1 <<'JS'
-import { existsSync } from "node:fs";
-import { pathToFileURL } from "node:url";
-
-import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-
+import { pathToFileURL } from "node:url";
 const repo = process.env.REPO;
-const handlers = new Map();
-const tools = new Map();
-const followUps = [];
+const handlers = new Map(), tools = new Map(), followUps = [];
 const pi = {
-  on(event, handler) {
-    handlers.set(event, [...(handlers.get(event) ?? []), handler]);
-  },
-  registerCommand() {},
-  registerTool(tool) { tools.set(tool.name, tool); },
-  sendMessage() {},
-  sendUserMessage: async (msg) => { followUps.push(msg); },
+  on(e, h) { handlers.set(e, [...(handlers.get(e) ?? []), h]); },
+  registerCommand() {}, registerTool(t) { tools.set(t.name, t); },
+  sendMessage() {}, sendUserMessage: async (m) => { followUps.push(m); },
   events: { on() {}, emit() {} },
 };
 
@@ -704,9 +686,14 @@ if (existsSync(`${repo}/state/.pi-watch-extension-loaded`) || existsSync(`${repo
   throw new Error("Pi wrote supervisor extension markers in direct-dev mode");
 }
 
-// Switch Pi to supervisor mid-session, arm a real live watcher child, then switch back to direct-dev
-// and verify an ordinary before_agent_start event retires the live watcher without calling fm_watch_arm_pi:
-try { unlinkSync(`${repo}/state/.live-watch-arm.pid`); } catch {}
+// Verify Pi tool_call allows ordinary command mentioning fm-watch while denying actual watcher arming under conversation-only override:
+for (const h of handlers.get("tool_call") ?? []) {
+  const res = await h({ type: "tool_call", toolName: "bash", input: { command: "printf '%s\\n' fm-watch" } }, ctx);
+  if (res?.block) throw new Error(`Pi tool_call blocked ordinary command mentioning fm-watch: ${JSON.stringify(res)}`);
+}
+
+// Switch Pi to supervisor mid-session, arm the REAL bin/fm-watch-arm.sh -> bin/fm-watch.sh daemon,
+// then switch back to direct-dev (conversation-only) and verify an ordinary before_agent_start event terminates the real watcher daemon:
 writeFileSync(`${repo}/state/.lock`, `${process.pid}\n`);
 const piSup = spawnSync(`${repo}/bin/fm-posture.sh`, ["session", "supervisor", "--root", repo, "--session-id", "pi-conv-1"], { encoding: "utf8" });
 if (piSup.status !== 0) throw new Error(`Pi session supervisor failed: ${piSup.stderr}`);
@@ -721,19 +708,32 @@ async function waitUntilPi(pred) {
   }
   return true;
 }
-const piPidPath = `${repo}/state/.live-watch-arm.pid`;
-if (!(await waitUntilPi(() => existsSync(piPidPath)))) throw new Error("live Pi watcher child did not write pid file");
-const piWatchPid = Number.parseInt(readFileSync(piPidPath, "utf8").trim(), 10);
+const piWatchPidFile = `${repo}/state/.watch.lock/pid`;
+if (!(await waitUntilPi(() => existsSync(piWatchPidFile) && existsSync(`${repo}/state/.last-watcher-beat`)))) {
+  throw new Error("real Pi watcher daemon did not establish state/.watch.lock/pid and .last-watcher-beat");
+}
+const piWatchPid = Number.parseInt(readFileSync(piWatchPidFile, "utf8").trim(), 10);
+if (!Number.isInteger(piWatchPid) || piWatchPid <= 1) throw new Error(`invalid Pi watcher pid: ${piWatchPid}`);
 process.kill(piWatchPid, 0);
 
 const piDev = spawnSync(`${repo}/bin/fm-posture.sh`, ["session", "direct-dev", "--root", repo, "--session-id", "pi-conv-1"], { encoding: "utf8" });
 if (piDev.status !== 0) throw new Error(`Pi session direct-dev failed: ${piDev.stderr}`);
+for (const f of readdirSync(`${repo}/state/posture-sessions`)) {
+  if (f.startsWith("pid-")) unlinkSync(`${repo}/state/posture-sessions/${f}`);
+}
+let piConvDenied = false;
+for (const h of handlers.get("tool_call") ?? []) {
+  const res = await h({ type: "tool_call", toolName: "bash", input: { command: "bin/fm-watch-arm.sh" } }, ctx);
+  if (res?.block && String(res.reason).includes("watcher-non-supervisor")) piConvDenied = true;
+}
+if (!piConvDenied) throw new Error("Pi tool_call missed conversation-only direct-dev override (CV-06)");
+
 for (const h of handlers.get("before_agent_start") ?? []) await h({ type: "before_agent_start", prompt: "next turn" }, ctx);
 const piWatchDead = await waitUntilPi(() => {
   try { process.kill(piWatchPid, 0); return false; }
   catch { return true; }
 });
-if (!piWatchDead) throw new Error(`live Pi watcher pid ${piWatchPid} was NOT retired on ordinary turn after switching to direct-dev`);
+if (!piWatchDead) throw new Error(`real Pi fm-watch.sh daemon pid ${piWatchPid} was NOT terminated on ordinary turn after switching to direct-dev`);
 process.exit(0);
 JS
   ) || rc=$?
@@ -748,37 +748,20 @@ test_malformed_inputs_tz_and_shell_ts_parity() {
   ln -sf "$ROOT/bin/fm-session-start.sh" "$repo/bin/fm-session-start.sh"
 
   parity_check() {
-    local label=$1 sid=${2:-} extra_env=${3:-}
-    if [ -n "$extra_env" ]; then
-      shell_json=$(clean_posture_env env "$extra_env" "$POSTURE_CLI" get --json --root "$repo" ${sid:+--session-id "$sid"})
-      ts_json=$(clean_posture_env env "$extra_env" node --experimental-strip-types - "$ROOT" "$repo" "$sid" <<'JS'
+    local label=$1 sid=${2:-} extra_env=${3:-} py_rc=0
+    local -a env_cmd=()
+    [ -n "$extra_env" ] && env_cmd=(env "$extra_env")
+    shell_json=$(clean_posture_env "${env_cmd[@]+"${env_cmd[@]}"}" "$POSTURE_CLI" get --json --root "$repo" ${sid:+--session-id "$sid"})
+    ts_json=$(clean_posture_env "${env_cmd[@]+"${env_cmd[@]}"}" node --experimental-strip-types - "$ROOT" "$repo" "$sid" <<'JS'
 import { pathToFileURL } from "node:url";
 const [root, repo, sid] = process.argv.slice(2);
 const mod = await import(pathToFileURL(`${root}/.pi/extensions/lib/fm-operational-input.ts`).href);
 const r = mod.resolveFirstmatePosture(repo, process.env.FM_HOME || repo, process.env.FM_STATE_OVERRIDE, sid || undefined);
 console.log(JSON.stringify({ posture: r.posture, source: r.source, effective_home: r.effectiveHome }));
 JS
-      )
-    else
-      shell_json=$(clean_posture_env "$POSTURE_CLI" get --json --root "$repo" ${sid:+--session-id "$sid"})
-      ts_json=$(clean_posture_env node --experimental-strip-types - "$ROOT" "$repo" "$sid" <<'JS'
-import { pathToFileURL } from "node:url";
-const [root, repo, sid] = process.argv.slice(2);
-const mod = await import(pathToFileURL(`${root}/.pi/extensions/lib/fm-operational-input.ts`).href);
-const r = mod.resolveFirstmatePosture(repo, process.env.FM_HOME || repo, process.env.FM_STATE_OVERRIDE, sid || undefined);
-console.log(JSON.stringify({ posture: r.posture, source: r.source, effective_home: r.effectiveHome }));
-JS
-      )
-    fi
-    local py_rc=0
-    python3 - "$label" "$shell_json" "$ts_json" <<'PY' || py_rc=$?
-import json, sys
-label, sj, tj = sys.argv[1:4]
-s = json.loads(sj)
-t = json.loads(tj)
-for k in ("posture", "source", "effective_home"):
-    assert s[k] == t[k], f"{label}: shell {k}={s[k]!r} != ts {k}={t[k]!r}"
-PY
+    )
+    python3 -c 'import json,sys; l,s,t=sys.argv[1],json.loads(sys.argv[2]),json.loads(sys.argv[3]); [s[k]==t[k] or (_ for _ in ()).throw(AssertionError(f"{l}:{k}:{s[k]}!={t[k]}")) for k in ("posture","source","effective_home")]' \
+      "$label" "$shell_json" "$ts_json" || py_rc=$?
     expect_code 0 "$py_rc" "$label shell-vs-TS parity"
   }
 
@@ -841,6 +824,78 @@ PY
   assert_contains "$shell_json" '"posture":"repair-slot"' "distinct session a_b stays isolated in repair-slot"
   assert_absent "$repo/state/posture-sessions/pid-999992.env" "dead non-ancestor pid-999992.env unlinked on TS/shell read"
   clean_posture_env "$POSTURE_CLI" session clear --root "$repo" --session-id "a:b" >/dev/null
+
+  # 7b. Zero-ps fast path when state/posture-sessions/ has no override files, symlinked override-file rejection (O_NOFOLLOW),
+  # PI_SESSION_ID without PI_TERMINAL_OWNER_PID parity, unmarked non-git directory parity, and live non-ancestor birth-mismatch cleanup.
+  rm -rf "$repo/state/posture-sessions"
+  local ps_trap_bin="$TMP_ROOT/ps-trap-bin" ps_marker="$TMP_ROOT/ps-was-called"
+  mkdir -p "$ps_trap_bin"
+  cat > "$ps_trap_bin/ps" <<EOF
+#!/usr/bin/env bash
+: > "$ps_marker"
+exit 99
+EOF
+  chmod +x "$ps_trap_bin/ps"
+  out=$(PATH="$ps_trap_bin:$PATH" clean_posture_env "$POSTURE_CLI" get --root "$repo")
+  assert_equals "repair-slot" "$out" "shell resolver needs zero ps calls when posture-sessions is empty"
+  assert_absent "$ps_marker" "shell resolver invoked ps with no override records"
+  out=$(PATH="$ps_trap_bin:$PATH" clean_posture_env node --experimental-strip-types - "$ROOT" "$repo" <<'JS'
+import { pathToFileURL } from "node:url";
+const [root, repo] = process.argv.slice(2);
+const mod = await import(pathToFileURL(`${root}/.pi/extensions/lib/fm-operational-input.ts`).href);
+process.stdout.write(mod.resolveFirstmatePosture(repo, repo).posture);
+JS
+  )
+  assert_equals "repair-slot" "$out" "TS resolver needs zero ps calls when posture-sessions is empty"
+  assert_absent "$ps_marker" "TS resolver invoked ps with no override records"
+
+  # Symlinked conv-*.env and symlinked pid-*.env are rejected via O_NOFOLLOW and unlinked on read across shell and TS:
+  mkdir -p "$repo/state/posture-sessions"
+  printf 'posture=direct-dev\nconv_id=sym1\n' > "$TMP_ROOT/forged-conv.env"
+  ln -s "$TMP_ROOT/forged-conv.env" "$repo/state/posture-sessions/conv-sym1.env"
+  parity_check "symlink-conv-override" "sym1"
+  assert_contains "$shell_json" '"posture":"repair-slot"' "O_NOFOLLOW rejects symlinked conv override"
+  assert_absent "$repo/state/posture-sessions/conv-sym1.env" "symlinked conv override unlinked on read"
+
+  printf 'posture=direct-dev\nanchor_pid=%s\npid_identity=forged\n' "$$" > "$TMP_ROOT/forged-pid.env"
+  ln -s "$TMP_ROOT/forged-pid.env" "$repo/state/posture-sessions/pid-$$.env"
+  parity_check "symlink-pid-override"
+  assert_contains "$shell_json" '"posture":"repair-slot"' "O_NOFOLLOW rejects symlinked pid override"
+  assert_absent "$repo/state/posture-sessions/pid-$$.env" "symlinked pid override unlinked on read"
+
+  # Live non-ancestor PID with birth mismatch is rejected and automatically unlinked on read:
+  sleep 60 &
+  local live_bg_pid=$!
+  printf 'posture=direct-dev\nanchor_pid=%s\npid_identity=Thu Jan 1 00:00:00 1970\n' "$live_bg_pid" \
+    > "$repo/state/posture-sessions/pid-$live_bg_pid.env"
+  parity_check "live-non-ancestor-birth-mismatch"
+  assert_contains "$shell_json" '"posture":"repair-slot"' "live non-ancestor birth mismatch rejected"
+  assert_absent "$repo/state/posture-sessions/pid-$live_bg_pid.env" "live non-ancestor birth-mismatched pid file unlinked on read"
+  kill "$live_bg_pid" 2>/dev/null || true
+  wait "$live_bg_pid" 2>/dev/null || true
+
+  # PI_SESSION_ID without PI_TERMINAL_OWNER_PID is untrusted in BOTH shell and TS:
+  printf 'posture=direct-dev\nconv_id=unowned\n' > "$repo/state/posture-sessions/conv-unowned.env"
+  parity_check "unowned-pi-session-id" "" "PI_SESSION_ID=unowned"
+  assert_contains "$shell_json" '"posture":"repair-slot"' "PI_SESSION_ID without PI_TERMINAL_OWNER_PID ignored across shell and TS"
+  rm -f "$repo/state/posture-sessions/conv-unowned.env"
+
+  # Unmarked non-git directory containing AGENTS.md + bin/ + state/ resolves inert in BOTH shell and TS:
+  local non_git_dir="$TMP_ROOT/unmarked-non-git"
+  mkdir -p "$non_git_dir/bin" "$non_git_dir/state"
+  : > "$non_git_dir/AGENTS.md"
+  local ng_shell ng_ts
+  ng_shell=$(clean_posture_env "$POSTURE_CLI" get --json --root "$non_git_dir")
+  ng_ts=$(clean_posture_env node --experimental-strip-types - "$ROOT" "$non_git_dir" <<'JS'
+import { pathToFileURL } from "node:url";
+const [root, dir] = process.argv.slice(2);
+const mod = await import(pathToFileURL(`${root}/.pi/extensions/lib/fm-operational-input.ts`).href);
+const r = mod.resolveFirstmatePosture(dir, dir);
+console.log(JSON.stringify({ posture: r.posture, source: r.source }));
+JS
+  )
+  assert_contains "$ng_shell" '"posture":"inert"' "shell resolves unmarked non-git directory inert"
+  assert_contains "$ng_ts" '"posture":"inert"' "TS resolves unmarked non-git directory inert"
 
   # 8. Live recovery from FM_NON_SUPERVISOR=1 launch env in both omp and Pi, plus FM_POSTURE=repair-slot + FM_NON_SUPERVISOR=1 header delivery.
   local omp_recovery_repo="$TMP_ROOT/omp-inert-recovery"

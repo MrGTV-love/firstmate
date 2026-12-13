@@ -16,6 +16,8 @@
 #     .fm-dev-checkout) remain eligible without manual migration.
 
 _FM_PRIMARY_SCOPE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+FM_RESOLVED_POSTURE="${FM_RESOLVED_POSTURE:-}"
+FM_POSTURE_EFFECTIVE_STATE="${FM_POSTURE_EFFECTIVE_STATE:-}"
 
 # Return 0 when $1 carries a genuine secondmate-home marker.
 fm_root_is_secondmate_home() {
@@ -72,6 +74,18 @@ fm_posture_payload_session_id_to() {  # <out-var> <payload>
   printf -v "$1" '%s' "$extracted"
 }
 
+# Return 0 when $1 carries a top-level .git directory or gitfile (never a symlink).
+fm_root_has_git_marker() {
+  local marker="$1/.git"
+  [ ! -L "$marker" ] && { [ -d "$marker" ] || [ -f "$marker" ]; }
+}
+
+# Return 0 when $1 is a linked git worktree (.git regular gitfile, never a symlink).
+fm_root_is_linked_worktree() {
+  local marker="$1/.git"
+  [ ! -L "$marker" ] && [ -f "$marker" ]
+}
+
 # Return 0 when $1 is a valid Firstmate code root and $2 (default $1) qualifies
 # as an operational home identity, regardless of whether its state dir exists
 # yet. A pane that FM_TASK_ID marks as a task worker never matches. A home
@@ -79,8 +93,8 @@ fm_posture_payload_session_id_to() {  # <out-var> <payload>
 # different git checkout never qualifies a checkout carrying its own
 # config/home-posture, .fm-dev-checkout, or an unmarked linked worktree.
 fm_primary_root_matches() {
-  local root=$1 home=${2:-$1} check_dir git_dir git_common_dir
-  local canon_root=$root canon_home=$home root_git root_common
+  local root=$1 home=${2:-$1} check_dir
+  local canon_root=$root canon_home=$home
   [ -z "${FM_TASK_ID:-}" ] || return 1
   [ -f "$root/AGENTS.md" ] || return 1
   [ -d "$root/bin" ] || return 1
@@ -88,31 +102,27 @@ fm_primary_root_matches() {
   [ -d "$home" ] && canon_home=$(cd -P -- "$home" 2>/dev/null && pwd -P || printf '%s' "$home")
   if [ "$canon_home" != "$canon_root" ] \
     && ! fm_root_is_secondmate_home "$canon_home" \
-    && git -C "$canon_home" rev-parse --git-dir >/dev/null 2>&1; then
-    [ -f "$canon_root/config/home-posture" ] && [ ! -L "$canon_root/config/home-posture" ] && return 1
+    && fm_root_has_git_marker "$canon_home"; then
+    { [ -e "$canon_root/config/home-posture" ] || [ -L "$canon_root/config/home-posture" ]; } && return 1
     fm_root_is_dev_checkout "$canon_root" && return 1
-    if ! fm_root_is_secondmate_home "$canon_root"; then
-      root_git=$(git -C "$canon_root" rev-parse --path-format=absolute --git-dir 2>/dev/null || true)
-      root_common=$(git -C "$canon_root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
-      [ -n "$root_git" ] && [ -n "$root_common" ] && [ "$root_git" != "$root_common" ] && return 1
+    if ! fm_root_is_secondmate_home "$canon_root" && fm_root_is_linked_worktree "$canon_root"; then
+      return 1
     fi
   fi
-  fm_root_is_dev_checkout "$home" && return 1
-  if fm_root_is_secondmate_home "$home" || fm_root_is_primary_home "$home"; then
+  fm_root_is_dev_checkout "$canon_home" && return 1
+  if fm_root_is_secondmate_home "$canon_home" || fm_root_is_primary_home "$canon_home"; then
     return 0
   fi
-  check_dir=$home
-  if ! git -C "$home" rev-parse --git-dir >/dev/null 2>&1; then
-    [ "$home" != "$root" ] || return 1
-    fm_root_is_dev_checkout "$root" && return 1
-    if fm_root_is_secondmate_home "$root" || fm_root_is_primary_home "$root"; then
+  check_dir=$canon_home
+  if ! fm_root_has_git_marker "$canon_home"; then
+    [ "$canon_home" != "$canon_root" ] || return 1
+    fm_root_is_dev_checkout "$canon_root" && return 1
+    if fm_root_is_secondmate_home "$canon_root" || fm_root_is_primary_home "$canon_root"; then
       return 0
     fi
-    check_dir=$root
+    check_dir=$canon_root
   fi
-  git_dir=$(git -C "$check_dir" rev-parse --git-dir 2>/dev/null) || return 1
-  git_common_dir=$(git -C "$check_dir" rev-parse --git-common-dir 2>/dev/null) || return 1
-  [ "$git_dir" = "$git_common_dir" ]
+  fm_root_has_git_marker "$check_dir" && ! fm_root_is_linked_worktree "$check_dir"
 }
 
 # Return 0 when $1 is a valid code root, $3 (default $1) is an operational home
@@ -130,7 +140,7 @@ fm_supervisor_hook_active() {
   local root=$1 home=$2 state=$3 payload_sid=${4:-}
   if ! declare -F fm_resolve_posture >/dev/null 2>&1 \
     && [ -r "$_FM_PRIMARY_SCOPE_DIR/fm-posture-lib.sh" ]; then
-    # shellcheck source=bin/fm-posture-lib.sh
+    # shellcheck source=/dev/null
     . "$_FM_PRIMARY_SCOPE_DIR/fm-posture-lib.sh"
   fi
   if declare -F fm_resolve_posture >/dev/null 2>&1; then

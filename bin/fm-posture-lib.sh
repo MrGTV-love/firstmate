@@ -27,6 +27,7 @@ FM_POSTURE_SOURCE=""
 FM_POSTURE_KEY=""
 FM_POSTURE_EFFECTIVE_HOME=""
 FM_POSTURE_EFFECTIVE_STATE=""
+FM_HARNESS_IS_CLAUDE="${FM_HARNESS_IS_CLAUDE:-0}"
 FM_POSTURE_CONFIG_VALUE=""
 
 fm_posture_is_valid_mode() {  # <value>
@@ -60,18 +61,58 @@ fm_posture_safe_id_to() {  # <out-var> <raw-id>
   printf -v "$1" '%s' "$safe"
 }
 
+# Descriptor-bound no-follow regular-file reader (CV-07).
+# Returns 0 and assigns content to <out-var> when <file> is a regular non-symlink
+# file opened with O_NOFOLLOW + fstat S_ISREG, 1 when absent (ENOENT), and 2 when
+# <file> is a symlink, non-regular file, or unreadable.
+_fm_posture_read_regular_nofollow_to() {  # <out-var> <file>
+  local _fmp_out=$1 _fmp_file=$2 _fmp_buf='' _fmp_rc=0
+  printf -v "$_fmp_out" '%s' ""
+  if [ ! -e "$_fmp_file" ] && [ ! -L "$_fmp_file" ]; then
+    return 1
+  fi
+  if command -v python3 >/dev/null 2>&1; then
+    _fmp_buf=$(python3 -c '
+import os, stat, sys
+p = sys.argv[1]
+flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+try:
+    fd = os.open(p, flags)
+except FileNotFoundError:
+    sys.exit(1)
+except OSError:
+    sys.exit(2)
+try:
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode):
+        sys.exit(2)
+    sys.stdout.write(os.read(fd, 65536).decode("utf-8", "replace"))
+finally:
+    os.close(fd)
+' "$_fmp_file" 2>/dev/null) || _fmp_rc=$?
+    if [ "$_fmp_rc" -ne 0 ]; then
+      [ "$_fmp_rc" -eq 1 ] && return 1
+      return 2
+    fi
+    printf -v "$_fmp_out" '%s' "$_fmp_buf"
+    return 0
+  fi
+  if [ -L "$_fmp_file" ] || [ ! -f "$_fmp_file" ] || [ ! -r "$_fmp_file" ]; then
+    return 2
+  fi
+  _fmp_buf=$(cat "$_fmp_file" 2>/dev/null) || return 2
+  printf -v "$_fmp_out" '%s' "$_fmp_buf"
+  return 0
+}
+
 # Returns 0 when a valid mode was read into FM_POSTURE_CONFIG_VALUE, 1 when the
 # config file is absent or blank/comment-only, and 2 when the path exists as a
 # symlink, non-regular/unreadable file, or contains an invalid mode token.
 fm_posture_read_config_file() {  # <file>
-  local file=$1 line token
+  local file=$1 content='' rc=0 line token
   FM_POSTURE_CONFIG_VALUE=
-  if [ ! -e "$file" ] && [ ! -L "$file" ]; then
-    return 1
-  fi
-  if [ -L "$file" ] || [ ! -f "$file" ] || [ ! -r "$file" ]; then
-    return 2
-  fi
+  _fm_posture_read_regular_nofollow_to content "$file" || rc=$?
+  [ "$rc" -eq 0 ] || return "$rc"
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line%%#*}
     token=${line#"${line%%[![:space:]]*}"}
@@ -82,7 +123,9 @@ fm_posture_read_config_file() {  # <file>
       return 0
     fi
     return 2
-  done < "$file"
+  done <<EOF
+$content
+EOF
   return 1
 }
 
@@ -91,24 +134,20 @@ fm_posture_read_config_file() {  # <file>
 # a checkout that carries its own config/home-posture or an unmarked linked worktree.
 fm_posture_effective_paths() {  # <root> [<home>] [<state>]
   local root=$1 home=${2:-$1} state=${3:-}
-  local canon_root canon_home root_git root_common ignore_foreign=0
+  local canon_root canon_home ignore_foreign=0
   fm_posture_canon_dir_to canon_root "$root"
   fm_posture_canon_dir_to canon_home "$home"
   [ -n "$state" ] || state="$canon_home/state"
 
   if [ -n "$canon_home" ] && [ "$canon_home" != "$canon_root" ]; then
     if ! fm_root_is_secondmate_home "$canon_home" \
-      && git -C "$canon_home" rev-parse --git-dir >/dev/null 2>&1; then
+      && fm_root_has_git_marker "$canon_home"; then
       if [ -e "$canon_root/config/home-posture" ] || [ -L "$canon_root/config/home-posture" ]; then
         ignore_foreign=1
       elif fm_root_is_dev_checkout "$canon_root"; then
         ignore_foreign=1
-      elif ! fm_root_is_secondmate_home "$canon_root"; then
-        root_git=$(git -C "$canon_root" rev-parse --path-format=absolute --git-dir 2>/dev/null || true)
-        root_common=$(git -C "$canon_root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
-        if [ -n "$root_git" ] && [ -n "$root_common" ] && [ "$root_git" != "$root_common" ]; then
-          ignore_foreign=1
-        fi
+      elif ! fm_root_is_secondmate_home "$canon_root" && fm_root_is_linked_worktree "$canon_root"; then
+        ignore_foreign=1
       fi
     fi
   fi
@@ -124,7 +163,7 @@ fm_posture_effective_paths() {  # <root> [<home>] [<state>]
 
 _fm_posture_ensure_lock_lib() {
   if ! declare -F fm_harness_ancestry_pids >/dev/null 2>&1; then
-    # shellcheck source=bin/fm-session-lock-lib.sh
+    # shellcheck source=/dev/null
     . "$_FM_POSTURE_LIB_DIR/fm-session-lock-lib.sh"
   fi
 }
@@ -182,18 +221,21 @@ _fm_posture_harness_pids() {
 }
 
 _fm_posture_read_env_record() {  # <file>
-  local file=$1 key val
+  local file=$1 content='' rc=0 key val
   _FM_REC_POSTURE=
   _FM_REC_PID=
   _FM_REC_IDENTITY=
-  [ -f "$file" ] && [ ! -L "$file" ] || return 1
+  _fm_posture_read_regular_nofollow_to content "$file" || rc=$?
+  [ "$rc" -eq 0 ] || return 1
   while IFS='=' read -r key val || [ -n "$key" ]; do
     case "$key" in
       posture) _FM_REC_POSTURE=$val ;;
       anchor_pid) _FM_REC_PID=$val ;;
       pid_identity) _FM_REC_IDENTITY=$val ;;
     esac
-  done < "$file"
+  done <<EOF
+$content
+EOF
   fm_posture_is_valid_mode "$_FM_REC_POSTURE"
 }
 
@@ -229,14 +271,19 @@ _fm_posture_match_session_override() {  # <sessions-dir> [<payload-session-id>]
   local ancestry='' trusted_sid='' cpid live_id
   [ -d "$sess_dir" ] && [ ! -L "$sess_dir" ] || return 1
 
-  # Sweep stale/dead/symlinked pid-*.env records (including non-ancestor dead PIDs) on every read.
-  local has_pid_rec=0 has_conv_rec=0 entry entry_base entry_pid
-  for entry in "$sess_dir"/pid-*.env; do
+  # Sweep symlinked, malformed, dead, or birth-mismatched pid-*.env records (including non-ancestor PIDs) on every read,
+  # and unlink symlinked conv-*.env entries.
+  local has_pid_rec=0 has_conv_rec=0 entry entry_base entry_pid entry_birth
+  for entry in "$sess_dir"/conv-*.env; do
     [ -e "$entry" ] || [ -L "$entry" ] || continue
     if [ -L "$entry" ]; then
       rm -f "$entry" 2>/dev/null || true
       continue
     fi
+    has_conv_rec=1
+  done
+  for entry in "$sess_dir"/pid-*.env; do
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
     entry_base=${entry##*/pid-}
     entry_pid=${entry_base%.env}
     case "$entry_pid" in
@@ -245,12 +292,21 @@ _fm_posture_match_session_override() {  # <sessions-dir> [<payload-session-id>]
         continue
         ;;
     esac
+    if ! _fm_posture_read_env_record "$entry" || [ -z "$_FM_REC_IDENTITY" ]; then
+      rm -f "$entry" 2>/dev/null || true
+      continue
+    fi
     if ! kill -0 "$entry_pid" 2>/dev/null; then
       _fm_posture_ensure_lock_lib
       if ! fm_session_pid_alive "$entry_pid"; then
         rm -f "$entry" 2>/dev/null || true
         continue
       fi
+    fi
+    entry_birth=$(fm_posture_pid_birth "$entry_pid" 2>/dev/null || true)
+    if [ -z "$entry_birth" ] || [ "$entry_birth" != "$_FM_REC_IDENTITY" ]; then
+      rm -f "$entry" 2>/dev/null || true
+      continue
     fi
     has_pid_rec=1
   done
@@ -268,12 +324,6 @@ _fm_posture_match_session_override() {  # <sessions-dir> [<payload-session-id>]
     fi
   fi
 
-  for entry in "$sess_dir"/conv-*.env; do
-    if [ -e "$entry" ] || [ -L "$entry" ]; then
-      has_conv_rec=1
-      break
-    fi
-  done
   [ "$has_pid_rec" -eq 1 ] || [ "$has_conv_rec" -eq 1 ] || return 1
 
   _fm_posture_ensure_lock_lib
