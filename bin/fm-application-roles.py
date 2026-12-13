@@ -54,6 +54,13 @@ ROUTES = {
     "agy": ("agy", "", "gemini"),
     "claude": ("teamclaude", "", "claude"),
 }
+# Accepted effort tokens per application boundary (model-and-effort.md, omp --help).
+# OMP GLM and Backpass keep their narrower effort rules in their own checks.
+AGENT_EFFORTS = {
+    "omp": ("off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"),
+    "agy": ("low", "medium", "high", "xhigh", "max"),
+    "claude": ("low", "medium", "high", "xhigh", "max"),
+}
 PARSE = '''include "fm-model-family";
     [.models[] | (.resolved_id // .id) | parse | select(.version != [])]'''
 
@@ -78,8 +85,7 @@ def requirements(spec):
     # additionally defines Luna as fast and other GPT tiers as powerful.
     if agent == "omp" and any((t == "luna") != (spec["reasoning"] == "fast") for t in tiers):
         raise AdmissionError("incompatible Backpass reasoning class")
-    levels = ("off", "auto", "low", "high", "max") if agent == "omp" else ("low", "medium", "high", "xhigh", "max")
-    if spec["effort"] not in levels:
+    if not isinstance(spec["effort"], str) or spec["effort"] not in AGENT_EFFORTS[agent]:
         raise AdmissionError("incomplete or unsupported application effort")
     return {key: spec[key] for key in ("agent", "effort", "effortSource", "reasoning")}
 
