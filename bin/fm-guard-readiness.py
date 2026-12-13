@@ -1899,7 +1899,8 @@ def _extract_session_served_models_and_prompts(jsonl_bytes):
 
     for entry in entries:
         etype = entry.get("type")
-        msg = entry.get("message") if isinstance(entry.get("message"), dict) else {}
+        msg = entry.get("data" if etype == "user/message" else "message")
+        msg = msg if isinstance(msg, dict) else {}
         if etype == "user" or msg.get("role") == "user":
             content = msg.get("content")
             if isinstance(content, str):
@@ -1929,8 +1930,6 @@ def _extract_session_served_models_and_prompts(jsonl_bytes):
                 has_missing_model = True
             elif nm:
                 served.add(nm)
-            if isinstance(entry.get("prompt"), str):
-                prompts.append(entry["prompt"])
         elif etype == "assistant/message":
             saw_model_field = True
             src = ((entry.get("data") or {}).get("message") or {}).get("source") or {}
@@ -1942,8 +1941,9 @@ def _extract_session_served_models_and_prompts(jsonl_bytes):
                 has_missing_model = True
             elif nm:
                 served.add(nm)
-        if isinstance(entry.get("prompt"), str):
-            prompts.append(entry["prompt"])
+        sent = entry.get("content" if etype == "USER_INPUT" else "prompt")
+        if isinstance(sent, str):
+            prompts.append(sent)
 
     if not saw_model_field or has_missing_model or not served:
         return None, None, "session-record.jsonl lacks authenticated non-<synthetic> served model entries"

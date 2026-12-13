@@ -3,6 +3,7 @@
 # hands its reviewer the Round 1 review, the plan lines changed since, and the rule
 # that only those can FAIL it, and refuses a record its Round 1 seal does not match.
 # When the changed lines are not available, Round 2 stays a full review.
+# A DeepSeek or Gemini review is recorded only when its transcript holds the prompt it was sent.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -148,6 +149,13 @@ SH
   cl_fresh
   mkdir -p "$cdir/staged/state"
   cl_round 2 PASS "$cdir/staged/state"; cl_full "no seal"
+  # A caller that gives each round a new state folder and carries the Round 1 seal into it gets the closure round.
+  cl_fresh
+  mkdir -p "$cdir/carried/state"; cp "$seal" "$cdir/carried/state/"
+  printf '# D\nline one\nline two, now safe\n' > "$rec/design.md"
+  cl_round 2 PASS "$cdir/carried/state"
+  [ "$RC" -eq 0 ] || fail "Round 2 must run on a Round 1 seal carried into a new state folder: $OUT"
+  cl_rule "seal carried into a new state folder"; cl_diff '+line two, now safe'
   for kind in PASS 'PASS WITH NOTES'; do
     cl_fresh; rm -f "$rec/pre-code-check.md" "$seal"; cl_round 1 "$kind"
     cp "$rec/pre-code-check.md" "$cdir/round1.md"
@@ -196,4 +204,64 @@ PY
   pass "pre-code Round 2 gets the Round 1 findings, the changed lines, and the closure rule, and refuses a record its seal does not match"
 }
 
+test_transcript_must_hold_the_prompt() {
+  local cdir="$TMP_ROOT/transcripts" home rec repo bin kind model
+  home="$cdir/home"; rec="$home/data/t-read"; repo="$cdir/repo"; bin="$cdir/bin"
+  mkdir -p "$home/state" "$home/config" "$rec" "$bin"
+  git init -q -b main "$repo"
+  git -C "$repo" -c user.name=fixture -c user.email=fixture@example.invalid commit -q --allow-empty -m base
+  printf '%s\n' '{"rules":[{"when":"Isolated independent quality review of a specific pull request","use":[{"harness":"dsh","model":"deepseek/deepseek-v4-flash"},{"harness":"agy","model":"gemini-4-neon-xhigh"}],"fallback":[]}]}' \
+    > "$home/config/crew-dispatch.json"
+  printf '%s\n' '{"schema":"fm-case-plan.v1","task_id":"t-read"}' > "$rec/case-plan.json"
+  printf '%s  case-plan.json\n' "$(shasum -a 256 "$rec/case-plan.json" | cut -d ' ' -f 1)" > "$rec/case-plan.sha256"
+  printf '# D\n' > "$rec/design.md"
+  # Each fake writes the record types its real command line writes, with the prompt it was sent or the text in $cdir/recorded.
+  # (A file, because the tool gives its reviewer a cleaned environment.)
+  cat > "$bin/review" <<SH
+#!/usr/bin/env bash
+set -eu
+{ printf 'Model: %s\nRound: 1/2\nVerdict: PASS\n' "\$2"; printf '%s\n' "\$1" | grep -E '^(Plan|Design)-SHA256: ' | sort -u -r; } > pre-code-check.md
+SH
+  cat > "$bin/dsh" <<SH
+#!/usr/bin/env bash
+set -eu
+sent=\$5; [ ! -e "$cdir/recorded" ] || sent=\$(cat "$cdir/recorded")
+root=\$("$JQ_BIN" -r '.[] | select(.id == "session-persistence-jsonl").config.root' "\$4")
+mkdir -p "\$root/work/session-1"
+"$JQ_BIN" -nc --arg p "\$sent" '{type:"user/message",data:{role:"user",source:{kind:"user"},content:[{type:"text",text:\$p}]}},
+  {type:"assistant/message",data:{message:{role:"assistant",source:{provider:"deepseek-official",model:"deepseek-v4-flash"}}}}' > "\$root/work/session-1/session.v4.jsonl"
+review "\$5" deepseek/deepseek-v4-flash
+SH
+  cat > "$bin/agy" <<SH
+#!/usr/bin/env bash
+set -eu
+sent=\$2; [ ! -e "$cdir/recorded" ] || sent=\$(cat "$cdir/recorded")
+logs="\$AGY_APP_DATA_DIR/brain/conv-1/.system_generated/logs"; mkdir -p "\$logs"
+"$JQ_BIN" -nc --arg p "\$sent" '{step_index:0,type:"USER_INPUT",source:"USER_EXPLICIT",content:\$p},
+  {step_index:1,type:"PLANNER_RESPONSE",source:"MODEL",model:"gemini-4-neon-xhigh",content:"reviewed"}' > "\$logs/transcript.jsonl"
+review "\$2" gemini-4-neon-xhigh
+echo '{"conversation_id":"conv-1"}'
+SH
+  chmod +x "$bin"/*
+  tr_run() {  # <model>: sets OUT and RC
+    RC=0; rm -f "$home/state/t-read.pre-code-seal.json" "$rec/pre-code-check.md"
+    OUT=$(AGY_APP_DATA_DIR="$cdir/agy" PATH="$bin:$PATH" python3 "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" \
+      --base main --task-id t-read --state-dir "$home/state" --config-dir "$home/config" --author-models claude-opus-5-5 --model "$1" --json 2>&1) || RC=$?
+  }
+  for model in deepseek/deepseek-v4-flash gemini-4-neon-xhigh; do
+    tr_run "$model"
+    [ "$RC" -eq 0 ] || fail "a $model review whose transcript holds its prompt must be recorded: $OUT"
+    # shellcheck disable=SC2016 # $m is jq's own variable.
+    "$JQ_BIN" -e --arg m "$model" '.pre_code_verdict == "PASS" and .authenticated_served_models == [$m]' "$home/state/t-read.pre-code-seal.json" >/dev/null \
+      || fail "the seal must name the model that served the $model review"
+    for kind in "" "Pre-code review for task_id: t-read with no digests"; do
+      printf '%s' "$kind" > "$cdir/recorded"; tr_run "$model"; rm "$cdir/recorded"
+      [ "$RC" -ne 0 ] && [ ! -e "$home/state/t-read.pre-code-seal.json" ] || fail "a $model transcript without the prompt that was sent must be refused, got: $OUT"
+      assert_contains "$OUT" "missing prompt-digest binding" "the $model refusal must name the missing prompt"
+    done
+  done
+  pass "a DeepSeek or Gemini pre-code review is recorded only when its transcript holds the prompt it was sent"
+}
+
 test_round2_is_a_closure_round
+test_transcript_must_hold_the_prompt
