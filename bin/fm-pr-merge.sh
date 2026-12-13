@@ -2389,8 +2389,8 @@ FIELDS
 
 # shellcheck source=bin/fm-pr-merge-stacked-lib.sh
 . "$SCRIPT_DIR/fm-pr-merge-stacked-lib.sh"
-github_snapshot_stacked_children() { fm_pr_github_snapshot_stacked_children "$@"; }
-github_notify_stacked_children() { fm_pr_github_notify_stacked_children "$@"; }
+github_snapshot_stacked_children() { fm_pr_github_snapshot_stacked_children; }
+github_notify_stacked_children() { fm_pr_github_notify_stacked_children; }
 
 github_read_outcome_with_gh_axi() {
   local output state
