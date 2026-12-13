@@ -7214,12 +7214,45 @@
         },
         {
           "file": "bin/fm-arm-pretool-check.sh",
-          "match": "exit 2"
+          "match": "exit 2",
+          "key": "site:bin/fm-arm-pretool-check.sh:f05ba9904f"
         },
         {
           "file": "bin/fm-arm-command-policy.mjs",
-          "match": "deny(\"",
-          "count": 11
+          "match": "deny(\"broad-watcher-kill\")"
+        },
+        {
+          "file": "bin/fm-arm-command-policy.mjs",
+          "match": "deny(\"unclassifiable-protected-command\")"
+        },
+        {
+          "file": "bin/fm-arm-command-policy.mjs",
+          "match": "deny(\"watcher-non-supervisor\")"
+        },
+        {
+          "file": "bin/fm-arm-command-policy.mjs",
+          "match": "deny(\"watcher-direct\")"
+        },
+        {
+          "file": "bin/fm-arm-command-policy.mjs",
+          "match": "deny(\"watcher-nested\")",
+          "count": 3
+        },
+        {
+          "file": "bin/fm-arm-command-policy.mjs",
+          "match": "deny(\"watcher-background\")"
+        },
+        {
+          "file": "bin/fm-arm-command-policy.mjs",
+          "match": "deny(\"watcher-pipeline\")"
+        },
+        {
+          "file": "bin/fm-arm-command-policy.mjs",
+          "match": "deny(\"watcher-redirection\")"
+        },
+        {
+          "file": "bin/fm-arm-command-policy.mjs",
+          "match": "deny(\"watcher-bundled\")"
         },
         {
           "file": "bin/fm-arm-command-policy.mjs",

@@ -589,30 +589,68 @@ PY
 
 check_diff_design_readiness || exit 1
 
-GUARD_FAILED=0
+GUARD_FAILED=0; LAST_CI_GUARD_RC=0
 run_ci_guard() {  # <repo-relative script> <args...>
   local script=$1 rc=0 start=$SECONDS
-  shift
-  [ -x "$script" ] || return 0
+  shift; LAST_CI_GUARD_RC=0; [ -x "$script" ] || return 0
   echo "fm-prepush-check: running $script $*"
-  "./$script" "$@" || rc=$?
+  "./$script" "$@" || rc=$?; LAST_CI_GUARD_RC=$rc
   echo "CI_GUARD $script rc=$rc secs=$((SECONDS - start))"
   [ "$rc" -eq 0 ] || GUARD_FAILED=1
 }
 if [ -x "$TOPLEVEL/bin/fm-fast-guards.sh" ]; then
+  [ -x "$TOPLEVEL/bin/fm-preflight.sh" ] && run_ci_guard bin/fm-preflight.sh check --base "$BASE_SHA" --root "$TOPLEVEL"
   run_ci_guard bin/fm-fast-guards.sh --base "$RESOLVED_BASE" --root "$TOPLEVEL" --skip-lint
 else
-  run_ci_guard bin/fm-pr-guards.sh --base "$BASE_SHA"
-  run_ci_guard bin/fm-test-run.sh --check-coverage
+  run_ci_guard bin/fm-pr-guards.sh --base "$BASE_SHA"; run_ci_guard bin/fm-test-run.sh --check-coverage
 fi
-run_ci_guard bin/fm-lint.sh --changed-base "$BASE_SHA"
+CODE_CLOSURE_SHA=""
+LINT_CLOSURE_SHA=""
+run_lint_with_closure_cache() {
+  local clean_tree=0 gcommon="" marker="" LINT_CLOSURE_REUSABLE=0
+  if [ -x "$TOPLEVEL/bin/fm-preflight.sh" ]; then
+    local ch_out=""
+    ch_out=$("$TOPLEVEL/bin/fm-preflight.sh" closure-hash --root "$TOPLEVEL" --base "$BASE_SHA" 2>/dev/null || true)
+    CODE_CLOSURE_SHA=$(printf '%s\n' "$ch_out" | sed -n 's/^CODE_CLOSURE_SHA256=//p')
+    LINT_CLOSURE_SHA=$(printf '%s\n' "$ch_out" | sed -n 's/^LINT_CLOSURE_SHA256=//p')
+    [ -z "$(git status --porcelain --untracked-files=all 2>/dev/null)" ] && clean_tree=1
+    gcommon=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || git rev-parse --git-common-dir 2>/dev/null || true)
+    if [ "$clean_tree" -eq 1 ] && [ "${FM_PREPUSH_NO_CLOSURE_CACHE:-0}" != "1" ] && [ -n "$LINT_CLOSURE_SHA" ] && [ -n "$gcommon" ]; then
+      marker="$gcommon/fm-cache/lint-closures/$LINT_CLOSURE_SHA.ok"
+      if [ -f "$marker" ] && [ ! -L "$marker" ] && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if isinstance(d,dict) and d.get("ok") is True and d.get("exit_code")==0 and d.get("lint_closure_sha256")==sys.argv[2] else 1)' "$marker" "$LINT_CLOSURE_SHA" 2>/dev/null; then
+        LINT_CLOSURE_REUSABLE=1
+      fi
+    fi
+  fi
+  # FM_DECISION_D9_LINT_CLOSURE_REUSE
+  if [ "$LINT_CLOSURE_REUSABLE" -eq 1 ] && [ -x "bin/fm-lint.sh" ]; then
+    echo "fm-prepush-check: reusing verified lint-closure receipt $LINT_CLOSURE_SHA"
+    echo "CI_GUARD bin/fm-lint.sh rc=0 secs=0"
+    return 0
+  fi
+  run_ci_guard bin/fm-lint.sh --changed-base "$BASE_SHA"
+  if [ "$LAST_CI_GUARD_RC" -eq 0 ] && [ "$clean_tree" -eq 1 ] && [ -n "$LINT_CLOSURE_SHA" ] && [ -n "$gcommon" ]; then
+    mkdir -p "$gcommon/fm-cache/lint-closures" 2>/dev/null && python3 -c 'import json,os,sys,tempfile
+d,sha,b,h = sys.argv[1:5]
+fd,tp = tempfile.mkstemp(prefix=".tmp.", dir=d)
+os.write(fd, (json.dumps({"ok":True,"exit_code":0,"lint_closure_sha256":sha,"base_sha":b,"recorded_head":h})+"\n").encode())
+os.close(fd)
+os.replace(tp, os.path.join(d, sha + ".ok"))' "$gcommon/fm-cache/lint-closures" "$LINT_CLOSURE_SHA" "$BASE_SHA" "$HEAD_SHA" 2>/dev/null || true
+  fi
+}
+run_lint_with_closure_cache
 if [ "$GUARD_FAILED" -ne 0 ]; then
   echo "fm-prepush-check: FAIL: a CI guard above failed, so CI would fail the same way; fix it before pushing" >&2
   exit 1
 fi
 
+emit_prepush_receipt() {
+  [ -z "$CODE_CLOSURE_SHA" ] || echo "PREPUSH_RECEIPT head=$HEAD_SHA base=$BASE_SHA code_closure=$CODE_CLOSURE_SHA lint_closure=$LINT_CLOSURE_SHA rc=0"
+}
+
 if [ ! -f .pre-commit-config.yaml ]; then
   echo "fm-prepush-check: no .pre-commit-config.yaml in $TOPLEVEL; nothing to run"
+  emit_prepush_receipt
   exit 0
 fi
 
@@ -629,3 +667,4 @@ BRANCH_REF=$(git symbolic-ref --quiet HEAD 2>/dev/null || printf 'HEAD')
 REMOTE_URL=$(git remote get-url --push origin 2>/dev/null || true)
 
 "${RUNNER[@]}" run --hook-stage pre-push --from-ref "$BASE_SHA" --to-ref "$HEAD_SHA" --local-branch "$BRANCH_REF" --remote-branch "$BRANCH_REF" --remote-name origin --remote-url "$REMOTE_URL"
+emit_prepush_receipt

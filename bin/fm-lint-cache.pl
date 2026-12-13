@@ -425,12 +425,33 @@ sub identity_path {
     return $absolute;
 }
 sub balanced_text {
-    my ($body, $position, $open, $close, $subs, $in_arith) = @_;
+    my ($bref, $position, $open, $close, $subs, $in_arith) = (ref($_[0]) ? $_[0] : \$_[0], @_[1 .. $#_]);
     my $start = $$position;
     my $depth = 1;
+    if ($open eq '(' && !$in_arith && !defined($subs) && index($$bref, 'case', $$position) < 0) {
+        my ($q, $bws, @qs) = ('', 1);
+        while ($$position < length $$bref) {
+            pos($$bref) = $$position;
+            if ($q eq '' && $$bref =~ /\G[ \t\r\n;|&]+/gc) { $$position = pos($$bref); $bws = 1; next; }
+            if ($q eq '' && $$bref =~ /\G[^'"\\#`()\s;|&]+/gc) { $$position = pos($$bref); $bws = 0; next; }
+            if ($q eq '"' && $$bref =~ /\G[^"\\\$`]+/gc) { $$position = pos($$bref); next; }
+            my $ch = substr($$bref, $$position, 1);
+            if ($q eq "'") { my $e = index($$bref, "'", $$position + 1); $$position = $e < 0 ? length($$bref) : $e + 1; $q = ''; $bws = 0; next; }
+            if ($ch eq '\\') { $$position += 2; $bws = 0 if $q eq '' && ($$position > length($$bref) || substr($$bref, $$position - 1, 1) ne "\n"); next; }
+            if ($q eq '`') { $q = '' if $ch eq '`'; $$position++; $bws = 0; next; }
+            if ($q eq '"') { if ($ch eq '"') { $q = ''; $$position++; $bws = 0; } elsif (substr($$bref, $$position, 2) eq '$(') { push @qs, $depth++; $q = ''; $bws = 1; $$position += 2; } else { $$position++; } next; }
+            if ($ch eq '#') { if ($bws) { my $e = index($$bref, "\n", $$position); $$position = $e < 0 ? length($$bref) : $e; $bws = 1; } else { $$position++; $bws = 0; } next; }
+            if ($ch eq "'" || $ch eq '"' || $ch eq '`') { $q = $ch; $$position++; $bws = 0; next; }
+            if ($ch eq '(') { $depth++; $$position++; $bws = 1; next; }
+            if ($ch eq ')') { $$position++; return substr($$bref, $start, $$position - $start - 1) if --$depth == 0; if (@qs && $qs[-1] == $depth && defined pop @qs) { $q = '"'; } else { $bws = 0; } next; }
+            $$position++; $bws = 0;
+        }
+        return substr($$bref, $start);
+    }
     my (@cases, @pat_depth, @pat_start, $cmd_start);
     $cmd_start = 1;
     my $track_case = ($open eq '(' && !$in_arith);
+    for my $body ($$bref) {
     while ($$position < length $body) {
         my $char = substr($body, $$position, 1);
         if ($char eq $open) {
@@ -521,9 +542,11 @@ sub balanced_text {
         $$position++ if $$position == $before;
     }
     return substr($body, $start);
+    }
 }
 sub shell_word {
-    my ($body, $position, $parameters, $stop, $literal) = @_;
+    my ($bref, $position, $parameters, $stop, $literal) = (ref($_[0]) ? $_[0] : \$_[0], @_[1 .. $#_]);
+    for my $body ($$bref) {
     my ($value, $quote, @subs) = ('', '');
     my $raw_start = $$position;
     while ($$position < length $body) {
@@ -597,6 +620,7 @@ sub shell_word {
         $$position++;
     }
     return {value => $value, raw => substr($body, $raw_start, $$position - $raw_start), subs => \@subs};
+    }
 }
 sub source_dependency {
     my ($path, $word, $deps, $finite_backend, $in_child) = @_;
@@ -849,89 +873,123 @@ sub scan_program {
     }
     command_dependencies($path, \@words, $deps, $child_deps, $finite_backend, $stdin, $in_child);
 }
+sub fast_directive_sources {
+    my ($path, @needles) = @_;
+    my ($raw, $pos, $ls, $ws, $len, @hd, %found) = (contents($path), 0, 1, 1, 0);
+    return () if !defined($raw) || index($raw, 'shellcheck') < 0;
+    my $idx = index($raw, 'source=');
+    while ($idx >= 0) { my $le0 = index($raw, "\n", $idx); $le0 = length($raw) if $le0 < 0; my $tail = substr($raw, $idx, $le0 - $idx); if (!@needles || grep { index($tail, $_) >= 0 } @needles) { my $ls0 = rindex(substr($raw, 0, $idx), "\n") + 1; $len = $le0 if substr($raw, $ls0, $idx - $ls0) =~ /\A[ \t]*#\s*shellcheck\b/; } $idx = index($raw, 'source=', $le0); }
+    return () unless $len;
+    my $body = substr($raw, 0, $len);
+    while ($pos < $len) {
+        if ($ls && @hd) {
+            while (@hd && $pos < $len) { my $nl = index($body, "\n", $pos); my $ln = $nl < 0 ? substr($body, $pos) : substr($body, $pos, $nl - $pos); $pos = $nl < 0 ? $len : $nl + 1; $ln =~ s/^\t+// if $hd[0][1]; shift @hd if $ln eq $hd[0][0]; }
+            next;
+        }
+        pos($body) = $pos;
+        if ($ls && $body =~ /\G[ \t]*#\s*shellcheck\s+([^\n]*)/gc) {
+            my $d = $1; $pos = pos($body); $pos++ if $pos < $len && substr($body, $pos, 1) eq "\n";
+            while ($d =~ /\bsource=(?:"([^"]+)"|'([^']+)'|([^\s#]+))/g) { my $s = $1 // $2 // $3; $found{$s} = 1 if $s ne '' && $s ne '/dev/null'; }
+            next;
+        }
+        $ls = 0; my $ch = substr($body, $pos, 1);
+        if ($ch eq "\n") { $pos++; $ls = 1; $ws = 1; next; }
+        if ($body =~ /\G[ \t\r]+/gc) { $pos = pos($body); $ws = 1; next; }
+        if ($ch eq '\\') { $pos += 2; $ws = 0 unless $pos <= $len && substr($body, $pos - 1, 1) eq "\n"; next; }
+        if ($ch eq "'") { my $e = index($body, "'", $pos + 1); $pos = $e < 0 ? $len : $e + 1; $ws = 0; next; }
+        if ($ch eq '`') { $pos++; while ($pos < $len) { my $c = substr($body, $pos++, 1); last if $c eq '`'; $pos++ if $c eq '\\' && $pos < $len; } $ws = 0; next; }
+        if ($ch eq '"') {
+            my ($dws, @dq) = (1, '"'); $pos++;
+            while ($pos < $len && @dq) {
+                pos($body) = $pos; my $top = $dq[-1];
+                if ($top eq '"' && $body =~ /\G[^"\\\$`]+/gc) { $pos = pos($body); next; }
+                if ($top eq '(' && $body =~ /\G[ \t\r\n;|&]+/gc) { $pos = pos($body); $dws = 1; next; }
+                if ($top eq '(' && $body =~ /\G[^'"\\#`()\s;|&]+/gc) { $pos = pos($body); $dws = 0; next; }
+                my $c = substr($body, $pos, 1);
+                if ($c eq '\\' && $top ne "'") { $pos += 2; $dws = 0 if $top eq '(' && ($pos > $len || substr($body, $pos - 1, 1) ne "\n"); }
+                elsif ($top eq "'") { my $e = index($body, "'", $pos); $pos = $e < 0 ? $len : $e + 1; pop @dq; $dws = 0; }
+                elsif ($top eq '`') { $pos++; pop @dq if $c eq '`'; $dws = 0; }
+                elsif ($top eq '"') { if ($c eq '"') { $pos++; pop @dq; $dws = 0; } elsif ($c eq '`') { $pos++; push @dq, '`'; } elsif ($c eq '$' && substr($body, $pos + 1, 1) eq '(') { $pos += 2; push @dq, '('; $dws = 1; } else { $pos++; } }
+                else { if ($c eq '#') { if ($dws) { my $e = index($body, "\n", $pos); $pos = $e < 0 ? $len : $e; $dws = 1; } else { $pos++; $dws = 0; } } elsif ($c eq "'" || $c eq '"' || $c eq '`') { $pos++; push @dq, $c; $dws = 0; } elsif ($c eq '(') { $pos++; push @dq, '('; $dws = 1; } elsif ($c eq ')') { $pos++; pop @dq; $dws = 0; } else { $pos++; $dws = 0; } }
+            }
+            $ws = 0; next;
+        }
+        if ($ch eq '#' && $ws) { my $nl = index($body, "\n", $pos); $pos = $nl < 0 ? $len : $nl; next; }
+        if ($body =~ /\G(?:[;|&()]|(?:[0-9]+)?(?:<<<|>>|<&|>&|<>)|&>)/gc) { $pos = pos($body); $ws = 1; next; }
+        if ($body =~ /\G(?:[0-9]+)?(<<-?)[ \t]*/gc) {
+            my ($op, $delim) = ($1, ''); $pos = pos($body);
+            while ($pos < $len && substr($body, $pos, 1) !~ /[\s;&|()<>]/) {
+                my $qc = substr($body, $pos, 1);
+                if ($qc eq "'") { my $e = index($body, "'", $pos + 1); $delim .= $e < 0 ? substr($body, $pos + 1) : substr($body, $pos + 1, $e - $pos - 1); $pos = $e < 0 ? $len : $e + 1; }
+                elsif ($qc eq '"') { $pos++; while ($pos < $len && substr($body, $pos, 1) ne '"') { $pos++ if substr($body, $pos, 1) eq '\\' && $pos + 1 < $len && substr($body, $pos + 1, 1) =~ /["\\\$`]/; $delim .= substr($body, $pos++, 1) if $pos < $len; } $pos++ if $pos < $len; }
+                elsif ($qc eq '\\') { $pos++; $delim .= substr($body, $pos++, 1) if $pos < $len; }
+                else { pos($body) = $pos; $body =~ /\G([^\s;&|()<>'"\\]+)/gc; $delim .= $1; $pos = pos($body); }
+            }
+            push @hd, [$delim, $op eq '<<-'] if length $delim; $ws = 0; next;
+        }
+        if ($body =~ /\G(?:[^\s\\'"#;|&()<>]+|[<>])/gc) { $pos = pos($body); $ws = 0; next; }
+        $pos++; $ws = 0;
+    }
+    return sort keys %found;
+}
+sub load_cached_deps {
+    my ($path, $dc, $dk) = @_;
+    return 0 unless defined $dk && open(my $cfh, '<', "$dc/$dk.deps");
+    local $/ = "\n"; my @r = map { chomp; $_ } <$cfh>; close $cfh;
+    my $rows = (@r == 5) ? "$r[1]\n$r[2]\n$r[3]\n$r[4]\n" : '';
+    if (@r != 5 || $r[0] ne ('deps-v3:' . $dk . ':' . sha256_hex("deps-v3\0$dk\0$rows")) || $r[1] !~ /\A[01]\z/) { unlink("$dc/$dk.deps"); return 0; }
+    $unknown{$path} = 1 if $r[1] eq '1'; $edges{$path} = [grep { length } split /\0/, $r[2]]; $select_edges{$path} = [grep { length } split /\0/, $r[3]]; $directive_edges{$path}{$_} = 1 for grep { length } split /\0/, $r[4];
+    return 1;
+}
 sub dependencies {
     my ($path) = @_;
     return @{$edges{$path}} if exists $edges{$path};
-    my $body = contents($path);
-    my (%deps, %child_deps);
-    my $finite_backend = identity_path($path) eq 'bin/fm-backend.sh';
-    if ($finite_backend) {
-        $deps{"bin/backends/$_.sh"} = 1 for qw(tmux herdr zellij orca cmux);
+    my ($body, $id) = (contents($path), identity_path($path));
+    my ($fb, $dc) = ($id eq 'bin/fm-backend.sh' ? 1 : 0, $ENV{FM_LINT_DEPS_CACHE_DIR} // (defined($cache) && $cache ne 'off' ? "$cache/deps-v1" : ''));
+    my $dk = (defined($body) && $dc ne '' && $dc ne 'off') ? sha256_hex("fm-lint-deps-v3\0$fb\0$id\0" . sha256_hex($body)) : undef;
+    return @{$edges{$path}} if load_cached_deps($path, $dc, $dk);
+    my (%deps, %child_deps); $deps{"bin/backends/$_.sh"} = 1 for ($fb ? qw(tmux herdr zellij orca cmux) : ());
+    scan_program($path, $body, \%deps, \%child_deps, $fb, {}, 0) if defined $body;
+    ($select_edges{$path}, $edges{$path}) = ([sort map { identity_path($_) } keys %child_deps], [sort map { identity_path($_) } keys %deps]);
+    if (defined $dk && eval { make_path($dc, {mode => 0700}); 1 } && open(my $wfh, '>', "$dc/.tmp.$dk.$$")) {
+        my $rows = ($unknown{$path} ? 1 : 0) . "\n" . join("\0", @{$edges{$path}}) . "\n" . join("\0", @{$select_edges{$path}}) . "\n" . join("\0", sort keys %{$directive_edges{$path} || {}}) . "\n";
+        my $pl = "deps-v3:$dk:" . sha256_hex("deps-v3\0$dk\0$rows") . "\n$rows";
+        (print({$wfh} $pl) && close($wfh) && rename("$dc/.tmp.$dk.$$", "$dc/$dk.deps")) or do { close $wfh; unlink("$dc/.tmp.$dk.$$"); };
     }
-    if (defined $body) {
-        scan_program($path, $body, \%deps, \%child_deps, $finite_backend, {}, 0);
-    }
-    $select_edges{$path} = [sort map { identity_path($_) } keys %child_deps];
-    return @{$edges{$path} = [sort map { identity_path($_) } keys %deps]};
+    return @{$edges{$path}};
 }
 sub closure {
-    my ($path, $seen, $include_child) = @_;
-    return if $seen->{$path}++;
-    my @direct = dependencies($path);
-    closure($_, $seen, $include_child) for @direct;
-    if ($include_child) {
-        closure($_, $seen, $include_child) for @{$select_edges{$path} || []};
-    }
+    my ($path, $seen, $include_child) = @_; return if $seen->{$path}++;
+    closure($_, $seen, $include_child) for dependencies($path), ($include_child ? @{$select_edges{$path} || []} : ());
 }
 if ($mode eq 'select') {
     my $bounded_static = 0;
-    if (@args) {
-        die "fm-lint-cache: invalid select option: $args[0]\n"
-            unless @args == 1 && $args[0] eq '--bounded-static';
-        $bounded_static = 1;
-    }
-    local $/ = "\0";
-    my %changed;
-    while (<STDIN>) {
-        chomp;
-        s{^\./}{};
-        $changed{$_} = 1 if length $_;
-    }
+    if (@args) { die "fm-lint-cache: invalid select option: $args[0]\n" unless @args == 1 && $args[0] eq '--bounded-static'; $bounded_static = 1; }
+    local $/ = "\0"; my %changed;
+    while (<STDIN>) { chomp; s{^\./}{}; $changed{$_} = 1 if length $_; }
     if ($bounded_static) {
-        my $max_callers = 8;
-        my %in_inventory = map { $_ => 1 } @inventory;
-        my (%selected, %changed_paths, %changed_basenames);
-        for my $path (keys %changed) {
-            $selected{$path} = 1 if $in_inventory{$path};
-            $changed_paths{$path} = 1;
-            $changed_basenames{basename($path)} = 1
-                if $path =~ m{^(?:bin|bin/backends|tests)/[^/]+\.sh\z};
-        }
-        if (%changed_paths) {
-            my %direct_callers;
-            for my $root (@inventory) {
-                next if $selected{$root};
-                my $dir = dirname($root);
-                dependencies($root);
-                for my $target (sort keys %{$directive_edges{$root} || {}}) {
-                    $target =~ s{^(?:\./)+}{};
-                    next if $target eq '' || $target eq '/dev/null';
-                    if ($changed_paths{$target}) {
-                        $direct_callers{$root} = 1;
-                        last;
-                    }
-                    my $rel = ($dir eq '.' || $dir eq '') ? $target : "$dir/$target";
-                    $rel =~ s{/+}{/}g;
-                    $rel =~ s{^\./}{};
-                    while ($rel =~ s{(?:^|/)(?!\.\.(?:/|$))[^/]+/\.\.(?:/|$)}{/}g) {
-                        $rel =~ s{^/}{};
-                    }
+        my (%in_inv, %selected, %cpaths, %cbases) = (map { $_ => 1 } @inventory);
+        for my $p (keys %changed) { $selected{$p} = 1 if $in_inv{$p}; $cpaths{$p} = 1; $cbases{basename($p)} = 1 if $p =~ m{^(?:bin|bin/backends|tests)/[^/]+\.sh\z}; }
+        if (%cpaths) {
+            my (%dcallers, %nset); $nset{basename($_)} = 1 for keys %cpaths; my @needles = sort keys %nset;
+            for my $r (@inventory) {
+                next if $selected{$r}; my $dir = dirname($r);
+                for my $t (fast_directive_sources($r, @needles)) {
+                    $t =~ s{^(?:\./)+}{}; next if $t eq '' || $t eq '/dev/null';
+                    if ($cpaths{$t}) { $dcallers{$r} = 1; last; }
+                    my $rel = ($dir eq '.' || $dir eq '') ? $t : "$dir/$t"; $rel =~ s{/+}{/}g; $rel =~ s{^\./}{};
+                    while ($rel =~ s{(?:^|/)(?!\.\.(?:/|$))[^/]+/\.\.(?:/|$)}{/}g) { $rel =~ s{^/}{}; }
                     $rel =~ s{/$}{};
-                    if ($changed_paths{$rel} || ($target !~ m{/} && $changed_basenames{$target})) {
-                        $direct_callers{$root} = 1;
-                        last;
-                    }
+                    if ($cpaths{$rel} || ($t !~ m{/} && $cbases{$t})) { $dcallers{$r} = 1; last; }
                 }
             }
-            if (%direct_callers) {
-                my %sizes = map { $_ => (-s $_ // 0) } keys %direct_callers;
-                my @callers = sort { ($sizes{$a} <=> $sizes{$b}) || ($a cmp $b) } keys %direct_callers;
-                splice(@callers, $max_callers) if @callers > $max_callers;
-                $selected{$_} = 1 for @callers;
+            if (%dcallers) {
+                my %sz = map { $_ => (-s $_ // 0) } keys %dcallers;
+                my @cs = sort { ($sz{$a} <=> $sz{$b}) || ($a cmp $b) } keys %dcallers;
+                splice(@cs, 8) if @cs > 8; $selected{$_} = 1 for @cs;
             }
         }
-        print "$_\0" for grep { $selected{$_} } @inventory;
-        exit 0;
+        print "$_\0" for grep { $selected{$_} } @inventory; exit 0;
     }
     push @source_candidates, keys %changed;
     my $policy_changed = grep { $changed{$_} } qw(bin/fm-lint.sh bin/fm-lint-cache.pl bin/fm-tools.tsv bin/fm-tools-lib.sh);
@@ -971,17 +1029,20 @@ die "fm-lint-cache: missing analysis command\n" unless defined $path && defined 
 $path = identity_path($path);
 sub fingerprint {
     %text = (); %edges = (); %select_edges = (); %unknown = ();
-    return undef unless defined contents($tool);
+    my $tool_sha = ($ENV{FM_LINT_SHELLCHECK_SHA256} // '') =~ /\A[0-9a-f]{64}\z/ ? $ENV{FM_LINT_SHELLCHECK_SHA256}
+        : do { my $tb = contents($tool); defined $tb ? sha256_hex($tb) : undef };
+    return undef unless defined $tool_sha && -f $tool;
     my %seen;
     closure($path, \%seen, 0);
     return undef if grep { $unknown{$_} } keys %seen;
+    # FM_DECISION_D1_BLOB_DIGEST
     my @key_args = map { my $arg = $_; $arg =~ s{^\Q$root\E/}{}; $arg } @args;
     my @parts = ('fm-lint-cache-v1', $^O, @key_args);
     $seen{$_} = 1 for ($tool, 'bin/fm-lint.sh', 'bin/fm-lint-cache.pl');
     for my $name (sort keys %seen) {
+        if ($name eq $tool) { push @parts, 'shellcheck-binary', $tool_sha; next; }
         my $body = contents($name);
-        push @parts, $name eq $tool ? 'shellcheck-binary' : $name,
-            defined $body ? sha256_hex($body) : 'missing';
+        push @parts, $name, defined $body ? sha256_hex($body) : 'missing';
     }
     return sha256_hex(join "\0", @parts);
 }
@@ -991,55 +1052,31 @@ my $key_wait_ms = 0;
 sub duration_outcome {
     my ($outcome) = @_;
     return unless defined $ENV{FM_LINT_CACHE_RESULT_FILE};
-    if (open(my $fh, '>', $ENV{FM_LINT_CACHE_RESULT_FILE})) {
-        print {$fh} "$outcome\n";
-        close $fh;
-    } else {
-        warn "fm-lint: cannot record cache outcome: $!\n";
-    }
+    if (open(my $fh, '>', $ENV{FM_LINT_CACHE_RESULT_FILE})) { print {$fh} "$outcome\n"; close $fh; } else { warn "fm-lint: cannot record cache outcome: $!\n"; }
     return if $key_wait_ms <= 0;
-    if (open(my $fh, '>', "$ENV{FM_LINT_CACHE_RESULT_FILE}.wait")) {
-        print {$fh} "$key_wait_ms\n";
-        close $fh;
-    } else {
-        warn "fm-lint: cannot record cache queue time: $!\n";
-    }
+    if (open(my $fh, '>', "$ENV{FM_LINT_CACHE_RESULT_FILE}.wait")) { print {$fh} "$key_wait_ms\n"; close $fh; } else { warn "fm-lint: cannot record cache queue time: $!\n"; }
 }
-my $key = $cache eq 'off' ? undef : fingerprint();
+my $ro_cache = ($ENV{FM_LINT_READONLY_CACHE_DIR} // '');
+my $key = ($cache eq 'off' && $ro_cache eq '') ? undef : fingerprint();
+if (defined $key && $ro_cache ne '' && $ro_cache ne $cache && open(my $rfh, '<', "$ro_cache/$key.passed")) {
+    my $rrec = do { local $/; <$rfh> }; close $rfh; if (defined $rrec && $rrec eq "$key\n") { duration_outcome('cache-hit'); print STDERR "fm-lint: cache hit $path\n"; exit 0; }
+}
 my ($lock, $passed);
-if (defined $key) {
-    # An unavailable cache is an optimization failure, not a lint failure.
+if (defined $key && $cache ne 'off') {
     require Time::HiRes;
-    if (eval { make_path($cache, {mode => 0700}); 1 }
-        && open($lock, '>>', "$cache/$key.lock")
-        && do {
-            my $started = Time::HiRes::time();
-            my $got = flock($lock, LOCK_EX);
-            my $error = 0 + $!;
-            $key_wait_ms = int((Time::HiRes::time() - $started) * 1000);
-            $! = $error;
-            $got;
-        }) {
+    if (eval { make_path($cache, {mode => 0700}); 1 } && open($lock, '>>', "$cache/$key.lock")
+        && do { my $t0 = Time::HiRes::time(); my $g = flock($lock, LOCK_EX); my $e = 0 + $!; $key_wait_ms = int((Time::HiRes::time() - $t0) * 1000); $! = $e; $g }) {
         $passed = "$cache/$key.passed";
         my $locked_key = fingerprint();
-        if (!defined $locked_key || $locked_key ne $key) {
-            close $lock;
-            undef $key;
-        }
+        if (!defined $locked_key || $locked_key ne $key) { close $lock; undef $key; }
         if (defined $key && open(my $fh, '<', $passed)) {
-            my $record = <$fh>;
-            close $fh;
-            if (defined $record && $record eq "$key\n") {
-                duration_outcome('cache-hit');
-                print STDERR "fm-lint: cache hit $path\n";
-                exit 0;
-            }
+            # FM_DECISION_D3_PASSED_RECORD_VERIFY
+            my $record = do { local $/; <$fh> }; close $fh;
+            if (defined $record && $record eq "$key\n") { close $lock; duration_outcome('cache-hit'); print STDERR "fm-lint: cache hit $path\n"; exit 0; }
+            unlink $passed;
         }
-    } else {
-        warn "fm-lint: cache unavailable; checking $path\n";
-        undef $key;
-    }
-}
+    } else { warn "fm-lint: cache unavailable; checking $path\n"; undef $key; }
+} else { undef $key; }
 duration_outcome('analyzed');
 @execute = ($tool, @args) unless @execute;
 # Cache lookup and identical-miss serialization precede slot admission. Forward
