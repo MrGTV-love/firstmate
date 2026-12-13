@@ -58,6 +58,8 @@ PY
     printf 'name: ci\n' > "$dir/.github/workflows/ci.yml"
     for f in bin/fm-pr-merge.sh bin/fm-pr-auto-review.py bin/fm-pr-check.sh bin/fm-guard-refcheck.sh \
              bin/fm-guard-readiness.py bin/fm-dod-registry.py bin/fm-review-runner.py bin/fm-fast-guards.sh \
+             bin/fm-pr-guards.sh bin/fm-prepush-hook.sh bin/fm-size-ratchet.py bin/fm_size_ratchet_baseline.py \
+             docs/guards/size-ratchet.baseline.json \
              bin/fm-test-size-guard.sh docs/guards/registry.json docs/cold-verifier-constitution.md \
              .agents/skills/agent-skill-trigger-index/triggers.json bin/a.py bin/b.py; do
       mkdir -p "$dir/$(dirname "$f")"
@@ -226,16 +228,29 @@ test_C02_firstmate_complete_inventory_and_parent_dir_block() {
   local target rc out
   for target in bin/fm-pr-auto-review.py bin/fm-pr-check.sh bin/fm-guard-refcheck.sh \
                 bin/fm-dod-registry.py bin/fm-review-runner.py ci/pr-gate.py \
+                bin/fm-size-ratchet.py bin/fm_size_ratchet_baseline.py docs/guards/size-ratchet.baseline.json \
+                bin/fm-pr-guards.sh bin/fm-fast-guards.sh bin/fm-prepush-hook.sh \
                 ci/contracts/cc1_startup_platform.sh docs/guards/registry.json \
                 docs/cold-verifier-constitution.md .agents/skills/agent-skill-trigger-index/triggers.json \
                 . .github bin ci ci/contracts docs docs/guards .agents .agents/skills \
-                BIN/FM-GUARD-READINESS.PY .GITHUB/WORKFLOWS/CI.YML; do
+                BIN/FM-GUARD-READINESS.PY BIN/FM-SIZE-RATCHET.PY .GITHUB/WORKFLOWS/CI.YML; do
     rc=0
     out=$(python3 "$EP_BIN" check-scope --repo "$proj" --worktree "$wt" --meta "$home/state/t-c02.meta" \
       --data-dir "$home/data" --task-id t-c02 --target "$target" 2>&1) || rc=$?
     [ "$rc" -ne 0 ] || fail "C02 must block $target: $out"
     assert_contains "$out" "enforcement-plane refused" "C02 missing refusal for $target"
   done
+
+  # diff refusal & pinned pass on bin/fm-size-ratchet.py + size-ratchet.baseline.json
+  local mb_ep; mb_ep=$(git -C "$wt" rev-parse HEAD)
+  ep_commit_change "$wt" "bin/fm-size-ratchet.py" "# tamper"
+  rc=0; python3 "$EP_BIN" check-diff --repo "$wt" --base "$mb_ep" --head "$(git -C "$wt" rev-parse HEAD)" \
+    --meta "$home/state/t-c02.meta" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] || fail "C02 uncontracted bin/fm-size-ratchet.py diff must block"
+  ep_write_contract "$home/data/t-c02/contract.md" '- Scope: `bin/fm-size-ratchet.py`, `docs/guards/size-ratchet.baseline.json`.'
+  ep_pin_meta "$home/state/t-c02.meta" "$home/data/t-c02/contract.md"
+  python3 "$EP_BIN" check-diff --repo "$wt" --base "$mb_ep" --head "$(git -C "$wt" rev-parse HEAD)" \
+    --meta "$home/state/t-c02.meta" >/dev/null 2>&1 || fail "C02 pinned bin/fm-size-ratchet.py diff must pass"
 
   # Partial dir authorization: docs/guards/ covers docs/guards, NOT parent docs.
   ep_write_contract "$home/data/t-c02/contract.md" '- Scope: `docs/guards/`.'

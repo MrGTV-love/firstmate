@@ -393,7 +393,7 @@ def build_strict_case(tag, pr_in_meta=True, scope="strict", rel=".github/workflo
         f"import json, sys\n"
         f"h = open({str(gh_head_f)!r}).read().strip()\n"
         f"if len(sys.argv) >= 2 and sys.argv[1] == 'pr' and sys.argv[2] == 'view':\n"
-        f"    print(json.dumps({{'state': 'OPEN', 'isDraft': False, 'mergeStateStatus': 'CLEAN', 'headRefOid': h, 'baseRefOid': {base!r}}}))\n"
+        f"    print(json.dumps({{'state': 'OPEN', 'isDraft': False, 'mergeStateStatus': 'CLEAN', 'headRefOid': h, 'baseRefOid': {base!r}, 'baseRefName': 'main', 'mergeable': 'MERGEABLE', 'statusCheckRollup': []}}))\n"
         f"    sys.exit(0)\n"
         f"sys.exit(0)\n",
         encoding="utf-8",

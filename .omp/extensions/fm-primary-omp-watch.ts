@@ -109,7 +109,12 @@ import { Type } from "typebox";
 // The operational-input encoder is shared with the omp extensions; its owner
 // resolves bin/fm-operational-input.sh relative to its own location, which is
 // the same repository root this file lives in.
-import { encodeFirstmateOperationalInput, isNonSupervisorSession } from "../../.pi/extensions/lib/fm-operational-input.ts";
+import {
+  encodeFirstmateOperationalInput,
+  isSupervisorPosture,
+  resolveFirstmateEffectivePaths,
+  resolveFirstmatePosture,
+} from "../../.pi/extensions/lib/fm-operational-input.ts";
 import { installTaskSessionProof, isAncestorPid, resolveLocalSecondmateTask } from "./lib/fm-task-session.ts";
 import { bindWatchInstance, createLifecycleLog, setLifecycleDeadline } from "../../.pi/extensions/lib/fm-watch-lifecycle.ts";
 import { taskWorkerSession } from "./lib/fm-task-worker.ts";
@@ -197,10 +202,30 @@ type SessionGeneration = {
 const extensionFile = fileURLToPath(import.meta.url);
 const extensionDir = dirname(extensionFile);
 const root = resolve(extensionDir, "../..");
-const fmHome = process.env.FM_HOME || process.env.FM_ROOT_OVERRIDE || root;
 const fmRoot = process.env.FM_ROOT_OVERRIDE || root;
-const state = process.env.FM_STATE_OVERRIDE || `${fmHome}/state`;
-const config = process.env.FM_CONFIG_OVERRIDE || `${fmHome}/config`;
+const initialPaths = resolveFirstmateEffectivePaths(
+  fmRoot,
+  process.env.FM_HOME,
+  process.env.FM_STATE_OVERRIDE,
+  process.env.FM_CONFIG_OVERRIDE,
+);
+const fmHome = initialPaths.effectiveHome;
+const state = initialPaths.effectiveState;
+const config = initialPaths.effectiveConfig;
+let latestSessionId = process.env.PI_SESSION_ID || "";
+
+function currentSessionIdFromContext(ctx: unknown): string {
+  try {
+    if (ctx && typeof ctx === "object" && "sessionManager" in ctx) {
+      const sm = ctx.sessionManager;
+      if (sm && typeof sm === "object" && "getSessionId" in sm && typeof sm.getSessionId === "function") {
+        const sid = sm.getSessionId();
+        if (typeof sid === "string" && sid) latestSessionId = sid;
+      }
+    }
+  } catch {}
+  return latestSessionId;
+}
 const armScript = `${fmRoot}/bin/fm-watch-arm.sh`;
 const drainScript = `${fmRoot}/bin/fm-wake-drain.sh`;
 const hostScript = `${fmRoot}/bin/fm-supervision-host.sh`;
@@ -355,6 +380,7 @@ function lockHeldByAncestor(): boolean {
 
 // Writes only on a change, so the turn-boundary calls below stay cheap.
 function markLoaded(): void {
+  if (!isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) return;
   if (lockOwnership() === "other") return;
   const record = `${extensionVersion}\n${process.pid}\n`;
   try {
@@ -812,11 +838,35 @@ export default function (pi: ExtensionAPI) {
       on: (event, handler) => pi.on?.(event, (payload, ctx) => lockHeldByAncestor() ? undefined : handler(payload, ctx)),
     }, parentTask.state, parentTask.id);
   }
-  if (isNonSupervisorSession()) return;
+  let watchSurfaceBound = false;
+  function bindPrimaryOmpWatch(): void {
+    if (watchSurfaceBound) return;
+    watchSurfaceBound = true;
+    bindPrimaryOmpWatchInner();
+  }
+  const loadPosture = resolveFirstmatePosture(fmRoot, fmHome, state, latestSessionId);
+  if (loadPosture.posture === "inert" && (loadPosture.source === "env" || loadPosture.source === "invalid-env" || loadPosture.source === "task-worker")) {
+    const maybeUpgrade = (_event: unknown, ctx: unknown): void => {
+      const sid = (ctx as { sessionManager?: { getSessionId?: () => unknown } } | undefined)?.sessionManager?.getSessionId?.();
+      if (typeof sid === "string" && sid.trim()) latestSessionId = sid.trim();
+      const now = resolveFirstmatePosture(fmRoot, fmHome, state, latestSessionId);
+      if (now.posture !== "inert") bindPrimaryOmpWatch();
+    };
+    pi.on?.("session_start", maybeUpgrade);
+    pi.on?.("before_agent_start", maybeUpgrade);
+    return;
+  }
+  bindPrimaryOmpWatch();
+
+  function bindPrimaryOmpWatchInner(): void {
   // A bind while the primary session already runs waits for proof; see the header.
   let awaitingPrimaryProof = primarySessionRunning(pi);
   const instance = bindWatchInstance<OmpWatchInstanceApi>("__firstmateOmpWatchInstances", state, { claim: !awaitingPrimaryProof });
-  const lifecycle = createLifecycleLog(lifecycleLogPath, () => instance.id);
+  const rawLifecycle = createLifecycleLog(lifecycleLogPath, () => instance.id);
+  const lifecycle: typeof rawLifecycle = (event, fields) => {
+    if (!isSupervisorPosture(fmRoot, fmHome, state, latestSessionId) && !(event === "restore-skipped" && existsSync(state))) return;
+    rawLifecycle(event, fields);
+  };
   let generation = createGeneration();
   lifecycle("generation-create", { generation: generation.id, cause: "factory-bind" });
   if (!awaitingPrimaryProof) {
@@ -871,6 +921,7 @@ export default function (pi: ExtensionAPI) {
       try {
         await retirement;
         if (!instance.isCurrent() || generation !== stopped || generationStopped !== retirement || !recoveryPending) return;
+        if (!isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) return;
         const owned = lockOwnership() === "owned";
         lifecycle("bound-expired", {
           waiter: "omp-watch-extension",
@@ -917,7 +968,34 @@ export default function (pi: ExtensionAPI) {
   // The arm tool and command. A superseded or waiting instance forwards to the
   // current one; a stopped generation is healed first, because the call itself
   // proves the session is live.
+  function cancelGenerationContinuity(owner: SessionGeneration): void {
+    if (owner.retryTimer) {
+      clearTimeout(owner.retryTimer);
+      owner.retryTimer = null;
+    }
+    owner.deferredClose = null;
+    owner.retryFailures = 0;
+  }
+
+  function retireIfNonSupervisor(ctx?: unknown): ResolvedFirstmatePosture | undefined {
+    currentSessionIdFromContext(ctx);
+    if (isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) return undefined;
+    const resolved = resolveFirstmatePosture(fmRoot, fmHome, state, latestSessionId);
+    clearHealTimer();
+    cancelGenerationContinuity(generation);
+    if (generation.child) void retireArm(generation.child);
+    return resolved;
+  }
+
   async function armFromSession(ctx?: unknown): Promise<ArmResult> {
+    currentSessionIdFromContext(ctx);
+    if (!isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) {
+      const resolved = resolveFirstmatePosture(fmRoot, fmHome, state, latestSessionId);
+      clearHealTimer();
+      cancelGenerationContinuity(generation);
+      if (generation.child) await retireArm(generation.child);
+      return { ok: false, message: `watcher: stood down (posture=${resolved.posture}; no supervision)` };
+    }
     if (!instance.isCurrent() && !claimHomeForPrimary("arm-call", ctx)) {
       const current = instance.current();
       lifecycle("arm-forwarded", { to: current?.id });
@@ -1724,6 +1802,7 @@ export default function (pi: ExtensionAPI) {
 
   function scheduleRetry(owner: SessionGeneration, message: string, predecessorArmPid: string): void {
     if (!generationIsLive(owner) || owner.child || owner.retryTimer) return;
+    if (!isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) return;
     const ownership = lockOwnership();
     if (ownership !== "owned") {
       surfaceFailure(owner, `watcher: FAILED - omp extension cannot restore continuity because this session no longer owns the lock\n${message}`);
@@ -1736,7 +1815,7 @@ export default function (pi: ExtensionAPI) {
     }
     const timer = setTimeout(() => {
       if (owner.retryTimer === timer) owner.retryTimer = null;
-      if (!generationIsLive(owner)) return;
+      if (!generationIsLive(owner) || !isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) return;
       const result = startArm(owner, predecessorArmPid);
       if (!result.ok) {
         surfaceFailure(owner, `watcher: FAILED - omp extension could not launch a continuity retry\n${result.message}`);
@@ -1748,6 +1827,10 @@ export default function (pi: ExtensionAPI) {
 
   function startArm(owner: SessionGeneration, predecessorArmPid = ""): ArmResult {
     if (!generationIsLive(owner)) return { ok: false, message: shuttingDownMessage };
+    if (!isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) {
+      const resolved = resolveFirstmatePosture(fmRoot, fmHome, state, latestSessionId);
+      return { ok: false, message: `watcher: stood down (posture=${resolved.posture}; no supervision)` };
+    }
     const ownership = lockOwnership();
     if (ownership === "other") return { ok: false, message: "watcher: read-only - session lock is held by another firstmate session" };
     if (ownership === "missing") {
@@ -1861,8 +1944,12 @@ export default function (pi: ExtensionAPI) {
       resolveClosed();
       settleReadiness(false);
       releaseChild();
-      const classification = classifyClose(hostMode, stdout, stderr, code, signal);
       const predecessor = String(armChild.pid ?? "");
+      if (!isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) {
+        lifecycle("restore-skipped", { generation: owner.id, predecessor, reason: "non-supervisor" });
+        return;
+      }
+      const classification = classifyClose(hostMode, stdout, stderr, code, signal);
       if (classification.kind === "actionable") {
         const pending = (owner.stopping && !operationalHandback(classification.message) ? undefined : armPendingActionable.get(armChild))
           ?? createPendingActionable(classification.message, predecessor);
@@ -1877,19 +1964,17 @@ export default function (pi: ExtensionAPI) {
         return;
       }
       if (!generationIsLive(owner)) return;
-      // A successor left still starting when its wake went out reports its own
-      // later startup failure here, where this close is observed.
       if (armLeftStarting.has(armChild) && !verified && !armRetired.has(armChild)) {
         surfaceFailure(owner, classification.message);
       }
       if (owner.restoring) {
-        // Restoration is still in flight. A verified or still-starting
-        // successor that failed on its own keeps its bounded retry for the
-        // end of restoration; an unready child closing here was retired by
-        // the restoration itself.
         if ((verified || armLeftStarting.has(armChild)) && !armRetired.has(armChild)) {
           owner.deferredClose = { message: classification.message, predecessorArmPid: predecessor };
         }
+        return;
+      }
+      if (armRetired.has(armChild)) {
+        lifecycle("restore-skipped", { generation: owner.id, predecessor, reason: "retired" });
         return;
       }
       scheduleRetry(owner, classification.message, predecessor);
@@ -1965,9 +2050,11 @@ export default function (pi: ExtensionAPI) {
   // A failure is recorded and surfaced, and leaves the bounded self-heal to retry.
   async function bindForSession(cause: string, ctx: unknown): Promise<void> {
     rememberContext(ctx);
+    currentSessionIdFromContext(ctx);
     try {
       await generationStopped;
       if (!instance.isCurrent()) return;
+      if (!isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) return;
       bindLiveGeneration(cause);
       markLoaded();
       if (lockOwnership() !== "owned") return;
@@ -1983,6 +2070,8 @@ export default function (pi: ExtensionAPI) {
   }
 
   pi.on?.("before_agent_start", (_event, ctx) => {
+    if (retireIfNonSupervisor(ctx)) return;
+    if (!isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) return;
     if (!instance.isCurrent()) {
       if (!claimHomeForPrimary("turn-start", ctx)) return;
       void bindForSession("turn-start", ctx);
@@ -1995,6 +2084,7 @@ export default function (pi: ExtensionAPI) {
     }
   });
   pi.on?.("message_start", (event, ctx) => {
+    if (retireIfNonSupervisor(ctx)) return;
     if (!instance.isCurrent()) return;
     sessionActivity += 1;
     rememberContext(ctx);
@@ -2005,6 +2095,8 @@ export default function (pi: ExtensionAPI) {
     consumeWake(generation, userMessageText(message.content));
   });
   pi.on?.("agent_end", (_event, ctx) => {
+    if (retireIfNonSupervisor(ctx)) return;
+    if (!isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) return;
     if (!instance.isCurrent()) return;
     sessionActivity += 1;
     rememberContext(ctx);
@@ -2093,4 +2185,5 @@ export default function (pi: ExtensionAPI) {
   });
 
   markLoaded();
+  }
 }
