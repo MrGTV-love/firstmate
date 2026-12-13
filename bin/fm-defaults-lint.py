@@ -73,6 +73,9 @@ YAML_NM_KNOB = re.compile(
     r"^\s*(protected_paths|max_rounds|rerun_transient|ci_timeout|max_changed_lines)\s*:\s*(.*)$"
 )
 ARITH_EXPR = re.compile(r"^[0-9]+(?:\s*[*+-]\s*[0-9]+)*$")
+GROUPED_DIGITS = r"[0-9]+(?:_[0-9]+)*"
+GROUPED_NUMBER = rf"(?:{GROUPED_DIGITS}(?:\.(?:{GROUPED_DIGITS})?)?|\.{GROUPED_DIGITS})(?:[eE][+-]?{GROUPED_DIGITS})?"
+GROUPED_EXPR = re.compile(rf"{GROUPED_NUMBER}(?:\s*[*+-]\s*{GROUPED_NUMBER})*")
 ALLOW_INLINE = re.compile(
     r"defaults-lint:\s*allow\s+reason=(\S+.*?)\s+expires=(\d{4}-\d{2}-\d{2})\s+approved-by=([A-Za-z0-9._-]+)"
 )
@@ -128,12 +131,21 @@ USE_PROGRESS = (
 )
 
 
-def normalize_value(raw):
+def plain_number(text):
+    """text without digit separators (10_000 is 10000) when all of it is numbers joined
+    by * + or -; any other text, a malformed number included, is returned as written."""
+    return text.replace("_", "") if GROUPED_EXPR.fullmatch(text) else text
+
+
+def normalize_value(raw, grouped=False):
+    """The value raw stands for. grouped: the language reads 10_000 as a number here."""
     text = (raw or "").strip()
     text = re.split(r"\s+#", text, maxsplit=1)[0].strip()
     text = text.rstrip(",;)")
     if (len(text) >= 2) and ((text[0] == text[-1]) and text[0] in ("'", '"')):
         text = text[1:-1].strip()
+    if grouped:
+        text = plain_number(text)
     if ARITH_EXPR.match(text):
         try:
             # Safe arithmetic over integers and * + - only (validated by ARITH_EXPR).
@@ -433,7 +445,7 @@ def extract_defaults_from_line(rel, line):
         var, default_expr = m.group(1), m.group(2).strip()
         if is_default_name(var):
             # Ignore empty/None/0-off sentinel unless explicitly numeric > 0 or non-empty default
-            norm = normalize_value(default_expr)
+            norm = normalize_value(default_expr, grouped=True)
             if norm not in ("", "None", "null"):
                 add(var, norm)
 
@@ -451,6 +463,8 @@ def extract_defaults_from_line(rel, line):
         name, rhs = m.group(1), m.group(2).strip()
         if is_default_name(name):
             rhs_clean = re.split(r"\s+#", rhs, maxsplit=1)[0].strip()
+            if not rel.endswith((".sh", ".bash")):  # 10_000 is text to a shell
+                rhs_clean = plain_number(rhs_clean)
             if ARITH_EXPR.match(rhs_clean):
                 norm = normalize_value(rhs_clean)
                 if norm != "0":

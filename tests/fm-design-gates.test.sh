@@ -24,6 +24,11 @@ sha256_of() {
   python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"
 }
 
+# Give a fixture plan the process and limits of the checker's own passing example, which names only case R1.
+design_plan() {
+  python3 "$ROOT/bin/fm-process-plan.py" example | "$JQ_BIN" -s '.[0] + (.[1] | {process, limits})' "$1" - > "$1.tmp" && mv "$1.tmp" "$1"
+}
+
 make_git_repo() {
   local repo=$1 hash_algo=${2:-sha1}
   mkdir -p "$repo/bin" "$repo/docs/guards" "$repo/.claude"
@@ -544,6 +549,7 @@ MD
   "decision_points": [{"id": "D1", "location": "bin/guard.py::check", "branch": "rejects bad"}]
 }
 JSON
+  design_plan "$rec/case-plan.json"
   local psha
   psha=$(sha256_of "$rec/case-plan.json")
   printf '%s  case-plan.json\n' "$psha" > "$rec/case-plan.sha256"
@@ -668,6 +674,7 @@ test_R5b_single_round_reviews_with_and_without_a_round_header() {
     printf '# Contract\n- Scope: `bin/guard.py`.\n' > "$rec/contract.md"
     printf '%s\n' '{"schema":"fm-case-plan.v1","callers":["bin/guard.py"],"routes":["CLI"],"states":["absent"],"contract_criteria":[{"id":"C1","description":"rejects bad"}],"required_cases":[{"id":"R1","source":"C1","description":"test bad"}],"decision_points":[{"id":"D1","location":"bin/guard.py::check","branch":"rejects bad"}]}' \
       > "$rec/case-plan.json"
+    design_plan "$rec/case-plan.json"
     psha=$(sha256_of "$rec/case-plan.json")
     printf '%s  case-plan.json\n' "$psha" > "$rec/case-plan.sha256"
     out=$(CLAUDE_CONFIG_DIR="$claude_cfg" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" PATH="$claude_bin:$PATH" \

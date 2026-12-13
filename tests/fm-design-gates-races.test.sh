@@ -19,6 +19,11 @@ r6_sha() {
   python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"
 }
 
+# Give a fixture plan the process and limits of the checker's own passing example, which names only case R1.
+design_plan() {
+  python3 "$ROOT/bin/fm-process-plan.py" example | "$JQ_BIN" -s '.[0] + (.[1] | {process, limits})' "$1" - > "$1.tmp" && mv "$1.tmp" "$1"
+}
+
 r6_git() {
   local repo=$1; shift
   git -C "$repo" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' "$@"
@@ -153,6 +158,7 @@ PY
   cat > "$rec/case-plan.json" <<'JSON'
 {"schema":"fm-case-plan.v1","callers":["bin/eval_scorer.py"],"routes":["supervisor run-eval"],"states":["confined_custody"],"contract_criteria":[{"id":"C1","description":"Maintains held-out separation and calibration"}],"required_cases":[{"id":"R1","source":"C1","description":"Run confined candidate scorer"}],"decision_points":[{"id":"D1","location":"bin/eval_scorer.py::score","branch":"scores sanitized inputs"}]}
 JSON
+  design_plan "$rec/case-plan.json"
   psha=$(r6_sha "$rec/case-plan.json"); printf '%s  case-plan.json\n' "$psha" > "$rec/case-plan.sha256"
   cat > "$rec/eval-plan.json" <<JSON
 {"eval_id":"ev-strict","decision":"promote","oracle_source":"human-curated","expected_config":"cfg-1","held_out_digest":"$ho_dig","answer_key_sha256":"$ak_dig","rubric_sha256":"$rb_dig","calibration_digest":"$cal_dig","min_itt_pass_rate":1.0,"dev_case_ids":["dev1"],"held_out_case_ids":["c1","c2"],"scorers":["sc1"],"required_cases":{"c1":{"kind":"real_failure","expect":"pass","scorers":["sc1"]},"c2":{"kind":"counterpart","expect":"reject","scorers":["sc1"]}}}
@@ -1080,6 +1086,7 @@ SH
   printf '# Contract\n- Scope: `bin/guard.py`.\n' > "$P1_REC/contract.md"
   printf '%s\n' '{"schema":"fm-case-plan.v1","callers":["bin/guard.py"],"routes":["CLI"],"states":["absent"],"contract_criteria":[{"id":"C1","description":"rejects bad"}],"required_cases":[{"id":"R1","source":"C1","description":"test bad"}],"decision_points":[{"id":"D1","location":"bin/guard.py::check","branch":"rejects bad"}]}' \
     > "$P1_REC/case-plan.json"
+  design_plan "$P1_REC/case-plan.json"
   psha=$(r6_sha "$P1_REC/case-plan.json")
   printf '%s  case-plan.json\n' "$psha" > "$P1_REC/case-plan.sha256"
   out=$(CLAUDE_CONFIG_DIR="$claude_cfg" FM_HOME="$P1_HOME" FM_STATE_OVERRIDE="$P1_HOME/state" FM_CONFIG_OVERRIDE="$P1_HOME/config" PATH="$claude_bin:$PATH" \
@@ -1304,6 +1311,7 @@ PY
   cat > "$rec/case-plan.json" <<'JSON'
 {"schema":"fm-case-plan.v1","callers":["bin/eval_scorer.py"],"routes":["supervisor run-eval"],"states":["confined_custody"],"contract_criteria":[{"id":"C1","description":"Maintains held-out separation and calibration"}],"required_cases":[{"id":"R1","source":"C1","description":"Run confined candidate scorer"}],"decision_points":[{"id":"D1","location":"bin/eval_scorer.py::score","branch":"scores sanitized inputs"}]}
 JSON
+  design_plan "$rec/case-plan.json"
   psha=$(r6_sha "$rec/case-plan.json"); printf '%s  case-plan.json\n' "$psha" > "$rec/case-plan.sha256"
   cat > "$rec/eval-plan.json" <<JSON
 {"eval_id":"ev-d1","decision":"promote","oracle_source":"human-curated","expected_config":"cfg-1","held_out_digest":"$ho_dig","answer_key_sha256":"$ak_dig","rubric_sha256":"$rb_dig","calibration_digest":"$cal_dig","min_itt_pass_rate":1.0,"dev_case_ids":["dev1"],"held_out_case_ids":["c1","c2"],"scorers":["sc1"],"required_cases":{"c1":{"kind":"real_failure","expect":"pass","scorers":["sc1"]},"c2":{"kind":"counterpart","expect":"reject","scorers":["sc1"]}}}
