@@ -1302,4 +1302,4 @@ test_backend_override_bypasses_unreadable_user_config
 test_github_red_checks_refuse_and_allow_red_waives_named
 test_multi_pr_task_merges_named_pr_when_copy_head_is_a_local_tip
 )
-pr_merge_run "$@"
+fm_test_run_cases "${pr_merge_test_cases[@]}" -- "$@"

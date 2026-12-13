@@ -2095,4 +2095,4 @@ test_off_queue_auto_left_armed_is_disarmed_or_reported_loudly
 test_off_queue_auto_whose_merge_command_failed_is_disarmed_or_reported_loudly
 test_queue_auto_is_neither_held_to_merge_at_once_states_nor_disarmed
 )
-pr_merge_run "$@"
+fm_test_run_cases "${pr_merge_test_cases[@]}" -- "$@"

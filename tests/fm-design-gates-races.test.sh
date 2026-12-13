@@ -1386,6 +1386,8 @@ PY
 JSON
   printf '%s\n' "$base" > "$cdir/github-base"
   add_gh_mocks "$cdir" "$head"
+  printf '{"protected":false}\n' > "$cdir/github-branch.json"
+  printf '[]\n' > "$cdir/github-required-rules.json"
   fm_write_meta "$home/state/t-d1.meta" "window=fm-t-d1" "worktree=$repo" "project=$repo" \
     "kind=ship" "model=gpt-5.1-codex" "branch=fm/d1" "mode=direct-PR" "yolo=on" \
     "guard_design_scope=strict" "eval_design_scope=strict" "pr=$AUTO_URL" "contract=$cpath@$csha"
@@ -1425,6 +1427,7 @@ sys.stdin.read()
   FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" FM_CONFIG_OVERRIDE="$home/config" \
     FM_PR_GH_BIN="$cdir/fakebin/gh" FM_GUARD_READINESS_CONFIG="$cfg" \
     FM_TEST_GH_VIEW_JSON="$cdir/github-view.json" FM_TEST_GH_VIEW_CURRENT="$cdir/github-view-current.json" \
+    FM_TEST_GH_BRANCH="$cdir/github-branch.json" FM_TEST_GH_REQUIRED_RULES="$cdir/github-required-rules.json" \
     FM_TEST_GH_HEAD="$cdir/github-head" FM_TEST_GH_LOG="$cdir/gh.log" PATH="$cdir/fakebin:$PATH" \
     python3 - "$ROOT" "$AUTO_URL" "$head" "$base" "$out" "$rec" "$home/state" "$bhome" "$cdir/d1-mut" <<'PY' \
     || { exec 5>&-; wait "$bpid" 2>/dev/null || true; fail "D1 assertions failed"; }
@@ -2081,7 +2084,9 @@ import importlib.util, os, pathlib, shutil, subprocess, sys
 root = pathlib.Path(sys.argv[1])
 gate_path = pathlib.Path(sys.argv[2])
 cdir = pathlib.Path(sys.argv[3])
-orig_src = gate_path.read_text(encoding="utf-8")
+spec_orig = importlib.util.spec_from_file_location("gr_orig", str(gate_path))
+gr_orig = importlib.util.module_from_spec(spec_orig); spec_orig.loader.exec_module(gr_orig)
+orig_src = gr_orig.read_bundled_engine_from_dir(gate_path.parent)[0].decode("utf-8")
 
 def load_mutant(name, replacements):
     src = orig_src
@@ -2093,9 +2098,6 @@ def load_mutant(name, replacements):
     sp = importlib.util.spec_from_file_location(f"gr_mut_{name}", str(mp))
     mod = importlib.util.module_from_spec(sp); sp.loader.exec_module(mod)
     return mod
-
-spec_orig = importlib.util.spec_from_file_location("gr_orig", str(gate_path))
-gr_orig = importlib.util.module_from_spec(spec_orig); spec_orig.loader.exec_module(gr_orig)
 
 # Shared custody & repo builder
 cust_root = cdir / "cust"; ev_dir = cust_root / "ev-f"; cal_dir = ev_dir / "calibration"

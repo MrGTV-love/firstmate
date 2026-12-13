@@ -5095,7 +5095,7 @@ enforce_ship_design_gate_intake() {
     for owned_path in ${SLOT_OWNED_PATHS[@]+"${SLOT_OWNED_PATHS[@]}"}; do
       intake_args+=(--owned-path "$owned_path")
     done
-    if ! reconcile_out=$(python3 "$SCRIPT_DIR/fm-guard-readiness.py" classify-intake \
+    if ! reconcile_out=$(/usr/bin/python3 -IB "$SCRIPT_DIR/fm-guard-readiness.py" classify-intake \
       "${intake_args[@]+"${intake_args[@]}"}" \
       --reconcile "--task-id=$ID" \
       "--guard-scope=$GUARD_DESIGN_SCOPE" \
@@ -5112,7 +5112,7 @@ enforce_ship_design_gate_intake() {
       echo "error: Design-gate refusal for $ID: Row 2 eval-design requires kernel held-out custody read-isolation (Darwin with harness omp or claude and /usr/bin/sandbox-exec; got os=$os_name harness=$HARNESS)" >&2
       return 1
     fi
-    if ! eval_check_out=$(python3 - "$SCRIPT_DIR/fm-guard-readiness.py" "$PROJ_ABS" "$DATA/$ID" "$DATA" "$CONFIG" <<'PY' 2>&1
+    if ! eval_check_out=$(/usr/bin/python3 -IB - "$SCRIPT_DIR/fm-guard-readiness.py" "$PROJ_ABS" "$DATA/$ID" "$DATA" "$CONFIG" <<'PY' 2>&1
 import importlib.util, os, stat, sys
 from pathlib import Path
 spec = importlib.util.spec_from_file_location("fm_gr_preflight", sys.argv[1])
@@ -5144,6 +5144,33 @@ if chk_err:
 PY
 ); then
       echo "error: Design-gate refusal for $ID: Row 2 eval-design preflight failed: $eval_check_out" >&2
+      return 1
+    fi
+  fi
+  if [ "$RELAUNCH" -eq 0 ] && { [ "$GUARD_DESIGN_SCOPE" = strict ] || [ "$EVAL_DESIGN_SCOPE" = strict ] || [ "$HOOK_DESIGN_SCOPE" = strict ]; }; then
+    local seal_check_out=""
+    if ! seal_check_out=$(/usr/bin/python3 -IB - "$STATE/$ID.pre-code-seal.json" "$ID" <<'PY' 2>&1
+import json, os, stat, sys
+seal_path, expected_id = sys.argv[1], sys.argv[2]
+if not os.path.lexists(seal_path):
+    raise SystemExit(f"missing pre-code seal {seal_path}; author pre-code design artifacts (directly on a clean 0-commit worktree or via --scout) and run /usr/bin/python3 -IB bin/fm-guard-readiness.py run-pre-code-check before bin/fm-spawn.sh")
+st = os.lstat(seal_path)
+if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+    raise SystemExit(f"pre-code seal {seal_path} must be a regular file, not a symlink")
+try:
+    with open(seal_path, "r", encoding="utf-8") as fh:
+        seal = json.load(fh)
+except Exception as exc:
+    raise SystemExit(f"unreadable pre-code seal {seal_path}: {exc}")
+if not isinstance(seal, dict) or seal.get("schema") != "fm-pre-code-seal.v1":
+    raise SystemExit(f"invalid pre-code seal schema in {seal_path}")
+if seal.get("task_id") != expected_id:
+    raise SystemExit(f"pre-code seal {seal_path} task_id={seal.get('task_id')!r} does not match {expected_id!r}")
+if seal.get("seal_kind") != "pre-code" or seal.get("head_commits_at_seal") != 0 or seal.get("pre_code_clean_worktree") is not True:
+    raise SystemExit(f"pre-code seal {seal_path} must record seal_kind='pre-code', head_commits_at_seal=0, and pre_code_clean_worktree=true")
+PY
+); then
+      echo "error: Design-gate refusal for $ID: Strict kind=ship spawn requires a 0-commit pre-code seal before state/$ID.meta is created: $seal_check_out" >&2
       return 1
     fi
   fi

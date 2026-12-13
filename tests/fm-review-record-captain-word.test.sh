@@ -32,173 +32,8 @@ COMMIT_TS=$(git -C "$TEMPLATE_WT" show -s --format=%ct "$HEAD1")
 git -C "$TEMPLATE_WT" remote add origin "$TEMPLATE_ORIGIN"
 git -C "$TEMPLATE_WT" push -q origin main fm/fixture
 
-write_cw_contract() {  # <dest>
-  cat > "$1" <<'EOF'
-# Acceptance Contract
-## Definition Of Done
-### User Outcome Achieved
-- Problem: Sample deliverable requires verifiable behavior.
-- Required change: Update README and test.
-- Scope: Limited to README.md.
-- **C1** Deliverable passes verification *(mandatory)*
-  - Basis: Request [inferred: A1].
-  - Expected: `README.md` passes verification.
-  - Verify: `test -s README.md`
-  - Edge/negative: Empty file fails exit 1.
-  - Evidence: `README.md`
-  - Authority: gate
-## Assumptions
-- **A1** [inferred] README.md is non-empty. Source: Request. Invalidated if: File empty.
-## How You're Graded
-Every mandatory criterion must pass; supporting criteria never offset a mandatory failure.
-## Contract Review
-- Revision: r1
-- Reviewer: openai-codex/gpt-6.1-terra
-- Exit and basis: pass - reviewed by openai-codex/gpt-6.1-terra
-- Budget: 1 round
-EOF
-}
-
-make_cw_case() {  # <name>
-  local name=$1 case_dir
-  case_dir="$TMP_ROOT/$name"
-  mkdir -p "$case_dir/home/state" "$case_dir/home/data/task-x1" "$case_dir/fakebin"
-  cp -R "$TEMPLATE_WT" "$case_dir/wt"
-  fm_write_meta "$case_dir/home/state/task-x1.meta" \
-    "worktree=$case_dir/wt" "kind=ship" "model=gpt-5.1" "branch=fm/fixture" "mode=direct-PR" "pr=$URL"
-  write_cw_contract "$case_dir/home/data/task-x1/contract.md"
-  ln -sf "$JQ_BIN" "$case_dir/fakebin/jq"
-  cat > "$case_dir/fakebin/gh" <<'SH'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >> "$FM_TEST_GH_LOG"
-case "$1:$2" in
-  pr:view)
-    state_val="OPEN"
-    [ -z "${FM_TEST_GH_MERGED_FILE:-}" ] || [ ! -e "$FM_TEST_GH_MERGED_FILE" ] || state_val="MERGED"
-    cat <<JSON
-{"state":"$state_val","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"$FM_TEST_GH_HEAD_VAL","baseRefName":"main","baseRefOid":"$FM_TEST_GH_BASE_VAL","statusCheckRollup":[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]}
-JSON
-    exit 0 ;;
-  pr:merge)
-    [ -z "${FM_TEST_GH_MERGED_FILE:-}" ] || : > "$FM_TEST_GH_MERGED_FILE"
-    echo "merged"
-    exit 0 ;;
-  api:*)
-    if printf '%s' "$*" | grep -q 'pullRequest('; then
-      if [ -n "${FM_TEST_GH_MERGED_FILE:-}" ] && [ -e "$FM_TEST_GH_MERGED_FILE" ]; then
-        printf 'state=MERGED\nmerged=true\nqueued=false\nbase=main\n'
-      else
-        printf 'state=OPEN\nmerged=false\nqueued=false\nbase=main\n'
-      fi
-      exit 0
-    fi
-    if printf '%s' "$*" | grep -q 'graphql'; then
-      printf '{"data":{"repository":{"object":{"oid":"%s","statusCheckRollup":{"contexts":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS","id":"chk-1"}]}}}}}}\n' "$FM_TEST_GH_HEAD_VAL"
-      exit 0
-    fi
-    if printf '%s' "$*" | grep -q '/rules/branches/'; then
-      printf '[]\n'
-      exit 0
-    fi
-    if printf '%s' "$*" | grep -q '/branches/[^/]*/protection\|/branches/main'; then
-      printf '{"name":"main","protected":false,"protection":{"enabled":false,"required_status_checks":{"enforcement_level":"off","contexts":[],"checks":[]}}}\n'
-      exit 0
-    fi
-    ;;
-esac
-echo "unexpected gh call: $*" >&2
-exit 99
-SH
-  cat > "$case_dir/fakebin/gh-axi" <<'SH'
-#!/usr/bin/env bash
-case "${1:-}:${2:-}" in
-  pr:view)
-    if printf '%s' "$*" | grep -q -- '--json'; then
-      shift
-      exec gh pr "$@"
-    fi
-    st="open"
-    [ -z "${FM_TEST_GH_MERGED_FILE:-}" ] || [ ! -e "$FM_TEST_GH_MERGED_FILE" ] || st="merged"
-    printf 'pull_request:\n  number: %s\n  state: %s\n' "${3:-42}" "$st"
-    exit 0 ;;
-  pr:*)
-    shift
-    exec gh pr "$@" ;;
-  *)
-    exec gh "$@" ;;
-esac
-SH
-  chmod +x "$case_dir/fakebin/gh" "$case_dir/fakebin/gh-axi"
-  printf '%s\n' "$case_dir"
-}
-
-record_review() {
-  local case_dir=$1 head=$2 verdict=$3 reader=${4:-claude-sonnet-5-5} authors=${5:-'{"ship":["gpt-5.1"]}'}
-  shift $(( $# < 5 ? $# : 5 ))
-  printf 'VERDICT: %s head=%s\nReader findings.\n' "$verdict" "$head" > "$case_dir/report.md"
-  FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/home/state" "$RECORD" review --pr "$URL" --head "$head" --verdict "$verdict" \
-    --reader-model "$reader" --author-groups "$authors" \
-    --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
-    --dod-grades-verified --skill-receipt-sha256 1111111111111111111111111111111111111111111111111111111111111111 \
-    --report "$case_dir/report.md" "$@"
-}
-
-run_cw_pty() {
-  local case_dir=$1 head=$2 words=$3
-  shift 3
-  python3 - "$RECORD" "$case_dir/home" "$URL" "$head" "$words" "$@" <<'PY'
-import os, pty, subprocess, sys
-rec_bin, home, pr, head, words, *extra = sys.argv[1:]
-master, slave = pty.openpty()
-env = {**os.environ, "FM_HOME": home, "FM_STATE_OVERRIDE": os.path.join(home, "state")}
-try:
-    proc = subprocess.Popen(["/usr/bin/python3", "-I", "-B", rec_bin, "captain-word", "--pr", pr, "--head", head, "--words", words, "--interactive-override", *extra], stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
-    os.close(slave); slave = -1
-    out, err = proc.communicate()
-finally:
-    if slave >= 0: os.close(slave)
-    os.close(master)
-sys.stdout.write(out); sys.stderr.write(err)
-raise SystemExit(proc.returncode)
-PY
-}
-
-run_merge_case() {
-  local mode=$1 case_dir=$2
-  shift 2
-  rm -f "$case_dir/gh.merged"
-  python3 - "$mode" "$PR_MERGE" "$case_dir" "$URL" "$HEAD1" "$BASE" "$@" <<'PY'
-import os, pty, subprocess, sys
-mode, merge_bin, case_dir, pr, head, base, *extra = sys.argv[1:]
-home = os.path.join(case_dir, "home")
-env = {
-    **os.environ,
-    "FM_HOME": home,
-    "FM_STATE_OVERRIDE": os.path.join(home, "state"),
-    "FM_TEST_GH_LOG": os.path.join(case_dir, "gh.log"),
-    "FM_TEST_GH_MERGED_FILE": os.path.join(case_dir, "gh.merged"),
-    "FM_TEST_GH_HEAD_VAL": head,
-    "FM_TEST_GH_BASE_VAL": base,
-    "FM_PR_GITHUB_MERGEABLE_RETRY_DELAY": "0",
-    "PATH": f"{os.path.join(case_dir, 'fakebin')}:{os.environ.get('PATH', '')}",
-}
-if mode == "pty":
-    master, slave = pty.openpty()
-    try:
-        proc = subprocess.Popen(["/bin/bash", "-p", merge_bin, "task-x1", pr, *extra], stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
-        os.close(slave); slave = -1
-        out, err = proc.communicate()
-    finally:
-        if slave >= 0: os.close(slave)
-        os.close(master)
-    rc = proc.returncode
-else:
-    r = subprocess.run(["/bin/bash", "-p", merge_bin, "task-x1", pr, *extra], stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env)
-    out, err, rc = r.stdout, r.stderr, r.returncode
-sys.stdout.write(out); sys.stderr.write(err)
-raise SystemExit(rc)
-PY
-}
+# shellcheck source=tests/fm-review-record-captain-word-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fm-review-record-captain-word-helpers.sh"
 
 test_d1_slack_green_channel_binding_and_postures() {
   local case_dir out rc=0
@@ -776,7 +611,7 @@ def make_mutated_rec(name, old_snip, new_snip, mock_slack=False):
         if src.name == "fm-review-record.py":
             (d / "bin" / src.name).write_text(orig_rec.replace(old_snip, new_snip, 1), encoding="utf-8")
             (d / "bin" / src.name).chmod(0o755)
-        elif src.name == "fm-guard-readiness.py":
+        elif src.name == "fm-guard-readiness.py" or (src.is_file() and src.name.startswith("fm_") and src.name.endswith(".py") and not (mock_slack and src.name == "fm_slack.py")):
             shutil.copy2(src, d / "bin" / src.name)
         elif mock_slack and src.name == "fm_slack.py":
             (d / "bin" / src.name).write_text(
@@ -910,7 +745,7 @@ try:
     faulty = orig_store.replace(old_order, "        # moved", 1).replace(anchor, '        row = build_row_fn("", ""); review_validator(row)\n        _write_and_fsync_ledger_line(rfd, (json.dumps(row, separators=(",", ":"), ensure_ascii=True) + "\\n").encode("ascii"))\n        if fx_bytes is not None:', 1)
     for src in [p for p in (pathlib.Path(root) / "bin").iterdir() if p.name != "__pycache__"]:
         if src.name == "fm_dod_store.py": (d_atom / "bin" / src.name).write_text(faulty, encoding="utf-8")
-        elif src.name in ("fm-review-record.py", "fm-guard-readiness.py"): shutil.copy2(src, d_atom / "bin" / src.name)
+        elif src.name in ("fm-review-record.py", "fm-guard-readiness.py") or (src.is_file() and src.name.startswith("fm_") and src.name.endswith(".py")): shutil.copy2(src, d_atom / "bin" / src.name)
         elif not (d_atom / "bin" / src.name).exists(): os.symlink(src, d_atom / "bin" / src.name)
     assert run_pty(["/usr/bin/python3", "-I", "-B", str(d_atom / "bin" / "fm-review-record.py"), "captain-word", "--pr", pr_url, "--head", head1, "--words", "atom-leak", "--override-reason", "safe", "--interactive-override", "--at", str(future_ts + 61)], env)[0] != 0
     assert any(r["kind"] == "captain-word" and r["words"] == "atom-leak" for r in [json.loads(l) for l in (h / "state" / "review-records.jsonl").read_text().splitlines()])
@@ -922,7 +757,7 @@ src_wt = m_case / "wt"; shutil.copytree(os.path.join(tmp_root, "template-wt"), s
 (m_case / "home" / "state" / "task-x1.meta").write_text(f"worktree={src_wt}\nkind=ship\nmodel=gpt-5.1\nbranch=fm/fixture\nmode=direct-PR\npr={pr_url}\n"); (m_case / "home" / "state" / "task-x1.meta").chmod(0o600)
 for src in [p for p in (pathlib.Path(root) / "bin").iterdir() if p.name != "__pycache__"]:
     if src.name == "fm-pr-merge.sh": continue
-    if src.name in ("fm-pr-poll.sh", "fm-guard-readiness.py", "fm-review-record.py"): shutil.copy2(src, m_case / "bin" / src.name)
+    if src.name in ("fm-pr-poll.sh", "fm-guard-readiness.py", "fm-review-record.py") or (src.is_file() and src.name.startswith("fm_") and src.name.endswith(".py")): shutil.copy2(src, m_case / "bin" / src.name)
     elif not (m_case / "bin" / src.name).exists(): os.symlink(src, m_case / "bin" / src.name)
 shutil.copy2(os.path.join(tmp_root, "slack-green", "fakebin", "gh"), m_case / "fakebin" / "gh"); shutil.copy2(os.path.join(tmp_root, "slack-green", "fakebin", "gh-axi"), m_case / "fakebin" / "gh-axi"); os.symlink(shutil.which("jq"), m_case / "fakebin" / "jq")
 m_env = {**os.environ, "FM_HOME": str(m_case / "home"), "FM_STATE_OVERRIDE": str(m_case / "home" / "state"), "FM_ROOT_OVERRIDE": root, "FM_TEST_GH_LOG": str(m_case / "gh.log"), "FM_TEST_GH_MERGED_FILE": str(m_case / "gh.merged"), "FM_TEST_GH_HEAD_VAL": head1, "FM_TEST_GH_BASE_VAL": base, "FM_PR_GITHUB_MERGEABLE_RETRY_DELAY": "0", "PATH": f"{m_case / 'fakebin'}:{os.environ.get('PATH', '')}"}
@@ -945,7 +780,7 @@ assert old_ovr in orig_store, "FM_DATA_OVERRIDE anchor missing"
 for src in [p for p in (pathlib.Path(root) / "bin").iterdir() if p.name != "__pycache__"]:
     if src.name == "fm_dod_store.py":
         (d_ovr / "bin" / src.name).write_text(orig_store.replace(old_ovr, '""', 1), encoding="utf-8")
-    elif src.name in ("fm-review-record.py", "fm-guard-readiness.py"):
+    elif src.name in ("fm-review-record.py", "fm-guard-readiness.py") or (src.is_file() and src.name.startswith("fm_") and src.name.endswith(".py")):
         shutil.copy2(src, d_ovr / "bin" / src.name)
     elif not (d_ovr / "bin" / src.name).exists():
         os.symlink(src, d_ovr / "bin" / src.name)
@@ -963,7 +798,7 @@ def make_mutated_store(name, old_s, new_s):
     d = ctrl_root / name; (d / "bin").mkdir(parents=True, exist_ok=True); assert old_s in orig_store, f"{name}: missing {old_s!r}"
     for src in [p for p in (pathlib.Path(root) / "bin").iterdir() if p.name != "__pycache__"]:
         if src.name == "fm_dod_store.py": (d / "bin" / src.name).write_text(orig_store.replace(old_s, new_s, 1), encoding="utf-8")
-        elif src.name in ("fm-review-record.py", "fm-guard-readiness.py"): shutil.copy2(src, d / "bin" / src.name)
+        elif src.name in ("fm-review-record.py", "fm-guard-readiness.py") or (src.is_file() and src.name.startswith("fm_") and src.name.endswith(".py")): shutil.copy2(src, d / "bin" / src.name)
         elif not (d / "bin" / src.name).exists(): os.symlink(src, d / "bin" / src.name)
     return d / "bin"
 flock_bin = make_mutated_store("f2-lock", "fcntl.flock(fd, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH); yield fd", "pass; yield fd")

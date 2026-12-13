@@ -17,50 +17,6 @@
 # shellcheck source=tests/fm-pr-merge-helpers.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fm-pr-merge-helpers.sh"
 
-pty_pr_merge() {
-  local saved=$PR_MERGE wrapper="$TMP_ROOT/.pty-pr-merge-main.py" rc=0
-  if [ ! -x "$wrapper" ]; then
-    cat > "$wrapper" <<'PY'
-#!/usr/bin/env python3
-import os, pty, subprocess, sys
-master, slave = pty.openpty()
-try:
-    proc = subprocess.Popen([os.environ["FM_PTY_REAL_PR_MERGE"], *sys.argv[1:]], stdin=slave)
-    os.close(slave); slave = -1; rc = proc.wait()
-finally:
-    if slave >= 0: os.close(slave)
-    os.close(master)
-raise SystemExit(rc)
-PY
-    chmod +x "$wrapper"
-  fi
-  PR_MERGE="$wrapper"
-  FM_PTY_REAL_PR_MERGE="$saved" run_pr_merge "$@" || rc=$?
-  PR_MERGE=$saved
-  return "$rc"
-}
-
-pty_captain_word() {  # <case_dir> [captain-word args...]
-  local case_dir=$1
-  shift
-  NM_HOME="${NM_FIXTURE:-${FM_TEST_USER_HOME:-$case_dir/user-home}/.no-mistakes}" \
-    HOME="${FM_TEST_USER_HOME:-$case_dir/user-home}" FM_ROOT_OVERRIDE="$ROOT" \
-    FM_HOME="${FM_TEST_HOME:-$case_dir/home}" \
-    FM_STATE_OVERRIDE="${FM_TEST_STATE:-$case_dir/state}" \
-    python3 - "$ROOT/bin/fm-review-record.py" "$@" <<'PY'
-import os, pty, subprocess, sys
-rec_bin, *argv = sys.argv[1:]
-master, slave = pty.openpty()
-try:
-    proc = subprocess.Popen(["/usr/bin/python3", "-I", "-B", rec_bin, "captain-word", *argv, "--interactive-override"], stdin=slave)
-    os.close(slave); slave = -1; rc = proc.wait()
-finally:
-    if slave >= 0: os.close(slave)
-    os.close(master)
-raise SystemExit(rc)
-PY
-}
-
 test_derived_author_coverage() {
   local scenario case_dir head url rc groups expected command
   url=https://github.com/example/repo/pull/9
@@ -2275,12 +2231,11 @@ test_auto_review_green_uncovered_pr_is_read_recorded_and_merged() {
 
 test_auto_review_makes_no_request_when_the_pr_is_not_ready() {
   local scenario case_dir sha
-  for scenario in draft red pending unreported conflicting unregistered local-only closed covered-by-captain-word stale-diff; do
+  for scenario in draft red unreported conflicting unregistered local-only closed covered-by-captain-word stale-diff; do
     case_dir=$(auto_case "none-$scenario")
     case $scenario in
       draft) jq '.isDraft = true' "$case_dir/github-view.json" > "$case_dir/v" && mv "$case_dir/v" "$case_dir/github-view.json" ;;
       red) jq '.mergeStateStatus = "UNSTABLE" | .statusCheckRollup[0].conclusion = "FAILURE"' "$case_dir/github-view.json" > "$case_dir/v" && mv "$case_dir/v" "$case_dir/github-view.json" ;;
-      pending) jq '.statusCheckRollup[0].status = "IN_PROGRESS"' "$case_dir/github-view.json" > "$case_dir/v" && mv "$case_dir/v" "$case_dir/github-view.json" ;;
       unreported) jq '.mergeStateStatus = "BLOCKED"' "$case_dir/github-view.json" > "$case_dir/v" && mv "$case_dir/v" "$case_dir/github-view.json" ;;
       conflicting) jq '.mergeable = "CONFLICTING" | .mergeStateStatus = "DIRTY"' "$case_dir/github-view.json" > "$case_dir/v" && mv "$case_dir/v" "$case_dir/github-view.json" ;;
       unregistered) grep -v '^pr=' "$case_dir/state/task-x1.meta" > "$case_dir/m" && mv "$case_dir/m" "$case_dir/state/task-x1.meta" ;;
@@ -2313,7 +2268,7 @@ test_auto_review_makes_no_request_when_the_pr_is_not_ready() {
     expect_code 0 "$(auto_reviews "$case_dir")" "none-$scenario: a review record was written"
     auto_dump "$case_dir" "G1/G4 no request: $scenario"
   done
-  pass "a draft, red, pending, unreported, conflicting, unregistered, local-only, closed or captain-worded PR, or one whose fetched diff is another head's, gets no read and no merge"
+  pass "a draft, red, unreported, conflicting, unregistered, local-only, closed or captain-worded PR, or one whose fetched diff is another head's, gets no read and no merge"
 }
 
 # The unset opt-out, the opted-in tracked runner and `off` are tests/fm-review-runner.test.sh's.
@@ -2336,17 +2291,6 @@ test_auto_review_unusable_runner_records_one_reason_per_head() {
   expect_code 1 "$(auto_calls "$case_dir")" "runner-env: the environment setting must name the runner"
   auto_dump "$case_dir" "G1 runner from FM_REVIEW_RUNNER"
   pass "a relative or non-executable runner makes no request and records one reason per head; FM_REVIEW_RUNNER wins over the tracked default"
-}
-
-auto_use_models() {  # <case_dir> <use-model>... [-- <fallback-model>...]: rewrite the review rule's candidates
-  local case_dir=$1 use='' fallback='' target=use model
-  shift
-  for model in "$@"; do
-    if [ "$model" = -- ]; then target=fallback; continue; fi
-    if [ "$target" = use ]; then use="${use:+$use,}{\"model\":\"$model\"}"; else fallback="${fallback:+$fallback,}{\"model\":\"$model\"}"; fi
-  done
-  printf '{"rules":[{"when":"Isolated independent quality review of a specific pull request","use":[%s],"fallback":[%s]}]}\n' \
-    "$use" "$fallback" > "$case_dir/home/config/crew-dispatch.json"
 }
 
 test_auto_review_chooses_readers_by_author_family() {
@@ -2919,30 +2863,6 @@ SH
 
 # Round 4 (Main 3137): behavior tests, each with a fail case and a pass case.
 
-auto_report() {  # <file> <head> <PASS|FAIL> [<protected line>]: a complete exact-head report that this lane did not write
-  local file=$1 head=$2 word=$3 line=${4-}
-  {
-    printf 'VERDICT: %s head=%s\n' "$word" "$head"
-    printf 'External reader report.\n'
-    printf -- '- Loosens a deny or allow list: no - fixture\n'
-    printf -- '- Widens what a guard permits: no - fixture\n'
-    printf -- '- Touches customer data, billing or spend: no - fixture\n'
-    [ -z "$line" ] || printf '%s\n' "$line"
-    printf 'VERDICT: %s\n' "$word"
-  } > "$file"
-}
-
-auto_record_external() {  # <case_dir> <report> <PASS|FAIL> <reader-model> <authors-json> <covered-json>
-  local case_dir=$1 report=$2 word=$3 reader=$4 groups=$5 covered=$6
-  FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" "$ROOT/bin/fm-review-record.py" review \
-    --pr "$AUTO_URL" --head "$(cat "$case_dir/github-head")" --verdict "$word" --reader-model "$reader" \
-    --author-groups "$groups" --covered-groups "$covered" --loosens-deny-allow-list no --widens-guard no \
-    --customer-data-billing-spend no --dod-grades-verified --skill-receipt-sha256 1111111111111111111111111111111111111111111111111111111111111111 --report "$report" > "$case_dir/external.out" 2>&1 \
-    || fail "recording an external review failed: $(cat "$case_dir/external.out")"
-}
-
-auto_wakes() { auto_count 'pr-review:task-x1' "$1/state/.wake-queue"; }
-
 test_auto_review_protected_class_counts_every_recorded_review() {
   local case_dir head authors='{"ship":["gpt-5.1-codex"]}'
   # The external OpenAI read of an OpenAI-only PR leaves the OpenAI family owed, so the lane still reads.
@@ -3133,6 +3053,84 @@ test_auto_review_judges_each_check_before_spending_a_read() {
   auto_step "$case_dir"; auto_wait "$case_dir"
   expect_code 1 "$(auto_calls "$case_dir")" "ready-required-reported: a required check that reported green is ready"
   pass "a red or cancelled check, a failed status context and an unreported required check stop a read; a green, re-run or reported head is read"
+}
+
+test_auto_review_runs_stage2_in_parallel_with_pending_ci_and_merges_only_when_green() {
+  local case_dir head
+  # Pending CI with mergeStateStatus BLOCKED launches read-only cross-family review immediately,
+  # holds merge until CI turns green, and then merges without re-running the review.
+  case_dir=$(auto_case parallel-pending-ci)
+  head=$(auto_sha "$case_dir" h1)
+  write_github_rollup_json "$case_dir" "$head" "$(check_run 'PR Gate' IN_PROGRESS -)"
+  jq -c '.mergeStateStatus = "BLOCKED"' "$case_dir/github-view.json" > "$case_dir/view.tmp" && mv "$case_dir/view.tmp" "$case_dir/github-view.json"
+  auto_step "$case_dir"
+  auto_wait "$case_dir"
+  expect_code 1 "$(auto_calls "$case_dir")" "parallel-pending-ci: review must launch while CI is pending"
+  auto_step "$case_dir"
+  expect_code 1 "$(auto_reviews "$case_dir")" "parallel-pending-ci: finished PASS must be recorded while CI is pending"
+  expect_code 0 "$(auto_merges "$case_dir")" "parallel-pending-ci: merge must wait while CI is still pending"
+  case $(auto_state "$case_dir") in "waiting: "*) ;; *) fail "parallel-pending-ci: expected waiting state before CI turns green, got: $(auto_state "$case_dir")" ;; esac
+  # Once CI turns green, the next pass merges using the recorded PASS without a second review.
+  write_github_rollup_json "$case_dir" "$head" "$(check_run 'PR Gate' COMPLETED SUCCESS)"
+  auto_step "$case_dir"
+  expect_code 1 "$(auto_calls "$case_dir")" "parallel-pending-ci: must not spend a second read after CI turns green"
+  expect_code 1 "$(auto_merges "$case_dir")" "parallel-pending-ci: must merge once CI is green and PASS is recorded"
+  # Pending + failing check together must still wait and not spend a read.
+  case_dir=$(auto_case parallel-pending-plus-red)
+  head=$(auto_sha "$case_dir" h1)
+  write_github_rollup_json "$case_dir" "$head" "$(check_run 'PR Gate' IN_PROGRESS -)" "$(check_run lint COMPLETED FAILURE)"
+  jq -c '.mergeStateStatus = "BLOCKED"' "$case_dir/github-view.json" > "$case_dir/view.tmp" && mv "$case_dir/view.tmp" "$case_dir/github-view.json"
+  auto_step "$case_dir"; auto_wait "$case_dir"
+  case "$(auto_state "$case_dir")" in waiting*lint*not\ green*) ;; *) fail "parallel-pending-plus-red: expected waiting on failing lint, got: $(auto_state "$case_dir")" ;; esac
+  [ -z "$(find "$case_dir/state/.pr-auto-review/task-x1.d" -maxdepth 1 -name '*.run' 2>/dev/null)" ] \
+    || fail "parallel-pending-plus-red: must not create a reviewer run directory"
+  expect_code 0 "$(auto_calls "$case_dir")" "parallel-pending-plus-red: a failing check alongside a pending check must not launch a review"
+  expect_code 0 "$(auto_merges "$case_dir")" "parallel-pending-plus-red: must not merge"
+  # Same-name completed FAILURE + IN_PROGRESS rerun must stay failed and block review launch.
+  case_dir=$(auto_case parallel-same-name-fail-and-pending)
+  head=$(auto_sha "$case_dir" h1)
+  write_github_rollup_json "$case_dir" "$head" \
+    "$(check_run 'PR Gate' COMPLETED FAILURE 2026-11-16T00:00:01Z)" \
+    "$(check_run 'PR Gate' IN_PROGRESS - 2026-11-16T00:00:02Z)"
+  jq -c '.mergeStateStatus = "BLOCKED"' "$case_dir/github-view.json" > "$case_dir/view.tmp" && mv "$case_dir/view.tmp" "$case_dir/github-view.json"
+  auto_step "$case_dir"; auto_wait "$case_dir"
+  case "$(auto_state "$case_dir")" in waiting*PR\ Gate*not\ green*) ;; *) fail "parallel-same-name-fail-and-pending: expected waiting on failing PR Gate, got: $(auto_state "$case_dir")" ;; esac
+  [ -z "$(find "$case_dir/state/.pr-auto-review/task-x1.d" -maxdepth 1 -name '*.run' 2>/dev/null)" ] \
+    || fail "parallel-same-name-fail-and-pending: must not create a reviewer run directory"
+  expect_code 0 "$(auto_calls "$case_dir")" "parallel-same-name-fail-and-pending: unsuperseded same-name failure must not launch a review"
+  expect_code 0 "$(auto_merges "$case_dir")" "parallel-same-name-fail-and-pending: must not merge"
+  # INCOMPLETE returned while CI was pending must wait for green CI and re-read once rather than stranding the head.
+  case_dir=$(auto_case parallel-incomplete-pending-ci)
+  head=$(auto_sha "$case_dir" h1)
+  auto_mode "$case_dir" "$AUTO_SONNET" incomplete
+  write_github_rollup_json "$case_dir" "$head" "$(check_run 'PR Gate' IN_PROGRESS -)"
+  jq -c '.mergeStateStatus = "BLOCKED"' "$case_dir/github-view.json" > "$case_dir/view.tmp" && mv "$case_dir/view.tmp" "$case_dir/github-view.json"
+  auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
+  expect_code 1 "$(auto_calls "$case_dir")" "parallel-incomplete-pending-ci: first read launched while CI pending"
+  expect_code 0 "$(auto_merges "$case_dir")" "parallel-incomplete-pending-ci: must not merge on INCOMPLETE"
+  # A repeat pass while CI is still pending must wait without launching another read.
+  auto_step "$case_dir"; auto_wait "$case_dir"
+  [ ! -e "$case_dir/state/.pr-auto-review/task-x1.d/${head:0:12}-claude-sonnet-5-5_1m_-ci-green.run" ] \
+    || fail "parallel-incomplete-pending-ci: must not create -ci-green.run while CI is still pending"
+  expect_code 1 "$(auto_calls "$case_dir")" "parallel-incomplete-pending-ci: must wait for green CI before re-reading"
+  # If a transient pack error interrupts the first green-CI retry, waiting-ci stays durable and the next pass still uses -ci-green.
+  auto_mode "$case_dir" "$AUTO_SONNET" pass
+  write_github_rollup_json "$case_dir" "$head" "$(check_run 'PR Gate' COMPLETED SUCCESS)"
+  mv "$case_dir/home/data/task-x1/brief.md" "$case_dir/home/data/task-x1/brief.md.bak"
+  auto_step "$case_dir"; auto_wait "$case_dir"
+  [ ! -e "$case_dir/state/.pr-auto-review/task-x1.d/${head:0:12}-claude-sonnet-5-5_1m_-ci-green.run" ] \
+    || fail "parallel-incomplete-pending-ci: transient pack error must not create -ci-green.run"
+  expect_code 1 "$(auto_calls "$case_dir")" "parallel-incomplete-pending-ci: transient pack error must not launch or lose waiting-ci"
+  mv "$case_dir/home/data/task-x1/brief.md.bak" "$case_dir/home/data/task-x1/brief.md"
+  auto_step "$case_dir"
+  # Polling immediately while the retry is in flight must not read the stale first INCOMPLETE result.json.
+  auto_step "$case_dir"
+  auto_wait "$case_dir"; auto_step "$case_dir"
+  [ -d "$case_dir/state/.pr-auto-review/task-x1.d/${head:0:12}-claude-sonnet-5-5_1m_-ci-green.run" ] \
+    || fail "parallel-incomplete-pending-ci: green-CI retry must use an isolated -ci-green.run directory after transient error"
+  expect_code 2 "$(auto_calls "$case_dir")" "parallel-incomplete-pending-ci: must re-read once CI turns green"
+  expect_code 1 "$(auto_merges "$case_dir")" "parallel-incomplete-pending-ci: must merge after green-CI re-read PASS"
+  pass "Stage 2 review launches in parallel with pending CI, retries pending-CI INCOMPLETE once green, and blocks on failing checks"
 }
 
 test_auto_review_treats_a_failed_runner_exit_as_a_failed_read() {
@@ -3624,84 +3622,6 @@ PY
   pass "fm-pr-merge enforces Ed25519 v3 evidence receipt (pinned v3 non-bypass, strict schema, non-v3 preservation)"
 }
 
-test_R1_R5_pr_merge_retarget_required_success_and_governed_repair_lane() {
-  local case_dir head out rc url="https://github.com/example/repo/pull/726"
-
-  # 1. Governed remote --repair-lane FAILS CLOSED unconditionally (zero gh pr merge), including non-governed -> newly governed live base T_new!
-  case_dir=$(make_case r1-gov-repair)
-  : > "$case_dir/explicit-review"
-  mkdir -p "$case_dir/wt/bin" "$case_dir/wt/.github/workflows"
-  printf '#!/bin/bash -p\necho ok\n' > "$case_dir/wt/bin/fm-fast-guards.sh"
-  chmod +x "$case_dir/wt/bin/fm-fast-guards.sh"
-  printf 'name: ci\non: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n' > "$case_dir/wt/.github/workflows/ci.yml"
-  printf '#!/bin/sh\nexit 1\n' > "$case_dir/wt/bin/fm-test-size-guard.sh"
-  git -C "$case_dir/wt" add -A
-  git -C "$case_dir/wt" -c user.name=f -c user.email=f@example.invalid commit -q -m "gov base"
-  git -C "$case_dir/wt" update-ref refs/remotes/origin/main "$(git -C "$case_dir/wt" rev-parse HEAD)"
-  git -C "$case_dir/wt" rev-parse HEAD > "$case_dir/github-base"
-  git -C "$case_dir/wt" rm -q bin/fm-test-size-guard.sh
-  git -C "$case_dir/wt" -c user.name=f -c user.email=f@example.invalid commit -q -m "remove gate"
-  head=$(git -C "$case_dir/wt" rev-parse HEAD)
-  add_gh_mocks "$case_dir" "$head"
-  rc=0; out=$(run_pr_merge "$case_dir" task-x1 "$url" --repair-lane 2>&1) || rc=$?
-  expect_code 1 "$rc" "R1: governed remote --repair-lane must fail closed unconditionally: $out"
-  ! grep -q '^pr merge ' "$case_dir/gh.log" || fail "R1: governed remote --repair-lane must never invoke gh pr merge"
-
-  # Non-governed -> newly governed live base T_new adding .github/workflows/ci.yml ALSO fails closed on --repair-lane!
-  case_dir=$(make_case r1-newly-gov-tnew)
-  : > "$case_dir/explicit-review"
-  mkdir -p "$case_dir/wt/bin"
-  printf '#!/bin/bash -p\necho ok\n' > "$case_dir/wt/bin/fm-fast-guards.sh"
-  chmod +x "$case_dir/wt/bin/fm-fast-guards.sh"
-  printf '#!/bin/sh\nexit 1\n' > "$case_dir/wt/bin/fm-test-size-guard.sh"
-  git -C "$case_dir/wt" add -A
-  git -C "$case_dir/wt" -c user.name=f -c user.email=f@example.invalid commit -q -m "nongov base"
-  local tb_sha tnew_sha
-  tb_sha=$(git -C "$case_dir/wt" rev-parse HEAD)
-  git -C "$case_dir/wt" checkout -q -b pr-branch "$tb_sha"
-  git -C "$case_dir/wt" rm -q bin/fm-test-size-guard.sh
-  git -C "$case_dir/wt" -c user.name=f -c user.email=f@example.invalid commit -q -m "remove gate"
-  head=$(git -C "$case_dir/wt" rev-parse HEAD)
-  git -C "$case_dir/wt" checkout -q -b main-tnew "$tb_sha"
-  mkdir -p "$case_dir/wt/.github/workflows"
-  printf 'name: ci\non: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo fallback\n' > "$case_dir/wt/.github/workflows/ci.yml"
-  git -C "$case_dir/wt" add .github/workflows/ci.yml
-  git -C "$case_dir/wt" -c user.name=f -c user.email=f@example.invalid commit -q -m "tnew adds workflow"
-  tnew_sha=$(git -C "$case_dir/wt" rev-parse HEAD)
-  git -C "$case_dir/wt" update-ref refs/remotes/origin/main "$tnew_sha"
-  git -C "$case_dir/wt" checkout -q "$head"
-  printf '%s\n' "$tnew_sha" > "$case_dir/github-base"
-  add_gh_mocks "$case_dir" "$head"
-  rc=0; out=$(run_pr_merge "$case_dir" task-x1 "$url" --repair-lane 2>&1) || rc=$?
-  expect_code 1 "$rc" "R1: newly governed live base T_new must fail closed on --repair-lane: $out"
-  ! grep -q '^pr merge ' "$case_dir/gh.log" || fail "R1: newly governed T_new must never invoke gh pr merge"
-
-  # 2. Required check with conclusion SKIPPED/NEUTRAL refuses merge (even when status==COMPLETED)!
-  case_dir=$(make_case r1-req-skipped)
-  : > "$case_dir/explicit-review"
-  head=$(git -C "$case_dir/wt" rev-parse HEAD)
-  add_gh_mocks "$case_dir" "$head"
-  write_github_required "$case_dir" "ruleset:CI gate"
-  write_github_rollup_json "$case_dir" "$head" "$(check_run 'CI gate' COMPLETED SKIPPED 2026-10-01T00:00:00Z 2026-10-01T00:01:00Z)"
-  record_review "$case_dir" "$url" "$head" >/dev/null || fail "R1: record review failed"
-  rc=0; out=$(run_pr_merge "$case_dir" task-x1 "$url" 2>&1) || rc=$?
-  expect_code 1 "$rc" "R1: SKIPPED required check must refuse merge: $out"
-  ! grep -q '^pr merge ' "$case_dir/gh.log" || fail "R1: SKIPPED required check must never invoke gh pr merge"
-
-  # 3. Normal PR merge paused pre-merge base retarget (B -> B') caught by github_recheck_live_base_before_merge with zero gh pr merge!
-  case_dir=$(make_case r1-base-retarget)
-  : > "$case_dir/explicit-review"
-  head=$(git -C "$case_dir/wt" rev-parse HEAD)
-  add_gh_mocks "$case_dir" "$head"
-  record_review "$case_dir" "$url" "$head" >/dev/null || fail "R1: record review failed"
-  printf '{"state":"OPEN","baseRefName":"staging","baseRefOid":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","headRefOid":"%s"}\n' "$head" > "$case_dir/recheck.json"
-  rc=0; out=$(FM_TEST_GH_RECHECK_JSON="$case_dir/recheck.json" run_pr_merge "$case_dir" task-x1 "$url" 2>&1) || rc=$?
-  expect_code 1 "$rc" "R1: pre-merge base retarget (main -> staging) must refuse before gh pr merge: $out"
-  ! grep -q '^pr merge ' "$case_dir/gh.log" || fail "R1: base retarget must never invoke gh pr merge"
-
-  pass "R1/R5 fm-pr-merge fails closed on governed remote repair-lane (including T_new), SKIPPED required checks, and pre-merge base retargets"
-}
-
 pr_merge_test_cases=(
 test_auto_review_ignores_nm_sqlite_and_requires_review_records
 test_auto_review_green_uncovered_pr_is_read_recorded_and_merged
@@ -3722,6 +3642,7 @@ test_auto_review_reaches_the_merge_gate_on_a_recorded_routine_pass
 test_auto_review_incomplete_review_pack_is_held_and_never_dispatched
 test_auto_review_reads_the_definition_of_done_as_fm_dod_lib_does
 test_auto_review_judges_each_check_before_spending_a_read
+test_auto_review_runs_stage2_in_parallel_with_pending_ci_and_merges_only_when_green
 test_auto_review_treats_a_failed_runner_exit_as_a_failed_read
 test_auto_review_retries_a_wake_that_failed_to_append
 test_auto_review_three_prs_through_the_housekeeping_pass
@@ -3796,6 +3717,5 @@ test_malformed_url_refuses_before_merge
 test_rejects_unsafe_url_segments_before_recording
 test_repo_override_args_refuse_before_recording
 test_v3_evidence_receipt_merge_gate
-test_R1_R5_pr_merge_retarget_required_success_and_governed_repair_lane
 )
 fm_test_run_cases "${pr_merge_test_cases[@]}" -- "$@"

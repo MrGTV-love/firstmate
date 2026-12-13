@@ -12,193 +12,8 @@ GATE="$ROOT/bin/fm-guard-readiness.py"
 JQ_BIN=$(command -v jq) || fail "test needs jq"
 TMP_ROOT=$(fm_test_tmproot fm-guard-readiness-tests)
 
-rgit() {
-  local repo=$1; shift
-  git -C "$repo" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' "$@"
-}
-
-sha256_of() {
-  python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"
-}
-
-set_mtime() {
-  python3 -c 'import os,sys; t=int(sys.argv[2]); os.utime(sys.argv[1], (t, t))' "$1" "$2"
-}
-
-expect_code() {
-  local want=$1 got=$2 label=$3
-  if [ "$got" -ne "$want" ]; then
-    fail "$label: expected exit $want, got $got"
-  fi
-}
-
-expect_ok() {
-  local json=$1 want_scope=$2 label=$3
-  # shellcheck disable=SC2016 # jq expression
-  "$JQ_BIN" -e --argjson sc "$want_scope" '.schema == "fm-guard-readiness-result.v1" and .ok == true and .in_scope == $sc' <<<"$json" >/dev/null \
-    || fail "$label: expected ok=true in_scope=$want_scope, got: $json"
-}
-
-rehash_plan() {
-  local sha_mtime=${1:-1700000500} check_mtime=${2:-1700000600} jq_extra=${3:-} ps
-  ps=$(sha256_of "$REC/case-plan.json")
-  printf '%s  case-plan.json\n' "$ps" > "$REC/case-plan.sha256"
-  sed -i.bak "s/^Plan-SHA256:.*/Plan-SHA256: $ps/" "$REC/pre-code-check.md"
-  set_mtime "$REC/case-plan.sha256" "$sha_mtime"
-  set_mtime "$REC/pre-code-check.md" "$check_mtime"
-  # shellcheck disable=SC2016 # jq expression
-  "$JQ_BIN" --arg p "$ps" ".plan_sha256 = \$p${jq_extra}" "$REC/readiness.json" > "$REC/r.tmp" && mv "$REC/r.tmp" "$REC/readiness.json"
-}
-
-expect_refused() {
-  local json=$1 needle=$2 label=$3
-  "$JQ_BIN" -e '.schema == "fm-guard-readiness-result.v1" and .ok == false' <<<"$json" >/dev/null \
-    || fail "$label: expected ok=false, got: $json"
-  if [ -n "$needle" ]; then
-    printf '%s' "$json" | grep -qF "$needle" \
-      || fail "$label: expected reason containing '$needle', got: $json"
-  fi
-}
-
-make_ready_fixture() {
-  local name=$1 scope_val=${2-strict}
-  CASE_DIR="$TMP_ROOT/$name"
-  REPO="$CASE_DIR/repo"
-  REC="$CASE_DIR/record"
-  CFG="$CASE_DIR/guard-design-skill.md"
-  SCOPE_ARG="$scope_val"
-  mkdir -p "$REPO/bin" "$REPO/docs/guards" "$REC"
-  rgit "$REPO" init -q -b main
-  printf '# baseline\n' > "$REPO/README.md"
-  cat > "$REPO/docs/guards/registry.json" <<'JSON'
-{"schema_version":1,"guards":[]}
-JSON
-  rgit "$REPO" add README.md docs/guards/registry.json
-  GIT_AUTHOR_DATE='1700000000 +0000' GIT_COMMITTER_DATE='1700000000 +0000' \
-    rgit "$REPO" commit -q -m 'base commit'
-  BASE=$(rgit "$REPO" rev-parse HEAD)
-
-  printf '# guard-design fixture skill\n' > "$CFG"
-  CFG_SHA=$(sha256_of "$CFG")
-
-  cat > "$REC/design.md" <<'MD'
-# Demo guard design
-Harm: irreversible data loss if bypassed.
-MD
-  cat > "$REC/case-plan.json" <<'JSON'
-{
-  "schema": "fm-case-plan.v1",
-  "callers": ["bin/demo.py"], "routes": ["demo CLI"], "states": ["absent input"],
-  "contract_criteria": [
-    {"id": "C1", "description": "check_a rejects false"},
-    {"id": "C2", "description": "check_b enforces strict bound"}
-  ],
-  "required_cases": [
-    {"id": "R1", "source": "C1", "description": "check_a empty vs non-empty"},
-    {"id": "R2", "source": "C2", "description": "check_b negative vs positive"}
-  ],
-  "decision_points": [
-    {"id": "D1", "location": "bin/demo.py::check_a", "branch": "Rejects empty input"},
-    {"id": "D2", "location": "bin/demo.py::check_b", "branch": "Rejects negative value"}
-  ]
-}
-JSON
-  PLAN_SHA=$(sha256_of "$REC/case-plan.json")
-  DESIGN_SHA=$(sha256_of "$REC/design.md")
-  printf '%s  case-plan.json\n' "$PLAN_SHA" > "$REC/case-plan.sha256"
-  cat > "$REC/pre-code-check.md" <<MD
-Model: openai-codex/gpt-6.1-terra
-Verdict: PASS
-Plan-SHA256: $PLAN_SHA
-Design-SHA256: $DESIGN_SHA
-
-Independent pre-code check passed.
-MD
-  set_mtime "$REC/case-plan.json" 1700000500
-  set_mtime "$REC/case-plan.sha256" 1700000500
-  set_mtime "$REC/design.md" 1700000500
-  set_mtime "$REC/pre-code-check.md" 1700000600
-
-  cat > "$REPO/bin/demo.py" <<'PY'
-def check_a(x):
-    return bool(x) and x != "bad"
-
-def check_b(n):
-    return isinstance(n, int) and n > 0
-PY
-  rgit "$REPO" add bin/demo.py
-  GIT_AUTHOR_DATE='1700001000 +0000' GIT_COMMITTER_DATE='1700001000 +0000' \
-    rgit "$REPO" commit -q -m 'implement demo guard'
-  HEAD=$(rgit "$REPO" rev-parse HEAD)
-
-  cat > "$REC/readiness.json" <<JSON
-{
-  "schema": "fm-guard-readiness.v1",
-  "tier": "strict",
-  "base_sha": "$BASE",
-  "head_sha": "$HEAD",
-  "plan_sha256": "$PLAN_SHA",
-  "config_sha256": "$CFG_SHA",
-  "harm_record": "design.md:2",
-  "author_models": ["claude-opus-5-5"],
-  "late_plan": false,
-  "late_reason": "",
-  "pre_code_probe": {
-    "command": "python3 bin/demo.py",
-    "observed": "demo probe succeeded"
-  },
-  "criteria_trace": [
-    {
-      "id": "C1",
-      "plan_row": "R1",
-      "test_command": "bash tests/demo.test.sh test_a",
-      "observed": "ok - empty rejected",
-      "result": "pass"
-    },
-    {
-      "id": "C2",
-      "plan_row": "R2",
-      "test_command": "bash tests/demo.test.sh test_b",
-      "observed": "ok - negative rejected",
-      "result": "pass"
-    }
-  ],
-  "decision_point_faults": [
-    {
-      "decision_id": "D1",
-      "location": "bin/demo.py::check_a",
-      "branch": "Empty input refusal",
-      "fault_kind": "absent",
-      "test_command": "bash tests/demo.test.sh test_a_fault",
-      "observed": "refused absent input",
-      "result": "pass",
-      "control_command": "bash tests/demo.test.sh test_a_ctrl",
-      "control_observed": "bypassed assertion failed"
-    },
-    {
-      "decision_id": "D2",
-      "location": "bin/demo.py::check_b",
-      "branch": "Negative count refusal",
-      "fault_kind": "malformed",
-      "test_command": "bash tests/demo.test.sh test_b_fault",
-      "observed": "refused negative value",
-      "result": "pass",
-      "control_command": "bash tests/demo.test.sh test_b_ctrl",
-      "control_observed": "bypassed assertion failed"
-    }
-  ]
-}
-JSON
-}
-
-run_gate() {
-  local extra=("$@")
-  local args=(/usr/bin/python3 -IB "$GATE" check --json --record-dir "$REC" --repo-dir "$REPO" --base "$BASE" --head "$HEAD" --config-file "$CFG")
-  if [ -n "${SCOPE_ARG:-}" ]; then
-    args+=(--scope "$SCOPE_ARG")
-  fi
-  "${args[@]}" "${extra[@]}"
-}
+# shellcheck source=tests/fm-guard-readiness-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fm-guard-readiness-helpers.sh"
 
 test_valid_strict_fixture_passes_and_emits_inputs_sha() {
   local out rc
@@ -999,6 +814,93 @@ PY
   pass "R13 sensitivity controls prove scope, hash, family, and omitted-branch protections actively enforce"
 }
 
+test_python_variable_bound_and_dynamic_subprocess_and_matrix_taint() {
+  local cdir="$TMP_ROOT/py-dyn-c1" rc cls_out
+  mkdir -p "$cdir/repo/.github/workflows" "$cdir/repo/scripts" "$cdir/repo/tests"
+  git -C "$cdir/repo" init -q -b main
+  cat > "$cdir/repo/.github/workflows/ci.yml" <<'YAML'
+name: CI
+on: [pull_request]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: python3 scripts/runner.py
+YAML
+  cat > "$cdir/repo/scripts/runner.py" <<'PY'
+import subprocess
+target = 'tests/check.sh'
+subprocess.run([target], check=True)
+PY
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$cdir/repo/tests/check.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$cdir/repo/tests/unreached.sh"
+  chmod +x "$cdir/repo/tests/check.sh" "$cdir/repo/tests/unreached.sh"
+  git -C "$cdir/repo" add .
+  git -C "$cdir/repo" -c user.name=f -c user.email=f@example.invalid commit -qm "base"
+  local bsha; bsha=$(git -C "$cdir/repo" rev-parse HEAD)
+
+  # 1. Edit solely to tests/check.sh reached via Python variable `target = 'tests/check.sh'; subprocess.run([target])` MUST be classified IN SCOPE (Row 1)!
+  printf 'echo changed\n' >> "$cdir/repo/tests/check.sh"
+  git -C "$cdir/repo" -c user.name=f -c user.email=f@example.invalid commit -qam "edit reached test"
+  local h_reached; h_reached=$(git -C "$cdir/repo" rev-parse HEAD)
+  cls_out=$(/usr/bin/python3 -IB "$GATE" classify-diff --repo-dir "$cdir/repo" --base "$bsha" --head "$h_reached" --json) \
+    || fail "C1: classify-diff failed on variable-bound Python target: $cls_out"
+  "$JQ_BIN" -e '.ok == true and (.rows | index("guard") != null) and (.by_row.guard | index("tests/check.sh") != null)' <<<"$cls_out" >/dev/null \
+    || fail "C1: tests/check.sh reached via Python variable target must be classified in by_row.guard: $cls_out"
+
+  # 2. Compliant control: edit solely to unreached tests/unreached.sh stays OUT OF SCOPE!
+  git -C "$cdir/repo" checkout -q -b clean-unreached "$bsha"
+  printf 'echo unreached\n' >> "$cdir/repo/tests/unreached.sh"
+  git -C "$cdir/repo" -c user.name=f -c user.email=f@example.invalid commit -qam "edit unreached test"
+  local h_unr; h_unr=$(git -C "$cdir/repo" rev-parse HEAD)
+  cls_out=$(/usr/bin/python3 -IB "$GATE" classify-diff --repo-dir "$cdir/repo" --base "$bsha" --head "$h_unr" --json) \
+    || fail "C1: classify-diff failed on unreached test control: $cls_out"
+  "$JQ_BIN" -e '.ok == true and (.rows | length == 0)' <<<"$cls_out" >/dev/null \
+    || fail "C1: unreached tests/unreached.sh must stay out of scope: $cls_out"
+
+  # 3. Unresolvable dynamic Python subprocess target fails closed!
+  git -C "$cdir/repo" checkout -q -b dyn-fail "$bsha"
+  cat > "$cdir/repo/scripts/runner.py" <<'PY'
+import os, subprocess
+target = os.environ["DYNAMIC_GATE"]
+subprocess.run([target], check=True)
+PY
+  git -C "$cdir/repo" -c user.name=f -c user.email=f@example.invalid commit -qam "dynamic runner"
+  local h_dyn; h_dyn=$(git -C "$cdir/repo" rev-parse HEAD)
+  rc=0
+  cls_out=$(/usr/bin/python3 -IB "$GATE" classify-diff --repo-dir "$cdir/repo" --base "$bsha" --head "$h_dyn" --json 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "C1: dynamic Python subprocess target must exit non-zero: $cls_out"
+  "$JQ_BIN" -e '.ok == false and (.error | contains("dynamic subprocess target"))' <<<"$cls_out" >/dev/null \
+    || fail "C1: dynamic Python subprocess target must fail closed with diagnostic: $cls_out"
+
+  # 4. Workflow strategy.matrix tainted by inputs.* fails closed!
+  git -C "$cdir/repo" checkout -q -b matrix-taint "$bsha"
+  cat > "$cdir/repo/.github/workflows/ci.yml" <<'YAML'
+name: CI
+on:
+  workflow_dispatch:
+    inputs:
+      cmd:
+        required: true
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: ["${{ inputs.cmd }}"]
+    steps:
+      - run: bash ${{ matrix.target }}
+YAML
+  git -C "$cdir/repo" -c user.name=f -c user.email=f@example.invalid commit -qam "tainted matrix"
+  local h_mat; h_mat=$(git -C "$cdir/repo" rev-parse HEAD)
+  rc=0
+  cls_out=$(/usr/bin/python3 -IB "$GATE" classify-diff --repo-dir "$cdir/repo" --base "$bsha" --head "$h_mat" --json 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "C1: strategy.matrix tainted by inputs.* must exit non-zero: $cls_out"
+  "$JQ_BIN" -e '.ok == false and (.error | contains("strategy.matrix"))' <<<"$cls_out" >/dev/null \
+    || fail "C1: strategy.matrix tainted by inputs.* must fail closed with diagnostic: $cls_out"
+  pass "C1 Python variable-bound subprocess target resolution, dynamic subprocess fail-closed, and matrix taint refusal hold"
+}
+
 fm_test_run_cases \
   test_valid_strict_fixture_passes_and_emits_inputs_sha \
   test_scope_conflicts_and_invalid_tokens_refuse \
@@ -1012,4 +914,5 @@ fm_test_run_cases \
   test_registry_strict_diff_triggers_automatically \
   test_freshness_and_inputs_sha256_covers_all_inputs \
   test_sensitivity_controls_prove_enforcement \
+  test_python_variable_bound_and_dynamic_subprocess_and_matrix_taint \
   -- "$@"

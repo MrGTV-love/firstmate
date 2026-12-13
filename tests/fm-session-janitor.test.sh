@@ -413,7 +413,7 @@ test_stage2_close_pane_split_and_relaunch() {
   # fm-spawn roots task scratch in /tmp; relaunch through a copy that keeps it inside this fixture.
   # shellcheck disable=SC2016 # The search strings are literal source text.
   j_mutate_bin_copy "$lab/rl" fm-spawn.sh \
-    'TASK_TMP="/tmp/fm-$ID"' "TASK_TMP=\"$lab/tasktmp/fm-\$ID\"" \
+    'TASK_TMP=$(fm_custody_spawn_task_tmp "$SPAWN_PROVIDER" "$ID")' "TASK_TMP=\"$lab/tasktmp/fm-\$ID\"" \
     'LAUNCH_DIR="/tmp/fm-$ID+$LAUNCH_HOME_TOKEN"' "LAUNCH_DIR=\"$lab/tasktmp/fm-\$ID+\$LAUNCH_HOME_TOKEN\""
   gen_old=$(sed -n 's/^spawn_gen=//p' "$home/state/s2-keepopen.janitor-exit")
   rc=0

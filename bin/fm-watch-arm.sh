@@ -115,6 +115,26 @@
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+if [ "$#" -eq 0 ] \
+  || { [ "$#" -eq 1 ] && { [ "$1" = "arm" ] || [ "$1" = "--arm" ] || [ "$1" = "--restart" ]; }; } \
+  || { [ "$#" -eq 2 ] && [ "$1" = "--take-over" ] && case "$2" in ''|*[!0-9]*) false ;; *) true ;; esac; }; then
+  _FM_ARM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+  _FM_ARM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$_FM_ARM_ROOT}}"
+  _FM_ARM_STATE="${FM_STATE_OVERRIDE:-$_FM_ARM_HOME/state}"
+  if [ -r "$SCRIPT_DIR/fm-posture-lib.sh" ]; then
+    # shellcheck source=bin/fm-posture-lib.sh
+    . "$SCRIPT_DIR/fm-posture-lib.sh"
+    fm_resolve_posture "$_FM_ARM_ROOT" "$_FM_ARM_HOME" "$_FM_ARM_STATE" ""
+    case "$FM_RESOLVED_POSTURE" in
+      repair-slot|direct-dev)
+        printf 'watcher: stood down (posture=%s; no supervision)\n' "$FM_RESOLVED_POSTURE"
+        exit 0
+        ;;
+    esac
+  fi
+fi
+
 # shellcheck source=bin/fm-wake-lib.sh
 . "$SCRIPT_DIR/fm-wake-lib.sh"
 # shellcheck source=bin/fm-supervision-lib.sh

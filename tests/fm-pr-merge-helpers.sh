@@ -1344,6 +1344,85 @@ landing_waiter_visible() {
   return 1
 }
 
+pty_pr_merge() {
+  local saved=$PR_MERGE wrapper="$TMP_ROOT/.pty-pr-merge-main.py" rc=0
+  if [ ! -x "$wrapper" ]; then
+    cat > "$wrapper" <<'PY'
+#!/usr/bin/env python3
+import os, pty, subprocess, sys
+master, slave = pty.openpty()
+try:
+    proc = subprocess.Popen([os.environ["FM_PTY_REAL_PR_MERGE"], *sys.argv[1:]], stdin=slave)
+    os.close(slave); slave = -1; rc = proc.wait()
+finally:
+    if slave >= 0: os.close(slave)
+    os.close(master)
+raise SystemExit(rc)
+PY
+    chmod +x "$wrapper"
+  fi
+  PR_MERGE="$wrapper"
+  FM_PTY_REAL_PR_MERGE="$saved" run_pr_merge "$@" || rc=$?
+  PR_MERGE=$saved
+  return "$rc"
+}
+
+pty_captain_word() {  # <case_dir> [captain-word args...]
+  local case_dir=$1
+  shift
+  NM_HOME="${NM_FIXTURE:-${FM_TEST_USER_HOME:-$case_dir/user-home}/.no-mistakes}" \
+    HOME="${FM_TEST_USER_HOME:-$case_dir/user-home}" FM_ROOT_OVERRIDE="$ROOT" \
+    FM_HOME="${FM_TEST_HOME:-$case_dir/home}" \
+    FM_STATE_OVERRIDE="${FM_TEST_STATE:-$case_dir/state}" \
+    python3 - "$ROOT/bin/fm-review-record.py" "$@" <<'PY'
+import os, pty, subprocess, sys
+rec_bin, *argv = sys.argv[1:]
+master, slave = pty.openpty()
+try:
+    proc = subprocess.Popen(["/usr/bin/python3", "-I", "-B", rec_bin, "captain-word", *argv, "--interactive-override"], stdin=slave)
+    os.close(slave); slave = -1; rc = proc.wait()
+finally:
+    if slave >= 0: os.close(slave)
+    os.close(master)
+raise SystemExit(rc)
+PY
+}
+
+auto_use_models() {  # <case_dir> <use-model>... [-- <fallback-model>...]: rewrite the review rule's candidates
+  local case_dir=$1 use='' fallback='' target=use model
+  shift
+  for model in "$@"; do
+    if [ "$model" = -- ]; then target=fallback; continue; fi
+    if [ "$target" = use ]; then use="${use:+$use,}{\"model\":\"$model\"}"; else fallback="${fallback:+$fallback,}{\"model\":\"$model\"}"; fi
+  done
+  printf '{"rules":[{"when":"Isolated independent quality review of a specific pull request","use":[%s],"fallback":[%s]}]}\n' \
+    "$use" "$fallback" > "$case_dir/home/config/crew-dispatch.json"
+}
+
+auto_report() {  # <file> <head> <PASS|FAIL> [<protected line>]: a complete exact-head report that this lane did not write
+  local file=$1 head=$2 word=$3 line=${4-}
+  {
+    printf 'VERDICT: %s head=%s\n' "$word" "$head"
+    printf 'External reader report.\n'
+    printf -- '- Loosens a deny or allow list: no - fixture\n'
+    printf -- '- Widens what a guard permits: no - fixture\n'
+    printf -- '- Touches customer data, billing or spend: no - fixture\n'
+    [ -z "$line" ] || printf '%s\n' "$line"
+    printf 'VERDICT: %s\n' "$word"
+  } > "$file"
+}
+
+auto_record_external() {  # <case_dir> <report> <PASS|FAIL> <reader-model> <authors-json> <covered-json>
+  local case_dir=$1 report=$2 word=$3 reader=$4 groups=$5 covered=$6
+  FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" "$ROOT/bin/fm-review-record.py" review \
+    --pr "$AUTO_URL" --head "$(cat "$case_dir/github-head")" --verdict "$word" --reader-model "$reader" \
+    --author-groups "$groups" --covered-groups "$covered" --loosens-deny-allow-list no --widens-guard no \
+    --customer-data-billing-spend no --dod-grades-verified --skill-receipt-sha256 1111111111111111111111111111111111111111111111111111111111111111 --report "$report" > "$case_dir/external.out" 2>&1 \
+    || fail "recording an external review failed: $(cat "$case_dir/external.out")"
+}
+
+auto_wakes() { auto_count 'pr-review:task-x1' "$1/state/.wake-queue"; }
+
 # Run one group's registered selection in the order the group registered it.
 # Each group assigns pr_merge_test_cases before calling this; tests/lib.sh's
 # fm_test_run_cases owns the selection and refuses an unknown name.

@@ -57,17 +57,40 @@ case "$PARK_TIMEOUT" in ''|*[!0-9]*) PARK_TIMEOUT=0 ;; esac
 case "$LOOP_CEILING" in ''|*[!0-9]*|0) LOOP_CEILING=180 ;; esac
 
 allow_stop() {
+  # A captain ask found at or past the loop ceiling still gets its one
+  # continuation, so a stop there becomes that continuation (see the ask check).
+  [ -z "${ASK_AT_CEILING:-}" ] || continue_turn "$ASK_AT_CEILING"
   printf '{}\n'
   exit 0
 }
 
 continue_turn() {  # <reason>
-  printf '%s' "$1" | jq -Rsc '{decision:"continue",reason:.}'
+  local reason=$1
+  if [ -n "${ASK_AT_CEILING:-}" ] && [ "$reason" != "$ASK_AT_CEILING" ]; then
+    reason="$1
+
+Then settle this too; its reply rule governs your final reply:
+$ASK_AT_CEILING"
+  fi
+  printf '%s' "$reason" | jq -Rsc '{decision:"continue",reason:.}'
   exit 0
 }
 
 # shellcheck source=bin/fm-primary-scope-lib.sh
 . "$SCRIPT_DIR/fm-primary-scope-lib.sh"
+
+PAYLOAD=$(cat 2>/dev/null || true)
+[ -n "$PAYLOAD" ] || allow_stop
+command -v jq >/dev/null 2>&1 || allow_stop
+
+PAYLOAD_SID=
+fm_posture_payload_session_id_to PAYLOAD_SID "$PAYLOAD"
+fm_supervisor_hook_active "$FM_ROOT" "$FM_HOME" "$STATE" "$PAYLOAD_SID" || allow_stop
+if [ -n "${FM_POSTURE_EFFECTIVE_HOME:-}" ]; then
+  FM_HOME=$FM_POSTURE_EFFECTIVE_HOME
+  STATE=$FM_POSTURE_EFFECTIVE_STATE
+fi
+
 # shellcheck source=bin/fm-supervision-lib.sh
 . "$SCRIPT_DIR/fm-supervision-lib.sh"
 # shellcheck source=bin/fm-wake-lib.sh
@@ -78,18 +101,32 @@ GRACE=${FM_GUARD_GRACE:-$(fm_poll_derived_grace)}
 # shellcheck source=bin/fm-supervision-engine-lib.sh
 . "$SCRIPT_DIR/fm-supervision-engine-lib.sh"
 
-PAYLOAD=$(cat 2>/dev/null || true)
-[ -n "$PAYLOAD" ] || allow_stop
-command -v jq >/dev/null 2>&1 || allow_stop
-
-fm_supervisor_hook_active "$FM_ROOT" "$FM_HOME" "$STATE" || allow_stop
-
 TERM_REASON=$(printf '%s' "$PAYLOAD" | jq -r '.terminationReason // empty' 2>/dev/null || true)
 if [ -n "$TERM_REASON" ] && [ "$TERM_REASON" != "NO_TOOL_CALL" ]; then
   allow_stop
 fi
 
 EXEC_NUM=$(printf '%s' "$PAYLOAD" | jq -r 'if (.executionNum | type) == "number" then (.executionNum | floor | tostring) else "" end' 2>/dev/null || true)
+
+# Captain ask check before any lock, away-mode or park decision, so a session
+# that cannot supervise still corrects its own ask; bin/fm-captain-ask-hook.sh
+# owns the check and its one-continuation bound (docs/turnend-guard.md
+# "Captain ask check"). Below the loop ceiling the ask continues now. At or
+# past it the ceiling decisions below still run and carry the ask: the ceiling
+# notice goes out with it, and a stop becomes the ask's one continuation. That
+# continuation settles at its own turn end, so an ask adds at most one turn past
+# the ceiling and cannot loop.
+ASK_AT_CEILING=
+if [ -x "$SCRIPT_DIR/fm-captain-ask-hook.sh" ]; then
+  ASK_REASON=$(printf '%s' "$PAYLOAD" | "$SCRIPT_DIR/fm-captain-ask-hook.sh" --agy)
+  if [ -n "$ASK_REASON" ]; then
+    if [ -n "$EXEC_NUM" ] && [ "$EXEC_NUM" -ge "$LOOP_CEILING" ]; then
+      ASK_AT_CEILING=$ASK_REASON
+    else
+      continue_turn "$ASK_REASON"
+    fi
+  fi
+fi
 
 if ! fm_session_lock_owned_by_self "$STATE"; then
   LOCK_PID=$(cat "$STATE/.lock" 2>/dev/null || true)
