@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""Transitive repository dependency and test-consumer scanner for bin/fm-test-run.sh.
+
+Resolves direct test script references and transitive bin/ consumers across:
+  - Python packages and scripts (AST import / from-import / spec_from_file_location)
+  - Shell scripts and libraries (source / dot / command references)
+  - Node ESM modules (.mjs / .ts import and script references)
+
+This lets new or refactored internal modules under bin/ (such as bin/fm_*/... packages)
+map automatically to their consuming entrypoints and test suites without editing runner code.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import os
+from pathlib import Path
+import re
+import sys
+
+
+def _python_module_names(rel_path: str) -> set[str]:
+    """Return importable dotted module/package names for a bin/**/*.py file."""
+    names: set[str] = set()
+    if not rel_path.startswith("bin/") or not rel_path.endswith(".py"):
+        return names
+    inner = rel_path[len("bin/") : -len(".py")]
+    parts = [p for p in inner.split("/") if p]
+    if not parts:
+        return names
+    if parts[-1] == "__init__":
+        pkg_parts = parts[:-1]
+        if pkg_parts:
+            dotted = ".".join(pkg_parts)
+            names.add(dotted)
+    else:
+        dotted = ".".join(parts)
+        names.add(dotted)
+        if len(parts) >= 2:
+            names.add(parts[0])
+    return names
+
+
+def _extract_python_imports(py_file: Path, rel_path: str) -> set[str]:
+    """Extract imported module names and spec_from_file_location sibling targets."""
+    refs: set[str] = set()
+    try:
+        src = py_file.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return refs
+    try:
+        tree = ast.parse(src, filename=str(py_file))
+    except SyntaxError:
+        tree = None
+
+    pkg_prefix = ""
+    if rel_path.startswith("bin/"):
+        sub = rel_path[len("bin/") :]
+        if "/" in sub:
+            pkg_prefix = sub.rsplit("/", 1)[0].replace("/", ".")
+
+    if tree is not None:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    refs.add(alias.name)
+                    refs.add(alias.name.split(".", 1)[0])
+            elif isinstance(node, ast.ImportFrom):
+                base_mod = node.module or ""
+                if node.level and pkg_prefix:
+                    anc = pkg_prefix.split(".")
+                    up = max(0, node.level - 1)
+                    kept = anc[: max(0, len(anc) - up)]
+                    base_mod = ".".join([*kept, base_mod]) if base_mod else ".".join(kept)
+                if base_mod:
+                    refs.add(base_mod)
+                    refs.add(base_mod.split(".", 1)[0])
+                    for alias in node.names:
+                        if alias.name != "*":
+                            refs.add(f"{base_mod}.{alias.name}")
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                val = node.value
+                if val.endswith((".py", ".sh", ".mjs")) and ("fm-" in val or "fm_" in val):
+                    refs.add(os.path.basename(val))
+    return refs
+
+
+def _strip_comments(text: str, ext: str) -> str:
+    out: list[str] = []
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        if ext in (".sh", ".py") and stripped.startswith("#"):
+            continue
+        if ext in (".mjs", ".ts", ".js") and stripped.startswith("//"):
+            continue
+        out.append(line)
+    return "\n".join(out)
+
+
+def _iter_bin_files(root: Path) -> list[str]:
+    bin_dir = root / "bin"
+    if not bin_dir.is_dir():
+        return []
+    found: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(bin_dir, followlinks=False):
+        dirnames[:] = [d for d in dirnames if d != "__pycache__" and not d.startswith(".")]
+        for fn in filenames:
+            if fn.endswith((".sh", ".py", ".mjs", ".pl")):
+                full = Path(dirpath) / fn
+                if full.is_file() and not full.is_symlink():
+                    rel = full.relative_to(root).as_posix()
+                    if rel != "bin/fm-test-run.sh":
+                        found.append(rel)
+    found.sort()
+    return found
+
+
+def find_consumers(root: Path, target_rel: str) -> tuple[list[str], list[str]]:
+    """Return (direct_test_basenames, transitive_bin_relpaths) for target_rel."""
+    bin_files = _iter_bin_files(root)
+    bin_texts: dict[str, str] = {}
+    py_imports: dict[str, set[str]] = {}
+    for rel in bin_files:
+        fp = root / rel
+        ext = fp.suffix
+        try:
+            raw = fp.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        bin_texts[rel] = _strip_comments(raw, ext)
+        if ext == ".py":
+            py_imports[rel] = _extract_python_imports(fp, rel)
+
+    def _needles_for(rel_p: str) -> tuple[set[str], set[str]]:
+        """Return (text_needles, py_module_needles) for rel_p."""
+        t_needles = {rel_p, os.path.basename(rel_p)}
+        m_needles: set[str] = set()
+        if rel_p.startswith("bin/") and rel_p.endswith(".py"):
+            inner = rel_p[len("bin/") : -len(".py")]
+            parts = [p for p in inner.split("/") if p]
+            if parts:
+                if parts[-1] == "__init__" and len(parts) >= 2:
+                    dotted = ".".join(parts[:-1])
+                    m_needles.add(dotted)
+                    t_needles.add(dotted)
+                else:
+                    dotted = ".".join(parts)
+                    m_needles.add(dotted)
+                    t_needles.add(dotted)
+        return t_needles, m_needles
+
+    visited_bin: set[str] = {target_rel}
+    frontier: list[str] = [target_rel]
+    transitive_bins: list[str] = []
+
+    for _hop in range(4):
+        next_frontier: list[str] = []
+        for cur in frontier:
+            t_needles, m_needles = _needles_for(cur)
+            # Package __init__.py consumers include importers of the package name;
+            # submodule bin/pkg/mod.py also reaches bin/pkg/__init__.py if __init__ re-exports it.
+            for cand in bin_files:
+                if cand in visited_bin:
+                    continue
+                matched = False
+                if cand.endswith(".py") and m_needles:
+                    imp = py_imports.get(cand, set())
+                    if imp & m_needles:
+                        matched = True
+                if not matched:
+                    body = bin_texts.get(cand, "")
+                    for needle in t_needles:
+                        if needle and needle in body:
+                            matched = True
+                            break
+                if matched:
+                    visited_bin.add(cand)
+                    transitive_bins.append(cand)
+                    next_frontier.append(cand)
+        if not next_frontier:
+            break
+        frontier = next_frontier
+
+    # Direct test references (including test helpers sourced by *.test.sh)
+    tests_dir = root / "tests"
+    direct_tests: set[str] = set()
+    if tests_dir.is_dir():
+        all_t_needles, all_m_needles = _needles_for(target_rel)
+        search_tokens = {tok for tok in (all_t_needles | all_m_needles) if tok}
+        py_re_tokens = [
+            re.compile(rf"\b(?:from|import)\s+{re.escape(m)}\b")
+            for m in sorted(all_m_needles)
+            if m
+        ]
+        helper_hits: set[str] = set()
+        test_files: list[Path] = []
+        helper_files: list[Path] = []
+        for entry in sorted(tests_dir.glob("*.sh")):
+            if not entry.is_file():
+                continue
+            if entry.name.endswith(".test.sh"):
+                test_files.append(entry)
+            else:
+                helper_files.append(entry)
+
+        def _file_mentions(fp: Path) -> bool:
+            try:
+                txt = _strip_comments(fp.read_text(encoding="utf-8", errors="replace"), ".sh")
+            except OSError:
+                return False
+            if any(tok in txt for tok in search_tokens if "/" in tok or tok.endswith((".py", ".sh", ".mjs", ".pl"))):
+                return True
+            return any(rx.search(txt) for rx in py_re_tokens)
+
+        for hf in helper_files:
+            if _file_mentions(hf):
+                helper_hits.add(hf.name)
+                if hf.name.endswith(("-helpers.sh", "-fixture.sh")):
+                    helper_hits.add(hf.name[:-3])
+
+        for tf in test_files:
+            if _file_mentions(tf):
+                direct_tests.add(tf.name)
+                continue
+            if helper_hits:
+                try:
+                    txt = _strip_comments(tf.read_text(encoding="utf-8", errors="replace"), ".sh")
+                except OSError:
+                    continue
+                if any(h in txt for h in helper_hits):
+                    direct_tests.add(tf.name)
+
+    return sorted(direct_tests), sorted(transitive_bins)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="fm_repo_inventory.py")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    p_con = sub.add_parser("consumers")
+    p_con.add_argument("--root", required=True)
+    p_con.add_argument("--path", required=True)
+    args = parser.parse_args(argv)
+
+    if args.cmd == "consumers":
+        tests, bins = find_consumers(Path(args.root).resolve(), args.path)
+        for t in tests:
+            print(f"test\t{t}")
+        for b in bins:
+            print(f"bin\t{b}")
+        return 0
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

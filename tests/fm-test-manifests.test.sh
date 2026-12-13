@@ -664,11 +664,78 @@ test_family_index_is_injective() {
 test_manifests_check_out_with_lf() {
   local attrs
   attrs=$(git -C "$ROOT" check-attr eol -- tests/manifests/weight-hints.tsv \
+    tests/manifests/lint-weight-hints.tsv tests/manifests/path-rules.tsv \
     tests/manifests/families/pure-contract-unit.tests tests/manifests/families/pure-contract-unit.paths)
   assert_contains "$attrs" "tests/manifests/weight-hints.tsv: eol: lf" "weight-hints.tsv must check out with LF"
+  assert_contains "$attrs" "tests/manifests/lint-weight-hints.tsv: eol: lf" "lint-weight-hints.tsv must check out with LF"
+  assert_contains "$attrs" "tests/manifests/path-rules.tsv: eol: lf" "path-rules.tsv must check out with LF"
   assert_contains "$attrs" "tests/manifests/families/pure-contract-unit.tests: eol: lf" ".tests manifests must check out with LF"
   assert_contains "$attrs" "tests/manifests/families/pure-contract-unit.paths: eol: lf" ".paths manifests must check out with LF"
   pass "test manifests are pinned to LF line endings"
+}
+
+test_path_rules_and_python_package_import_discovery() {
+  local tmp repo out
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-path-rules-inv.XXXXXX")
+  # shellcheck disable=SC2064
+  trap "rm -rf '$tmp'" RETURN
+  repo="$tmp/repo"
+  mkdir -p "$repo/bin/fm_demo_pkg" "$repo/tests"
+  cp "$RUNNER" "$ROOT/bin/fm_repo_inventory.py" "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
+  cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
+  cp -R "$ROOT/tests/manifests" "$repo/tests/"
+  chmod +x "$repo/bin/fm-test-run.sh" "$repo/bin/fm_repo_inventory.py"
+  for name in "$ROOT"/tests/*.test.sh; do
+    printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/${name##*/}"
+    chmod +x "$repo/tests/${name##*/}"
+  done
+
+  # Malformed path-rules.tsv and lint-weight-hints.tsv must fail --check-coverage closed.
+  printf 'bin/fm-bad.sh\tnonexistent-family\n' >>"$repo/tests/manifests/path-rules.tsv"
+  if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
+    fail "malformed path-rules.tsv must fail --check-coverage"
+  fi
+  assert_contains "$out" "invalid curated path rule" "path-rules refusal must explain why"
+  cp "$ROOT/tests/manifests/path-rules.tsv" "$repo/tests/manifests/path-rules.tsv"
+
+  printf 'bin/fm-lint.sh\tnot-a-number\n' >>"$repo/tests/manifests/lint-weight-hints.tsv"
+  if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
+    fail "malformed lint-weight-hints.tsv must fail --check-coverage"
+  fi
+  assert_contains "$out" "malformed lint weight hints manifest" "lint-weight-hints refusal must explain why"
+  cp "$ROOT/tests/manifests/lint-weight-hints.tsv" "$repo/tests/manifests/lint-weight-hints.tsv"
+
+  # Transitive Python package discovery without editing runner code or path-rules.tsv:
+  # submod.py -> __init__.py -> fm-demo-cli.py -> tests/fm-brief.test.sh
+  cat >"$repo/bin/fm_demo_pkg/submod.py" <<'PY'
+def value() -> int:
+    return 1
+PY
+  cat >"$repo/bin/fm_demo_pkg/__init__.py" <<'PY'
+from fm_demo_pkg.submod import value
+__all__ = ["value"]
+PY
+  cat >"$repo/bin/fm-demo-cli.py" <<'PY'
+import fm_demo_pkg
+print(fm_demo_pkg.value())
+PY
+  cat >"$repo/tests/fm-brief.test.sh" <<'SH'
+#!/usr/bin/env bash
+python3 "$ROOT/bin/fm-demo-cli.py"
+SH
+  chmod +x "$repo/tests/fm-brief.test.sh"
+  git -C "$repo" init -q
+  git -C "$repo" config user.name test
+  git -C "$repo" config user.email test@example.invalid
+  git -C "$repo" add -A
+  git -C "$repo" commit -q -m init
+
+  printf '# change leaf module\n' >>"$repo/bin/fm_demo_pkg/submod.py"
+  out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --base HEAD --list) \
+    || fail "transitive Python package changed selection failed: $out"
+  assert_contains "$out" "tests/fm-brief.test.sh" "changing a nested Python submodule must select its transitive test consumer"
+
+  pass "path-rules.tsv and lint-weight-hints.tsv validate strictly and Python package imports discover consumers automatically"
 }
 
 fm_test_only
@@ -683,3 +750,4 @@ test_refresh_test_hints_from_github
 test_refresh_test_hints_lane_evidence
 test_family_index_is_injective
 test_manifests_check_out_with_lf
+test_path_rules_and_python_package_import_discovery
