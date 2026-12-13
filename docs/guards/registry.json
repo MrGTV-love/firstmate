@@ -6531,6 +6531,7 @@
       "test": "tests/fm-pr-merge-checks.test.sh",
       "tier": "C",
       "harm": "reversible",
+      "retirement_decision": "keep 2026-12-12: the 30-day override rate (7 overrides on 21 denies) is the attended --allow-red waiver of one named check, which AGENTS.md section 7 reserves for an explicit captain waiver, so it measures waivers rather than false blocks; median 1 attempt to clear, no recurrence, and harm stays reversible beside merge-required-reported",
       "remedy_verified": "fixture"
     },
     {
@@ -6691,7 +6692,8 @@
       "test": "tests/fm-pr-merge-checks.test.sh",
       "tier": "C",
       "harm": "reversible",
-      "remedy_verified": "fixture"
+      "remedy_verified": "fixture",
+      "retirement_decision": "keep 2026-12-12: zero fires in 254 opportunities reflects upstream captain-hold enforcement keeping held tasks off merge; the runtime block in fm-pr-merge.sh and fm-merge-local.sh remains mandatory to prevent landing while an open captain hold exists"
     },
     {
       "decision": "deny",
@@ -7336,7 +7338,8 @@
       "test": "tests/fm-disk-floor.test.sh",
       "tier": "B",
       "harm": "reversible",
-      "remedy_verified": "fixture"
+      "remedy_verified": "fixture",
+      "retirement_decision": "keep 2026-12-12: zero fires in 169 opportunities reflects healthy free disk above the 20 GiB floor on this host; the pre-spawn and stack-start check remains required to prevent out-of-disk corruption during parallel CoW workspace bursts"
     },
     {
       "id": "tier1-reap-active-records",
@@ -8964,7 +8967,8 @@
           "file": "bin/fm-prepush-hook.sh",
           "match": "fm-guard-event.sh\" prepush-fast-ci-guards"
         }
-      ]
+      ],
+      "retirement_decision": "keep 2026-12-12: 23 local pre-push blocks across 413 pushes (override rate 0.043, median 1 attempt to clear) catch fast guard and lint defects before burning remote CI capacity; recurrences reflect iterative multi-push branch development rather than a false block"
     },
     {
       "id": "defaults-owner-ratification",
