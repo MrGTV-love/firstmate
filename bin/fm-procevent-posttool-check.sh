@@ -36,7 +36,9 @@ fi
 . "$SCRIPT_DIR/fm-procevent-lib.sh"
 
 PAYLOAD=$(cat 2>/dev/null || true)
-fm_supervisor_hook_active "$FM_ROOT" "$FM_HOME" "$STATE" || exit 0
+PAYLOAD_SID=
+fm_posture_payload_session_id_to PAYLOAD_SID "$PAYLOAD"
+fm_supervisor_hook_active "$FM_ROOT" "$FM_HOME" "$STATE" "$PAYLOAD_SID" || exit 0
 fm_claude_fast_owned_by_self "$STATE" || exit 0
 HELPER=0
 printf '%s' "$PAYLOAD" | perl -MJSON::PP=decode_json -e '

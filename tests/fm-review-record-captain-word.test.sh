@@ -76,7 +76,7 @@ case "$1:$2" in
     state_val="OPEN"
     [ -z "${FM_TEST_GH_MERGED_FILE:-}" ] || [ ! -e "$FM_TEST_GH_MERGED_FILE" ] || state_val="MERGED"
     cat <<JSON
-{"state":"$state_val","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"$FM_TEST_GH_HEAD_VAL","baseRefName":"main","baseRefOid":"$FM_TEST_GH_BASE_VAL","statusCheckRollup":[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]}
+{"state":"$state_val","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","isCrossRepository":false,"headRepositoryOwner":{"login":"example"},"headRepository":{"name":"repo"},"headRefName":"fm/fixture","headRefOid":"$FM_TEST_GH_HEAD_VAL","baseRefName":"main","baseRefOid":"$FM_TEST_GH_BASE_VAL","statusCheckRollup":[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]}
 JSON
     exit 0 ;;
   pr:merge)
@@ -92,6 +92,8 @@ JSON
       fi
       exit 0
     fi
+    if printf '%s' "$*" | grep -q 'pullRequests(states:'; then
+      if [ -n "${FM_TEST_GH_PULL_REQUESTS_HANDLER:-}" ] && [ -x "${FM_TEST_GH_PULL_REQUESTS_HANDLER}" ]; then "$FM_TEST_GH_PULL_REQUESTS_HANDLER" "$@"; exit $?; elif [ -n "${FM_TEST_GH_PULL_REQUESTS_JSON:-}" ] && [ -f "${FM_TEST_GH_PULL_REQUESTS_JSON}" ]; then cat "$FM_TEST_GH_PULL_REQUESTS_JSON"; exit $?; else printf '{"data":{"repository":{"pullRequests":{"totalCount":0,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}\n'; exit 0; fi; fi
     if printf '%s' "$*" | grep -q 'graphql'; then
       printf '{"data":{"repository":{"object":{"oid":"%s","statusCheckRollup":{"contexts":{"totalCount":1,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS","id":"chk-1"}]}}}}}}\n' "$FM_TEST_GH_HEAD_VAL"
       exit 0
@@ -743,6 +745,7 @@ PY
 }
 
 test_d1_single_fault_sensitivity_controls() {
+  [ -d "$TMP_ROOT/slack-green" ] || make_cw_case "slack-green"
   python3 - "$ROOT" "$RECORD" "$PR_MERGE" "$URL" "$HEAD1" "$BASE" "$COMMIT_TS" "$TMP_ROOT" <<'PY' || fail "D1 single-fault sensitivity controls failed"
 import http.server, json, os, pathlib, pty, shutil, socketserver, subprocess, sys, threading, time, urllib.parse
 

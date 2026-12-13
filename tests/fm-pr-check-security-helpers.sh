@@ -159,6 +159,18 @@ printf '%s\n' "$*" >> "$FM_TEST_GH_LOG"
 case "${1:-} ${2:-}" in
   "api graphql")
     case "$*" in
+      *'pullRequests(states:'*)
+        if [ -n "${FM_TEST_GH_PULL_REQUESTS_HANDLER:-}" ] && [ -x "${FM_TEST_GH_PULL_REQUESTS_HANDLER}" ]; then
+          "$FM_TEST_GH_PULL_REQUESTS_HANDLER" "$@"
+          exit $?
+        fi
+        if [ -n "${FM_TEST_GH_PULL_REQUESTS_JSON:-}" ] && [ -f "${FM_TEST_GH_PULL_REQUESTS_JSON}" ]; then
+          cat "$FM_TEST_GH_PULL_REQUESTS_JSON"
+          exit $?
+        fi
+        printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":0,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}'
+        exit 0
+        ;;
       *'contexts(first:'*)
         printf '%s\n' "{\"data\":{\"repository\":{\"object\":{\"oid\":\"${FM_TEST_GH_HEAD:-0123456789abcdef0123456789abcdef01234567}\",\"statusCheckRollup\":{\"contexts\":{\"totalCount\":1,\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":null},\"nodes\":[{\"__typename\":\"CheckRun\",\"id\":\"ci-1\",\"name\":\"ci\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}]}}}}}}"
         exit 0
@@ -186,8 +198,8 @@ case "${1:-} ${2:-}" in
           | "$FM_TEST_JQ" -r "${@: -1}"
         exit 0
         ;;
-      *mergeStateStatus*)
-        printf '%s\n' "{\"state\":\"OPEN\",\"isDraft\":false,\"mergeable\":\"MERGEABLE\",\"mergeStateStatus\":\"CLEAN\",\"headRefOid\":\"${FM_TEST_GH_HEAD:-0123456789abcdef0123456789abcdef01234567}\",\"baseRefName\":\"main\",\"baseRefOid\":\"0000000000000000000000000000000000000000\"}"
+      *mergeStateStatus*|*headRefName*|*isCrossRepository*)
+        printf '%s\n' "{\"state\":\"OPEN\",\"isDraft\":false,\"mergeable\":\"MERGEABLE\",\"mergeStateStatus\":\"CLEAN\",\"isCrossRepository\":false,\"headRepositoryOwner\":{\"login\":\"example\"},\"headRepository\":{\"name\":\"repo\"},\"headRefName\":\"fm/fixture\",\"headRefOid\":\"${FM_TEST_GH_HEAD:-0123456789abcdef0123456789abcdef01234567}\",\"baseRefName\":\"main\",\"baseRefOid\":\"0000000000000000000000000000000000000000\"}"
         exit 0
         ;;
       *" --json isDraft "*)

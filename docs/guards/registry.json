@@ -194,7 +194,12 @@
     "enforcement-plane-owned-paths-guard",
     "workspace-custody-mount-and-slot-guard",
     "merge-attended-override-context",
-    "pr-gate-merge-group-cumulative-identity"
+    "pr-gate-merge-group-cumulative-identity",
+    "captain-ask-check",
+    "mechanical-file-size-ratchet",
+    "implicit-home-dev-worktree-refusal",
+    "backlog-worker-meta-coupling",
+    "merge-stacked-pr-custody"
   ],
   "guards": [
     {
@@ -2109,6 +2114,10 @@
           "match": "echo \"error: $SPAWN_BASE_ERROR for project '$PROJ_ABS'; refusing to launch from a potentially stale base (no copy was acquired)\" >&2"
         },
         {
+          "file": "bin/fm-spawn-lease-lib.sh",
+          "match": "echo \"error: $SPAWN_BASE_ERROR for project '$PROJ_ABS'; refusing to lease from a potentially stale base (no copy was acquired)\" >&2"
+        },
+        {
           "file": "bin/fm-spawn.sh",
           "match": "fm_slot_skip \"$worktree\" unknown_base \"$SPAWN_BASE_ERROR for pooled worktree '$worktree'; refusing to launch from a potentially stale base\""
         },
@@ -2239,8 +2248,21 @@
       "status": "active",
       "sites": [
         {
-          "file": "bin/fm-bootstrap.sh",
+          "file": "bin/fm-backlog-custody-lib.sh",
           "match": "echo \"BACKLOG_RECONCILE: $id: post-lock worker record check refused: $FM_BACKLOG_TRANSITION_ERROR\""
+        },
+        {
+          "file": "bin/fm-backlog-custody-lib.sh",
+          "match": "echo \"BACKLOG_RECONCILE: unsafe pending close refused: $FM_BACKLOG_TRANSITION_ERROR\""
+        },
+        {
+          "file": "bin/fm-backlog-custody-lib.sh",
+          "match": "echo \"BACKLOG_RECONCILE: unsafe worker record refused: $FM_BACKLOG_TRANSITION_ERROR\"",
+          "count": 2
+        },
+        {
+          "file": "bin/fm-backlog-custody-lib.sh",
+          "match": "echo \"error: backlog reconciliation refused: $FM_BACKLOG_TRANSITION_ERROR\" >&2"
         },
         {
           "file": "bin/fm-bootstrap.sh",
@@ -2248,12 +2270,7 @@
         },
         {
           "file": "bin/fm-bootstrap.sh",
-          "match": "echo \"BACKLOG_RECONCILE: unsafe worker record refused: $FM_BACKLOG_TRANSITION_ERROR\"",
-          "count": 2
-        },
-        {
-          "file": "bin/fm-bootstrap.sh",
-          "match": "echo \"error: backlog reconciliation refused: $FM_BACKLOG_TRANSITION_ERROR\" >&2"
+          "match": "echo \"BACKLOG_RECONCILE: unsafe worker record refused: $FM_BACKLOG_TRANSITION_ERROR\""
         },
         {
           "file": "bin/fm-bootstrap.sh",
@@ -6530,6 +6547,7 @@
       "test": "tests/fm-pr-merge-checks.test.sh",
       "tier": "C",
       "harm": "reversible",
+      "retirement_decision": "keep 2026-12-12: the 30-day override rate (7 overrides on 21 denies) is the attended --allow-red waiver of one named check, which AGENTS.md section 7 reserves for an explicit captain waiver, so it measures waivers rather than false blocks; median 1 attempt to clear, no recurrence, and harm stays reversible beside merge-required-reported",
       "remedy_verified": "fixture"
     },
     {
@@ -6690,7 +6708,8 @@
       "test": "tests/fm-pr-merge-checks.test.sh",
       "tier": "C",
       "harm": "reversible",
-      "remedy_verified": "fixture"
+      "remedy_verified": "fixture",
+      "retirement_decision": "keep 2026-12-12: zero fires in 254 opportunities reflects upstream captain-hold enforcement keeping held tasks off merge; the runtime block in fm-pr-merge.sh and fm-merge-local.sh remains mandatory to prevent landing while an open captain hold exists"
     },
     {
       "decision": "deny",
@@ -7210,12 +7229,45 @@
         },
         {
           "file": "bin/fm-arm-pretool-check.sh",
-          "match": "exit 2"
+          "match": "exit 2",
+          "key": "site:bin/fm-arm-pretool-check.sh:f05ba9904f"
         },
         {
           "file": "bin/fm-arm-command-policy.mjs",
-          "match": "deny(\"",
-          "count": 10
+          "match": "deny(\"broad-watcher-kill\")"
+        },
+        {
+          "file": "bin/fm-arm-command-policy.mjs",
+          "match": "deny(\"unclassifiable-protected-command\")"
+        },
+        {
+          "file": "bin/fm-arm-command-policy.mjs",
+          "match": "deny(\"watcher-non-supervisor\")"
+        },
+        {
+          "file": "bin/fm-arm-command-policy.mjs",
+          "match": "deny(\"watcher-direct\")"
+        },
+        {
+          "file": "bin/fm-arm-command-policy.mjs",
+          "match": "deny(\"watcher-nested\")",
+          "count": 3
+        },
+        {
+          "file": "bin/fm-arm-command-policy.mjs",
+          "match": "deny(\"watcher-background\")"
+        },
+        {
+          "file": "bin/fm-arm-command-policy.mjs",
+          "match": "deny(\"watcher-pipeline\")"
+        },
+        {
+          "file": "bin/fm-arm-command-policy.mjs",
+          "match": "deny(\"watcher-redirection\")"
+        },
+        {
+          "file": "bin/fm-arm-command-policy.mjs",
+          "match": "deny(\"watcher-bundled\")"
         },
         {
           "file": "bin/fm-arm-command-policy.mjs",
@@ -7335,7 +7387,8 @@
       "test": "tests/fm-disk-floor.test.sh",
       "tier": "B",
       "harm": "reversible",
-      "remedy_verified": "fixture"
+      "remedy_verified": "fixture",
+      "retirement_decision": "keep 2026-12-12: zero fires in 169 opportunities reflects healthy free disk above the 20 GiB floor on this host; the pre-spawn and stack-start check remains required to prevent out-of-disk corruption during parallel CoW workspace bursts"
     },
     {
       "id": "tier1-reap-active-records",
@@ -8963,7 +9016,8 @@
           "file": "bin/fm-prepush-hook.sh",
           "match": "fm-guard-event.sh\" prepush-fast-ci-guards"
         }
-      ]
+      ],
+      "retirement_decision": "keep 2026-12-12: 23 local pre-push blocks across 413 pushes (override rate 0.043, median 1 attempt to clear) catch fast guard and lint defects before burning remote CI capacity; recurrences reflect iterative multi-push branch development rather than a false block"
     },
     {
       "id": "defaults-owner-ratification",
@@ -9236,6 +9290,236 @@
       "instrumented": false,
       "status": "active",
       "sites": []
+    },
+    {
+      "id": "captain-ask-check",
+      "version": "1",
+      "owner": "bin/fm-captain-ask-hook.sh",
+      "invariant": "A Claude or agy primary reply whose closing paragraph asks the captain to choose or confirm cannot settle before one corrective continuation tests the ask against the accepted objective.",
+      "layer": "runtime-block",
+      "source": "The Claude Stop payload's last_assistant_message, session_id and transcript_path, or the newest PLANNER_RESPONSE in the agy payload's transcriptPath keyed by conversationId, after the supervisor primary-scope verdict.",
+      "trigger": "A closing-paragraph line outside fences and blockquotes requests a pick, approval or confirmation (bin/fm-captain-ask-check.py ASK_PATTERNS).",
+      "decision": "deny",
+      "fail_direction": "open",
+      "remedy": "Withdraw a non-decision with one Correction: line and take the remaining path, or reply exactly Ask stands. for a genuine captain ask, as described in docs/turnend-guard.md.",
+      "budget": 1,
+      "budget_reason": "One corrective continuation per ask: a marker holding the reason's nonce settles only the turn end whose newest transcript turn start is the Stop hook feedback carrying it; a stale marker is discarded and the turn checked. It never charges or resets the supervision block budget.",
+      "telemetry": "state/guard-events.jsonl: deny/captain-ask-continuation for each forced continuation; settled and unchecked turns record nothing.",
+      "test": "tests/fm-captain-ask.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": true,
+      "proxy_reason": "Lexical detection only finds the ask; whether it is a genuine captain decision is judged in the forced continuation by the agent that holds the objective and evidence.",
+      "precheck_gap": "Final reply text reaches the turn-end hook after publication; this corrective check is not a pre-publication gate.",
+      "exemptions": [],
+      "instrumented": true,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-captain-ask-hook.sh",
+          "match": "fm-guard-event.sh\" captain-ask-check",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-turnend-guard.sh",
+          "within": "if [ -n \"$ASK_REASON\" ]; then",
+          "match": "exit 2",
+          "count": 1
+        }
+      ],
+      "layer_note": "Only the claude and agy turn-end adapters supply final text; every other harness is uncovered. Fenced and quoted examples and earlier paragraphs are not examined.",
+      "remedy_verified": "fixture"
+    },
+    {
+      "id": "mechanical-file-size-ratchet",
+      "version": "1",
+      "owner": "bin/fm-size-ratchet.py, bin/fm_size_ratchet_baseline.py, bin/fm-pr-guards.sh",
+      "invariant": "Non-excluded production code (bin/*, ci/* excl ci/tests/**) obeys <= 800 physical lines, top-level tests/*.test.sh and ci/tests/** obey <= 1000 physical lines, and pre-existing over-cap legacy files obey <= committed baseline + 40 cumulative lines with downward-only baseline refreshes and fail-closed base-ref / initial-bootstrap raise checks.",
+      "layer": "runtime-block",
+      "source": "exclusion-first path classification, raw-byte line counting, docs/guards/size-ratchet.baseline.json, and merge_base:bin/fm_size_ratchet_baseline.py raise-check invoked by bin/fm-pr-guards.sh, bin/fm-fast-guards.sh, and ci/pr-gate.py",
+      "trigger": "any governed non-excluded file exceeds clean-sheet 800/1000 lines, exceeds committed baseline + 40 cumulative ceiling, grows unbaselined legacy lines, uses a governed symlink, or modifies/corrupts/raises/bootstraps docs/guards/size-ratchet.baseline.json without matching exact policy and merge-base rules",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Split oversized files into focused helper modules under the limit and verify with bin/fm-size-ratchet.py check --base origin/main and bin/fm-pr-guards.sh --base origin/main; baseline raises require explicit owner/reviewer approval.",
+      "budget": 1,
+      "budget_reason": "Single deterministic pre-push and CI plan-policy size/baseline verification per run.",
+      "telemetry": "Not instrumented under a separate telemetry family id; emits SIZE_RATCHET diagnostics, SIZE_RATCHET_SUMMARY counts, PR_GUARD status lines, and CI plan-policy POLICY_REFUSAL verdicts.",
+      "test": "tests/fm-size-ratchet.test.sh, tests/fm-size-ratchet-gates.test.sh, tests/fm-pr-guards.test.sh, ci/tests/test_pr_gate.py",
+      "tier": "A",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-size-ratchet.py",
+          "match": "SIZE_RATCHET REFUSED:",
+          "count": 14
+        },
+        {
+          "file": "bin/fm_size_ratchet_baseline.py",
+          "match": "SIZE_RATCHET REFUSED:",
+          "count": 12
+        },
+        {
+          "file": "bin/fm-pr-guards.sh",
+          "match": "SIZE_RATCHET REFUSED:",
+          "count": 2
+        }
+      ]
+    },
+    {
+      "id": "implicit-home-dev-worktree-refusal",
+      "version": "1",
+      "owner": "bin/fm-tasks-axi.sh",
+      "invariant": "When FM_HOME (and its data/state override) is unset, backlog and spawn entrypoints refuse to resolve an operational home inside a .fm-dev-checkout or unmarked linked git worktree.",
+      "layer": "runtime-block",
+      "source": "FM_HOME, FM_DATA_OVERRIDE, FM_STATE_OVERRIDE, .fm-dev-checkout, .fm-primary-home, .fm-secondmate-home, and git rev-parse --git-dir/--git-common-dir",
+      "trigger": "fm-tasks-axi.sh or fm-spawn.sh invoked with implicit FM_HOME inside a dev checkout or unmarked linked git worktree",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Pass FM_HOME=<operational-home> explicitly before rerunning bin/fm-tasks-axi.sh or bin/fm-spawn.sh.",
+      "budget": 1,
+      "budget_reason": "Single fail-closed invocation before any backlog or state file is read or written.",
+      "telemetry": "Not instrumented under a separate telemetry family id; refusal prints to stderr naming FM_HOME.",
+      "test": "tests/fm-tasks-axi.test.sh, tests/fm-spawn-leased-copy.test.sh",
+      "tier": "B",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-tasks-axi.sh",
+          "match": "fail \"refusing implicit FM_HOME inside dev checkout $FM_ROOT; set FM_HOME explicitly to target an operational home\""
+        },
+        {
+          "file": "bin/fm-tasks-axi.sh",
+          "match": "fail \"refusing implicit FM_HOME inside linked git worktree $FM_ROOT; set FM_HOME explicitly to target an operational home\""
+        },
+        {
+          "file": "bin/fm-spawn-lease-lib.sh",
+          "match": "echo \"error: refusing implicit FM_HOME inside dev checkout $FM_ROOT; set FM_HOME explicitly to target an operational home\" >&2"
+        },
+        {
+          "file": "bin/fm-spawn-lease-lib.sh",
+          "match": "echo \"error: refusing implicit FM_HOME inside linked git worktree $FM_ROOT; set FM_HOME explicitly to target an operational home\" >&2"
+        }
+      ]
+    },
+    {
+      "id": "backlog-worker-meta-coupling",
+      "version": "1",
+      "owner": "bin/fm-tasks-axi.sh",
+      "invariant": "Every in_flight ship or scout backlog row has a valid worker record or validated pending close marker, and update/edit/start/reopen/bootstrap/lease-only refuse transitions that break that coupling.",
+      "layer": "runtime-block",
+      "source": "data/backlog.md row state and kind, state/<id>.meta validated by fm_backlog_worker_meta_valid, and state/<id>.backlog-close validated by fm_backlog_close_marker_validate",
+      "trigger": "update/edit --state or --kind violating ship/scout coupling, start without valid worker record, reopen with live record or close marker, bootstrap encountering invalid .meta, or duplicate --lease-only",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Dispatch or attach a headless worktree lease via bin/fm-spawn.sh <id> <project> --lease-only ..., or tear down existing state via bin/fm-teardown.sh <id>.",
+      "budget": 1,
+      "budget_reason": "Single fail-closed check under control_lock -> meta_lock before any backlog mutation.",
+      "telemetry": "Not instrumented under a separate telemetry family id; refusal diagnostics name the missing record or repair command.",
+      "test": "tests/fm-tasks-axi.test.sh, tests/fm-spawn-leased-copy.test.sh",
+      "tier": "B",
+      "harm": "irreversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-tasks-axi.sh",
+          "match": "fail \"$TASK_COMMAND refuses --state/--status; use bin/fm-spawn.sh, bin/fm-teardown.sh, or start/reopen/done transitions\""
+        },
+        {
+          "file": "bin/fm-tasks-axi.sh",
+          "match": "fail \"$id is in_flight and lacks a valid '$target_kind' worker record (${FM_BACKLOG_TRANSITION_ERROR:-pending close marker present}); refusing $TASK_COMMAND --kind $target_kind\""
+        },
+        {
+          "file": "bin/fm-tasks-axi.sh",
+          "match": "fail \"$id is done while a worker record or pending close marker still exists; refusing $TASK_COMMAND --kind $target_kind\""
+        },
+        {
+          "file": "bin/fm-backlog-custody-lib.sh",
+          "match": "echo \"BACKLOG_RECONCILE: $id: invalid worker record refused: $FM_BACKLOG_TRANSITION_ERROR\""
+        },
+        {
+          "file": "bin/fm-spawn-lease-lib.sh",
+          "match": "echo \"error: task $ID already has a task record at $STATE/$ID.meta; refusing duplicate --lease-only\" >&2"
+        }
+      ]
+    },
+    {
+      "id": "merge-stacked-pr-custody",
+      "version": "1",
+      "owner": "bin/fm-pr-merge-stacked-lib.sh",
+      "invariant": "Non-ancestry-preserving GitHub merges never proceed unless stacked child discovery binds to the parent head repository, stabilizes across two-pass keyset GraphQL reads, verifies rewrite-free push URLs and git merge-tree plumbing, pins custody holds, and binds recovery journals to exact task_id and pr_url.",
+      "layer": "runtime-block",
+      "source": "GitHub PR headRefName/isCrossRepository/headRepository, two-pass GraphQL pullRequests keyset snapshots, local git remotes/config, git merge-tree probe, refs/fm/custody/, and state/.stacked-restack-*.json",
+      "trigger": "unsafe/malformed/mismatched restack journal, missing PR head repository metadata, unenumerable/unstable/non-empty fork-parent stacks, missing git merge-tree capability, or fetched child tip mismatch before gh pr merge",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Repair the named journal, fork stack, remote push configuration, or git capability, then rerun bin/fm-pr-merge.sh <id> <pr-url>.",
+      "budget": 1,
+      "budget_reason": "Single fail-closed verification before gh pr merge or journal recovery executes.",
+      "telemetry": "Not instrumented under a separate telemetry family id; emits explicit error and actionable: stacked-child-restack: lines on stderr.",
+      "test": "tests/fm-pr-merge.test.sh",
+      "tier": "B",
+      "harm": "irreversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-pr-merge-stacked-lib.sh",
+          "match": "printf 'error: stacked restack journal at %s is unsafe or unreadable; refusing merge\\n' \"$JOURNAL_PATH\" >&2"
+        },
+        {
+          "file": "bin/fm-pr-merge-stacked-lib.sh",
+          "match": "printf 'error: stacked restack journal at %s is malformed; refusing merge\\n' \"$JOURNAL_PATH\" >&2"
+        },
+        {
+          "file": "bin/fm-pr-merge-stacked-lib.sh",
+          "match": "printf 'error: stacked restack journal %s is bound to task=%s pr=%s, not task=%s pr=%s; refusing merge\\n' \\"
+        },
+        {
+          "file": "bin/fm-pr-merge-stacked-lib.sh",
+          "match": "echo \"error: refusing merge: GitHub PR metadata is missing headRefName, isCrossRepository, or headRepository needed for stacked child discovery\" >&2"
+        },
+        {
+          "file": "bin/fm-pr-merge-stacked-lib.sh",
+          "match": "printf 'error: refusing merge of fork PR %s: could not enumerate open stacked children in %s/%s for base %s\\n' \\"
+        },
+        {
+          "file": "bin/fm-pr-merge-stacked-lib.sh",
+          "match": "printf 'error: refusing merge of fork PR %s: open stacked children in %s/%s did not stabilize across quiescence reads\\n' \\"
+        },
+        {
+          "file": "bin/fm-pr-merge-stacked-lib.sh",
+          "match": "printf 'error: refusing merge of fork PR %s: open stacked child PR(s) exist in fork %s/%s targeting %s\\n' \\"
+        },
+        {
+          "file": "bin/fm-pr-merge-stacked-lib.sh",
+          "match": "echo \"error: refusing merge with stacked children: git merge-tree --write-tree --merge-base is unavailable on this host's git binary\" >&2"
+        },
+        {
+          "file": "bin/fm-pr-merge-stacked-lib.sh",
+          "match": "printf 'error: child PR #%s fetched tip %s does not match snapshotted head %s; refusing merge\\n' \\"
+        }
+      ]
     }
   ],
   "excluded": [

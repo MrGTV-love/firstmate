@@ -33,7 +33,16 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-DIGEST=$("$SCRIPT_DIR/fm-sessionstart-run.sh" --source "$SOURCE" </dev/null 2>/dev/null || true)
+# shellcheck source=bin/fm-primary-scope-lib.sh
+. "$SCRIPT_DIR/fm-primary-scope-lib.sh"
+
+HOOK_SESSION_ID=
+if [ ! -t 0 ]; then
+  PAYLOAD=$(cat 2>/dev/null || true)
+  fm_posture_payload_session_id_to HOOK_SESSION_ID "$PAYLOAD"
+fi
+
+DIGEST=$("$SCRIPT_DIR/fm-sessionstart-run.sh" --source "$SOURCE" --session-id "$HOOK_SESSION_ID" </dev/null 2>/dev/null || true)
 [ -n "$DIGEST" ] || exit 0
 command -v jq >/dev/null 2>&1 || exit 0
 jq -n --arg c "$DIGEST" '{additional_context:$c}' 2>/dev/null || true

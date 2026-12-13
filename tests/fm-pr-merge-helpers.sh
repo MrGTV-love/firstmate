@@ -121,7 +121,7 @@ write_github_live_json() {
   local case_dir=$1 head=$2
   printf '%s\n' "$head" > "$case_dir/github-head"
   cat > "$case_dir/github-view.json" <<JSON
-{"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"$head","baseRefName":"main","baseRefOid":"$(cat "$case_dir/github-base")","statusCheckRollup":[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]}
+{"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","isCrossRepository":false,"headRepositoryOwner":{"login":"example"},"headRepository":{"name":"repo"},"headRefName":"fm/fixture","headRefOid":"$head","baseRefName":"main","baseRefOid":"$(cat "$case_dir/github-base")","statusCheckRollup":[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]}
 JSON
 }
 
@@ -129,7 +129,7 @@ write_github_red_json() {
   local case_dir=$1 head=$2 name=$3
   printf '%s\n' "$head" > "$case_dir/github-head"
   cat > "$case_dir/github-view.json" <<JSON
-{"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"$head","baseRefName":"main","baseRefOid":"$(cat "$case_dir/github-base")","statusCheckRollup":[{"__typename":"CheckRun","name":"$name","status":"COMPLETED","conclusion":"FAILURE"}]}
+{"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","isCrossRepository":false,"headRepositoryOwner":{"login":"example"},"headRepository":{"name":"repo"},"headRefName":"fm/fixture","headRefOid":"$head","baseRefName":"main","baseRefOid":"$(cat "$case_dir/github-base")","statusCheckRollup":[{"__typename":"CheckRun","name":"$name","status":"COMPLETED","conclusion":"FAILURE"}]}
 JSON
 }
 
@@ -164,7 +164,7 @@ write_github_rollup_json() {
   done
   printf '%s\n' "$head" > "$case_dir/github-head"
   cat > "$case_dir/github-view.json" <<JSON
-{"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"$head","baseRefName":"main","baseRefOid":"$(cat "$case_dir/github-base")","statusCheckRollup":[$rollup]}
+{"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","isCrossRepository":false,"headRepositoryOwner":{"login":"example"},"headRepository":{"name":"repo"},"headRefName":"fm/fixture","headRefOid":"$head","baseRefName":"main","baseRefOid":"$(cat "$case_dir/github-base")","statusCheckRollup":[$rollup]}
 JSON
 }
 
@@ -251,6 +251,10 @@ case "${1:-} ${2:-}" in
         fi
         exit 0
         ;;
+      *headRefName*|*isCrossRepository*)
+        cat "$FM_TEST_GH_VIEW_JSON"
+        exit 0
+        ;;
       *headRefOid*)
         cat "$FM_TEST_GH_HEAD"
         exit 0
@@ -297,6 +301,18 @@ case "${1:-} ${2:-}" in
     ;;
   "api graphql")
     case "$*" in
+      *'pullRequests(states:'*)
+        if [ -n "${FM_TEST_GH_PULL_REQUESTS_HANDLER:-}" ] && [ -x "${FM_TEST_GH_PULL_REQUESTS_HANDLER}" ]; then
+          "$FM_TEST_GH_PULL_REQUESTS_HANDLER" "$@"
+          exit $?
+        fi
+        if [ -n "${FM_TEST_GH_PULL_REQUESTS_JSON:-}" ] && [ -f "${FM_TEST_GH_PULL_REQUESTS_JSON}" ]; then
+          cat "$FM_TEST_GH_PULL_REQUESTS_JSON"
+          exit $?
+        fi
+        printf '%s\n' '{"data":{"repository":{"pullRequests":{"totalCount":0,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}'
+        exit 0
+        ;;
       *'contexts(first:'*)
         calls=$(( $(cat "$FM_TEST_GH_ROLLUP_CALLS" 2>/dev/null || echo 0) + 1 ))
         printf '%s\n' "$calls" > "$FM_TEST_GH_ROLLUP_CALLS"

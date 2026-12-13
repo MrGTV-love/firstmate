@@ -175,6 +175,8 @@ def call_pattern(names, kind):
 
 def case_arm_text(line):
     """The message part of a shell case arm; a pattern such as *"connection refused"*) tests text and does not emit it."""
+    if ')' not in line:
+        return line
     quote = None
     for index, char in enumerate(line):
         if quote:
@@ -191,6 +193,8 @@ def case_arm_text(line):
 
 def emits_refusal(text):
     """True when a string literal carries the refusal vocabulary; an operand of == or !=, or a prefix or suffix a startswith or endswith call tests for, does not emit it."""
+    if not WORD.search(text):
+        return False
     for match in STRING.finditer(text):
         if WORD.search(match.group()) and not COMPARED.search(text[:match.start()]) \
                 and not re.match(r'\s*[=!]==?', text[match.end():]):
@@ -272,6 +276,8 @@ def event_denies(body):
     that first argument. The guard id, a later option, a comment or a following
     command never decides: only a decision that is exactly allow is an allow event.
     """
+    if 'guard-event' not in body and 'guard_event' not in body:
+        return False
     match = GUARD_EVENT.search(body)
     if not match:
         return False
@@ -291,8 +297,8 @@ def python_event_lines(lines):
     Resolve only literal writer paths and os.path.join bindings, not arbitrary
     functions named record. Never execute the scanned module.
     """
+    source = '\n'.join(lines)
     try:
-        source = '\n'.join(lines)
         tree = ast.parse(source)
         module_table = symtable.symtable(source, '<guard-scan>', 'exec')
     except SyntaxError:
@@ -458,7 +464,11 @@ def embedded_kind(opener_line, tag):
     return None
 
 
-def scan_file(root, rel, helpers, hook_names):
+TRIPLE_QUOTE = re.compile(r'"""|\'\'\'')
+OPENCODE_THROW = re.compile(r'\bthrow new Error\(')
+
+
+def scan_file(root, rel, helpers, hook_names, call_patterns=None):
     path = os.path.join(root, rel)
     kind = kind_of(rel)
     if kind == 'other':
@@ -467,6 +477,8 @@ def scan_file(root, rel, helpers, hook_names):
     python_events = python_event_lines(lines) if kind == 'py' else set()
     hook = kind == 'sh' and is_hook_script(rel, hook_names)
     opencode = rel.startswith('.opencode/plugins/')
+    if call_patterns is None:
+        call_patterns = {k: call_pattern(v, k) for k, v in helpers.items()}
     heredoc = None
     heredoc_stderr = False
     body_kind = None
@@ -495,7 +507,7 @@ def scan_file(root, rel, helpers, hook_names):
                 continue
             eff = body_kind  # an interpreter heredoc is code in that interpreter's language
         if eff == 'py':
-            quotes = len(re.findall(r'"""|\'\'\'', line))
+            quotes = len(TRIPLE_QUOTE.findall(line))
             if triple == 'doc':
                 if quotes % 2 == 1:
                     triple = None
@@ -516,7 +528,7 @@ def scan_file(root, rel, helpers, hook_names):
                         sites.append((number, 'A', stripped))
                     continue
                 triple = 'run'  # a string expression that runs: scan its body like any message
-                opener_tail = re.split(r'"""|\'\'\'', line)[-1]
+                opener_tail = TRIPLE_QUOTE.split(line)[-1]
                 if WORD.search(opener_tail):
                     sig.append('B')
         if is_comment(stripped, eff) or not stripped:
@@ -532,7 +544,7 @@ def scan_file(root, rel, helpers, hook_names):
                 heredoc = opener.group(2)
                 heredoc_stderr = '>&2' in line
                 body_kind = embedded_kind(line, heredoc)
-        calls = call_pattern(helpers.get(eff, set()), eff) if eff in helpers else None
+        calls = call_patterns.get(eff)
         if MARKER.search(line) and 'A' not in sig:
             sig.append('A')
         message = case_arm_text(line) if eff == 'sh' else line
@@ -548,7 +560,7 @@ def scan_file(root, rel, helpers, hook_names):
                 or (hook and eff == 'sh' and EXIT_TWO.search(stripped)
                     and not any('usage' in row for row in lines[max(0, number - 3):number - 1])
                     and '$#' not in (lines[number - 2] if stripped == 'exit 2' and number > 1 else stripped)) \
-                or (opencode and re.search(r'\bthrow new Error\(', line)):
+                or (opencode and OPENCODE_THROW.search(line)):
             sig.append('D')
         if event_denies(body) or number in python_events:
             sig.append('E')
@@ -607,8 +619,34 @@ def touched_lines(root, ref, rels):
     return changed
 
 
-def map_sites(sites, registry):
+FRAGILE_CALL_PREFIX_RE = re.compile(r'^(?:deny|refus[e]|fail|die|block_stop|error|record)\s*\(\s*["\'\`]?$')
+FRAGILE_EXIT_TWO_RE = re.compile(r'^exit\s+2$')
+
+
+def check_fragile_markers(registry, guard_ids):
+    # FM_DECISION_D4_FRAGILE_MARKER
+    target_ids, out = set(guard_ids or ()), []
+    for guard in (registry.get('guards', []) if target_ids else ()):
+        gid, markers = guard.get('id', ''), guard.get('sites')
+        if gid not in target_ids or not isinstance(markers, list):
+            continue
+        for m in markers:
+            mstr = m.get('match') if isinstance(m, dict) else None
+            if not isinstance(mstr, str) or not mstr:
+                continue
+            s, mfile, has_scope = mstr.strip(), m.get('file', ''), any(isinstance(m.get(k), str) and m[k].strip() for k in ('key', 'within'))
+            if not has_scope and FRAGILE_CALL_PREFIX_RE.match(s):
+                out.append(('S3', gid, "fragile bare call-prefix site marker '%s' in %s; anchor on a semantic rule ID, 'within', or 'key'" % (mstr, mfile)))
+            elif not has_scope and FRAGILE_EXIT_TWO_RE.match(s):
+                out.append(('S3', gid, "fragile unanchored 'exit 2' site marker in %s; add 'within', 'key', or command context" % mfile))
+    return out
+
+
+def map_sites(sites, registry, only_files=None):
     errors = []
+    sites_by_file = {}
+    for site in sites:
+        sites_by_file.setdefault(site['file'], []).append(site)
     for guard in registry.get('guards', []):
         gid = guard.get('id', '')
         markers = guard.get('sites')
@@ -622,11 +660,13 @@ def map_sites(sites, registry):
             errors.append(('S2', gid, 'sites must be a list of {file, match, key?, within?} objects with non-empty strings'))
             continue
         for marker in markers:
+            if only_files is not None and marker['file'] not in only_files:
+                continue
             expected = marker.get('count', 1)
-            if not isinstance(expected, int) or expected < 1:
+            if isinstance(expected, bool) or not isinstance(expected, int) or expected < 1:
                 errors.append(('S2', gid, 'site marker count for %s must be a positive integer' % marker['file']))
                 continue
-            hits = [s for s in sites if s['file'] == marker['file'] and marker['match'] in s['text_full']
+            hits = [s for s in sites_by_file.get(marker['file'], ()) if marker['match'] in s['text_full']
                     and ('key' not in marker or re.sub(r'~[0-9]+$', '', s['key']) == marker['key'])
                     and ('within' not in marker or marker['within'] in s['within'])]
             if not hits:
@@ -649,6 +689,9 @@ def main(argv):
     root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
     registry_path = None
     touched_ref = None
+    only_files_path = None
+    fragile_guards_path = None
+    fragile_only = False
     args = list(argv)
     while args:
         arg = args.pop(0)
@@ -658,6 +701,12 @@ def main(argv):
             registry_path = args.pop(0)
         elif arg == '--touched-since' and args:
             touched_ref = args.pop(0)
+        elif arg == '--only-files' and args:
+            only_files_path = args.pop(0)
+        elif arg == '--check-fragile-guards' and args:
+            fragile_guards_path = args.pop(0)
+        elif arg == '--fragile-only':
+            fragile_only = True
         else:
             print('error: unknown argument %r' % arg, file=sys.stderr)
             return 2
@@ -672,34 +721,60 @@ def main(argv):
         registry = {'guards': []}
     registry['guards'] = [g for g in registry['guards'] if isinstance(g, dict)]
 
+    fragile_ids = []
+    if fragile_guards_path:
+        try:
+            with open(fragile_guards_path) as fh:
+                fragile_ids = [x.strip() for x in fh.read().replace('\0', '\n').splitlines() if x.strip()]
+        except OSError:
+            fragile_ids = []
+    if fragile_only:
+        for rule, gid, msg in check_fragile_markers(registry, fragile_ids):
+            sys.stdout.write('%s\t%s\t%s\n' % (rule, gid, msg))
+        return 0
+
     owners = registry_owner_files(registry)
     listed = git_files(root)
-    files = []
+    all_files = []
     for rel_dir in DEFAULT_DIRS:
         if os.path.isdir(os.path.join(root, rel_dir)):
-            files.extend(walk(root, rel_dir, listed))
+            all_files.extend(walk(root, rel_dir, listed))
     for owned in owners:
-        if owned not in files and os.path.isfile(os.path.join(root, owned)) and (
+        if owned not in all_files and os.path.isfile(os.path.join(root, owned)) and (
                 listed is None or owned in listed):
-            files.append(owned)
-    files = sorted(set(files))
+            all_files.append(owned)
+    all_files = sorted(set(all_files))
+    only_set, files = None, all_files
+    if only_files_path is not None:
+        try:
+            with open(only_files_path) as fh:
+                only_set = {x.strip() for x in fh.read().replace('\0', '\n').splitlines() if x.strip()}
+        except OSError:
+            only_set = set()
+        all_set = set(all_files)
+        files = sorted(rel for rel in only_set if rel in all_set)
 
-    helpers = collect_helpers(root, files)
+    helpers = collect_helpers(root, all_files)
+    call_patterns = {k: call_pattern(v, k) for k, v in helpers.items()}
     hook_names = hook_script_names(root)
     sites = []
     for rel in files:
         seen = {}
-        for number, sig, text, opener in scan_file(root, rel, helpers, hook_names):
+        for number, sig, text, opener in scan_file(root, rel, helpers, hook_names, call_patterns):
             sites.append({'key': site_key(rel, text, seen), 'file': rel, 'line': number, 'sig': sig,
                           'text': text[:200], 'text_full': text, 'within': opener, 'entry': None,
                           'touched': False})
-    errors = map_sites(sites, registry)
+    errors = map_sites(sites, registry, only_set)
+    if fragile_ids:
+        errors.extend(check_fragile_markers(registry, fragile_ids))
 
-    if touched_ref:
+    if touched_ref and files:
         changed = touched_lines(root, touched_ref, files)
         for site in sites:
             lines = changed.get(site['file'], set())
             site['touched'] = lines is None or site['line'] in lines
+    elif touched_ref:
+        touched_lines(root, touched_ref, ['docs/guards/registry.json'])
 
     for site in sites:
         del site['text_full'], site['within']

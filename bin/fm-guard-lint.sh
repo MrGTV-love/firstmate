@@ -67,6 +67,8 @@ ROOT_OVERRIDE=''
 REGISTRY=''
 ALLOWLIST=''
 RETIRED=
+SITES_JSON_IN=''
+PARTIAL_SITES=0
 JSON=0
 COUNTS=0
 
@@ -82,6 +84,8 @@ while [ $# -gt 0 ]; do
     --registry) [ $# -ge 2 ] || die_usage "--registry needs a value"; REGISTRY=$2; shift 2 ;;
     --allowlist) [ $# -ge 2 ] || die_usage "--allowlist needs a value"; ALLOWLIST=$2; shift 2 ;;
     --retired) [ $# -ge 2 ] || die_usage "--retired needs a value"; RETIRED=$2; shift 2 ;;
+    --sites-json) [ $# -ge 2 ] || die_usage "--sites-json needs a value"; SITES_JSON_IN=$2; shift 2 ;;
+    --partial-sites) PARTIAL_SITES=1; shift ;;
     --json) JSON=1; shift ;;
     --counts) COUNTS=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -107,30 +111,6 @@ trap 'rm -f "$VIOLATIONS"' EXIT
 violation() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$VIOLATIONS"; }
 info() { [ "$JSON" -eq 1 ] || printf 'INFO %s: %s\n' "$1" "$2"; }
 
-# Every repository path token in a remedy must exist. Tokens are the prefixes the
-# spec names: bin/, tests/, docs/, config/, state/, plus a bare script name.
-check_remedy_paths() {  # <id> <remedy>
-  local id=$1 remedy=$2 tok
-  for tok in $(printf '%s' "$remedy" | tr ' ()`",;' '[\n*]' | grep -E '^(bin|scripts|tests|docs|config|state|\.claude|\.codex|\.github|\.pi|\.grok|\.omp|\.cursor|\.opencode|\.tac)/' || true); do
-    tok=${tok%"${tok##*[!.,;:]}"}
-    case "$tok" in
-      config/*|state/*|projects/*) continue ;;
-    esac
-    [ -e "$ROOT/$tok" ] || violation R2 "$id" "remedy names '$tok', which does not exist"
-  done
-}
-
-has_executable_token() {  # <remedy>
-  local r=$1
-  printf '%s' "$r" | grep -Eq '(^|[[:space:]"(])(bin|scripts|tests|docs|config|state|\.claude|\.codex|\.github|\.tac)/' && return 0
-  # shellcheck disable=SC2016 # Match literal Markdown backticks, not command substitution.
-  printf '%s' "$r" | grep -Eq '`[^`]+`' && return 0
-  printf '%s' "$r" | grep -Eq '(^|[[:space:](])env -u ' && return 0
-  printf '%s' "$r" | grep -Eq '(^|[[:space:](])git [a-z]' && return 0
-  printf '%s' "$r" | grep -Eq 'FM_[A-Z_]+=' && return 0
-  return 1
-}
-
 [ -f "$REGISTRY" ] || { echo "error: registry not found: $REGISTRY" >&2; exit 1; }
 jq -e '.guards | type == "array"' "$REGISTRY" >/dev/null 2>&1 \
   || { echo "error: registry is not valid JSON with a guards array: $REGISTRY" >&2; exit 1; }
@@ -142,15 +122,33 @@ SITES_HELPER="$SCRIPT_DIR/fm-guard-sites.py"
 command -v python3 >/dev/null 2>&1 || { echo "error: python3 is required" >&2; exit 2; }
 SITES_JSON=$(mktemp "${TMPDIR:-/tmp}/fm-guard-sites.XXXXXX") || exit 2
 trap 'rm -f "$VIOLATIONS" "$SITES_JSON"' EXIT
-if [ "$MODE" = new-or-touched ]; then
+if [ -n "$SITES_JSON_IN" ] && [ -r "$SITES_JSON_IN" ]; then
+  cp "$SITES_JSON_IN" "$SITES_JSON"
+  sites_rc=$?
+elif [ "$MODE" = new-or-touched ]; then
   python3 "$SITES_HELPER" --root "$ROOT" --registry "$REGISTRY" --touched-since "$BASE_REF" >"$SITES_JSON"
+  sites_rc=$?
 else
   python3 "$SITES_HELPER" --root "$ROOT" --registry "$REGISTRY" >"$SITES_JSON"
+  sites_rc=$?
 fi
-case $? in
+case $sites_rc in
   0) ;;
   *) echo "error: refusal site discovery failed (base ref '$BASE_REF' in new-or-touched mode)" >&2; exit 2 ;;
 esac
+if [ "$MODE" = new-or-touched ]; then
+  s3_base=$(mktemp "${TMPDIR:-/tmp}/fm-guard-s3base.XXXXXX") || exit 2
+  s3_ids=$(mktemp "${TMPDIR:-/tmp}/fm-guard-s3ids.XXXXXX") || { rm -f "$s3_base"; exit 2; }
+  if git -C "$ROOT" rev-parse --verify "$BASE_REF" >/dev/null 2>&1 \
+    && git -C "$ROOT" show "$BASE_REF:docs/guards/registry.json" >"$s3_base" 2>/dev/null; then
+    jq -r --slurpfile base "$s3_base" '(.guards | group_by(.id) | map(sort)) as $now | ($base[0].guards | group_by(.id) | map(sort)) as $was | ($now - $was)[] | .[0].id' "$REGISTRY" >"$s3_ids" 2>/dev/null || : >"$s3_ids"
+    if [ -s "$s3_ids" ]; then
+      python3 "$SITES_HELPER" --root "$ROOT" --registry "$REGISTRY" --check-fragile-guards "$s3_ids" --fragile-only \
+        | while IFS=$'\t' read -r rule id msg; do [ -n "$rule" ] && violation "$rule" "$id" "$msg"; done
+    fi
+  fi
+  rm -f "$s3_base" "$s3_ids"
+fi
 jq -r '.sites[] | select(.entry == null)
   | ["S1", .key, "\(.file):\(.line) [\(.sig)] \(.text[0:110]) maps to no registry entry: add a sites marker to the guard that owns it"] | @tsv' "$SITES_JSON" \
   | while IFS=$'\t' read -r rule id msg; do violation "$rule" "$id" "$msg"; done
@@ -187,143 +185,286 @@ jq -r '.guards
       violation R1 "$first" "invariant shared with: $rest"
     done
 
-# ------------------------------------------------------------- per-guard rules
-jq -c '.guards[]' "$REGISTRY" >"${VIOLATIONS}.guards" 2>/dev/null || true
-while IFS= read -r entry; do
-  id=$(printf '%s' "$entry" | jq -r '.id // ""')
-  [ -n "$id" ] || continue
-  layer=$(printf '%s' "$entry" | jq -r '.layer // ""')
-  owner=$(printf '%s' "$entry" | jq -r '.owner // ""')
-  invariant=$(printf '%s' "$entry" | jq -r '.invariant // ""')
-  source=$(printf '%s' "$entry" | jq -r '.source // ""')
-  trigger=$(printf '%s' "$entry" | jq -r '.trigger // ""')
-  remedy=$(printf '%s' "$entry" | jq -r '.remedy // ""')
-  fail=$(printf '%s' "$entry" | jq -r '.fail_direction // ""')
-  budget=$(printf '%s' "$entry" | jq -r '.budget | if type == "number" then tostring else . end')
-  budget_reason=$(printf '%s' "$entry" | jq -r '.budget_reason // ""')
-  telemetry=$(printf '%s' "$entry" | jq -r '.telemetry // ""')
-  decision=$(printf '%s' "$entry" | jq -r '.decision // ""')
-  precheck_gap=$(printf '%s' "$entry" | jq -r '.precheck_gap // ""')
-  proxy=$(printf '%s' "$entry" | jq -r '.proxy // false')
-  proxy_reason=$(printf '%s' "$entry" | jq -r '.proxy_reason // ""')
-  instrumented=$(printf '%s' "$entry" | jq -r '.instrumented // false')
-  exempt_count=$(printf '%s' "$entry" | jq -r '(.exemptions // []) | length')
+# --------------------------------------------- per-guard and retired rules
+# Single Python pass over registry.json and retired.json avoids ~20 jq/grep
+# forks per guard while keeping the exact R1-R9 verdicts and INFO output.
+python3 -I - "$REGISTRY" "$RETIRED" "$ROOT" "$VIOLATIONS" "$JSON" <<'PY'
+import json
+import os
+import re
+import sys
 
-  case "$layer" in
-    impossible-by-construction|machine-check|runtime-block|runtime-warn|runtime-warn-after-write|prose) ;;
-    *) violation R4 "$id" "unknown layer '$layer'" ;;
-  esac
-  [ -n "$invariant" ] || violation R1 "$id" "invariant is empty"
-  [ -n "$source" ] || violation R3 "$id" "source is empty"
-  [ -n "$trigger" ] || violation R3 "$id" "trigger is empty"
-  case "$decision" in deny|warn|allow) ;; *) violation R4 "$id" "decision '$decision' is not deny, warn, or allow" ;; esac
+reg_path, retired_path, root, viol_path, json_flag = sys.argv[1:6]
+json_mode = json_flag == "1"
 
-  if [ -z "$remedy" ]; then
-    violation R2 "$id" "remedy is empty"
-  else
-    has_executable_token "$remedy" \
-      || violation R2 "$id" "remedy has no executable token: $remedy"
-    check_remedy_paths "$id" "$remedy"
-  fi
+VALID_LAYERS = {
+    "impossible-by-construction",
+    "machine-check",
+    "runtime-block",
+    "runtime-warn",
+    "runtime-warn-after-write",
+    "prose",
+}
+VALID_DECISIONS = {"deny", "warn", "allow"}
+REMEDY_PATH_RE = re.compile(
+    r"^(bin|scripts|tests|docs|config|state|\.claude|\.codex|\.github|\.pi|\.grok|\.omp|\.cursor|\.opencode|\.tac)/"
+)
+EXEC_PATTERNS = (
+    re.compile(r'(^|[ \t"(])(bin|scripts|tests|docs|config|state|\.claude|\.codex|\.github|\.tac)/'),
+    re.compile(r"`[^`\r\n]+`"),
+    re.compile(r"(^|[ \t(])env -u "),
+    re.compile(r"(^|[ \t(])git [a-z]"),
+    re.compile(r"FM_[A-Z_]+="),
+)
+WRITER_RE = re.compile(r"fm_guard_event|fm-guard-event\.sh")
+SPLIT_REMEDY_RE = re.compile(r'[\s()`",;]+')
+INT_STR_RE = re.compile(r"^[0-9]+$")
 
-  [ "$proxy" = true ] && [ -z "$proxy_reason" ] \
-    && violation R3 "$id" "proxy source with no proxy_reason"
 
-  case "$fail" in
-    closed|open) ;;
-    "") violation R4 "$id" "fail_direction is not declared" ;;
-    *) violation R4 "$id" "fail_direction '$fail' is not closed or open" ;;
-  esac
+def jq_str_raw(val):
+    if val is None or val is False:
+        return ""
+    if val is True:
+        return "true"
+    if isinstance(val, str):
+        return val
+    return json.dumps(val, separators=(",", ":"))
 
-  case "$budget" in
-    ''|null) violation R5 "$id" "budget is not declared" ;;
-    *[!0-9]*) violation R5 "$id" "budget '$budget' is not a number" ;;
-    *)
-      if [ "$budget" -gt 3 ] && [ -z "$budget_reason" ]; then
-        violation R5 "$id" "budget $budget exceeds 3 with no budget_reason"
-      fi
-      [ "$budget" -ge 1 ] || violation R5 "$id" "budget must be at least 1"
-      ;;
-  esac
 
-  if [ "$layer" = runtime-warn-after-write ] && [ -z "$precheck_gap" ]; then
-    violation R6 "$id" "post-write guard with no precheck_gap"
-  fi
+def jq_str(val):
+    # Matches shell $(jq -r ...) which strips trailing newlines.
+    return jq_str_raw(val).rstrip("\n")
 
-  if [ -z "$owner" ]; then
-    violation R7 "$id" "owner is empty"
-  else
-    printf '%s\n' "$owner" | tr ',' '\n' | tr '+' '\n' | while IFS= read -r f; do
-      f=$(printf '%s' "$f" | tr -d ' \t')
-      [ -n "$f" ] || continue
-      [ -e "$ROOT/$f" ] || printf 'R7\t%s\tnonexistent owner file %s\n' "$id" "$f" >>"$VIOLATIONS"
-    done
-  fi
-  # bin/fm-guard-registry-lib.sh owns how the test field is read; each item it returns must exist exactly as written,
-  # and a field it cannot read, or one that names no item, is refused like an empty field.
-  if ! test_items=$(fm_guard_registry_test_items "$entry"); then
-    violation R7 "$id" "test field cannot be read"
-  elif [ -z "$test_items" ]; then
-    violation R7 "$id" "test is empty"
-  else
-    while IFS= read -r line; do
-      case "${line%%$'\t'*}" in
-        path) [ -e "$ROOT/${line#*$'\t'}" ] || violation R7 "$id" "nonexistent test file ${line#*$'\t'}" ;;
-        *) violation R7 "$id" "test path ${line#*$'\t'} holds a control character" ;;
-      esac
-    done <<EOF
-$test_items
-EOF
-  fi
 
-  if [ -z "$telemetry" ]; then
-    violation R8 "$id" "telemetry is empty"
-  fi
-  if [ "$instrumented" = true ]; then
-    if [ -z "$owner" ]; then
-      violation R8 "$id" "instrumented guard has no owner"
-    else
-      # The writer call must live in the guard's owner, or in a host file the
-      # registry names under emitters when the invariant is decided in a caller.
-      emitters=$(printf '%s\n' "$entry" | jq -r '(.emitters // [])[]?' 2>/dev/null)
-      found=0
-      for candidate in "$owner" $emitters; do
-        if grep -qsE 'fm_guard_event|fm-guard-event\.sh' "$ROOT/$candidate"; then
-          found=1
-          break
-        fi
-      done
-      if [ "$found" -eq 0 ]; then
-        violation R8 "$id" "instrumented guard never calls the guard event writer in $owner${emitters:+ or its emitters}"
-      fi
-    fi
-  fi
+def has_exec_token(text):
+    return any(p.search(line) for line in text.split("\n") for p in EXEC_PATTERNS)
 
-  if [ "$exempt_count" -gt 0 ]; then
-    while IFS=$'\t' read -r case_text derivation demotion; do
-      [ -n "$derivation" ] || violation R9 "$id" "exemption '$case_text' has no derivation"
-      [ -n "$demotion" ] || violation R9 "$id" "exemption '$case_text' has no demotion candidate"
-    done <<EOF
-$(printf '%s' "$entry" | jq -r '.exemptions[]? | [(.case // ""), (.derivation // ""), (.demotion // "")] | @tsv')
-EOF
-    info "$id" "exemptions=$exempt_count"
-  fi
-done <"${VIOLATIONS}.guards"
-rm -f "${VIOLATIONS}.guards"
 
-# ------------------------------------------------- retired and inventory shape
-if [ -f "$RETIRED" ]; then
-  jq -r '.[].id // empty' "$RETIRED" 2>/dev/null | while IFS= read -r rid; do
-    [ -n "$rid" ] || continue
-    reason=$(jq -r --arg id "$rid" '.[] | select(.id == $id) | (.why // .reason // "")' "$RETIRED")
-    rtest=$(jq -r --arg id "$rid" '.[] | select(.id == $id) | (.retirement_test // "")' "$RETIRED")
-    [ -n "$reason" ] || violation R1 "$rid" "retired entry has no reason"
-    [ -n "$rtest" ] || violation R1 "$rid" "retired entry has no retirement test"
-    [ -e "$ROOT/$rtest" ] || violation R7 "$rid" "retirement test $rtest does not exist"
-    jq -e --arg id "$rid" '.guards[]? | select(.id == $id)' "$REGISTRY" >/dev/null 2>&1 \
-      && violation R1 "$rid" "retired guard is still registered"
-  done
-fi
+def file_has_writer(rel, cache):
+    if rel in cache:
+        return cache[rel]
+    full = f"{root}/{rel}"
+    found = False
+    if os.path.isfile(full):
+        try:
+            with open(full, "r", encoding="utf-8", errors="replace") as fh:
+                found = bool(WRITER_RE.search(fh.read()))
+        except OSError:
+            found = False
+    cache[rel] = found
+    return found
+
+
+with open(reg_path, "r", encoding="utf-8") as fh:
+    reg = json.load(fh)
+guards = reg.get("guards") if isinstance(reg, dict) else []
+if not isinstance(guards, list):
+    guards = []
+
+out_lines = []
+info_lines = []
+writer_cache = {}
+active_ids = set()
+
+
+def add_v(rule, gid, msg):
+    out_lines.append(f"{rule}\t{gid}\t{msg}\n")
+
+
+for entry in guards:
+    if not isinstance(entry, dict):
+        continue
+    gid = jq_str(entry.get("id"))
+    if not gid:
+        continue
+    active_ids.add(gid)
+
+    layer = jq_str(entry.get("layer"))
+    owner = jq_str(entry.get("owner"))
+    invariant = jq_str(entry.get("invariant"))
+    source = jq_str(entry.get("source"))
+    trigger = jq_str(entry.get("trigger"))
+    remedy = jq_str(entry.get("remedy"))
+    fail = jq_str(entry.get("fail_direction"))
+    budget_raw = entry.get("budget")
+    budget_reason = jq_str(entry.get("budget_reason"))
+    telemetry = jq_str(entry.get("telemetry"))
+    decision = jq_str(entry.get("decision"))
+    precheck_gap = jq_str(entry.get("precheck_gap"))
+    proxy = jq_str(entry.get("proxy")) == "true"
+    proxy_reason = jq_str(entry.get("proxy_reason"))
+    instrumented = jq_str(entry.get("instrumented")) == "true"
+    raw_ex = entry.get("exemptions")
+    if isinstance(raw_ex, dict):
+        exemptions = list(raw_ex.values())
+    elif isinstance(raw_ex, list):
+        exemptions = raw_ex
+    elif raw_ex:
+        exemptions = [{}]
+    else:
+        exemptions = []
+
+    if layer not in VALID_LAYERS:
+        add_v("R4", gid, f"unknown layer '{layer}'")
+    if not invariant:
+        add_v("R1", gid, "invariant is empty")
+    if not source:
+        add_v("R3", gid, "source is empty")
+    if not trigger:
+        add_v("R3", gid, "trigger is empty")
+    if decision not in VALID_DECISIONS:
+        add_v("R4", gid, f"decision '{decision}' is not deny, warn, or allow")
+
+    if not remedy:
+        add_v("R2", gid, "remedy is empty")
+    else:
+        if not has_exec_token(remedy):
+            add_v("R2", gid, f"remedy has no executable token: {remedy}")
+        for tok in SPLIT_REMEDY_RE.split(remedy):
+            if not tok or not REMEDY_PATH_RE.match(tok):
+                continue
+            tok = tok.rstrip(".,;:")
+            if tok.startswith(("config/", "state/", "projects/")):
+                continue
+            if not os.path.exists(f"{root}/{tok}"):
+                add_v("R2", gid, f"remedy names '{tok}', which does not exist")
+
+    if proxy and not proxy_reason:
+        add_v("R3", gid, "proxy source with no proxy_reason")
+
+    if fail == "":
+        add_v("R4", gid, "fail_direction is not declared")
+    elif fail not in ("closed", "open"):
+        add_v("R4", gid, f"fail_direction '{fail}' is not closed or open")
+
+    if budget_raw is None or budget_raw == "":
+        add_v("R5", gid, "budget is not declared")
+    else:
+        if isinstance(budget_raw, bool):
+            bstr = "true" if budget_raw else "false"
+        elif isinstance(budget_raw, int):
+            bstr = str(budget_raw)
+        elif isinstance(budget_raw, float):
+            bstr = str(budget_raw)
+        elif isinstance(budget_raw, str):
+            bstr = budget_raw.rstrip("\n")
+        else:
+            bstr = json.dumps(budget_raw, separators=(",", ":"))
+        if not INT_STR_RE.match(bstr):
+            add_v("R5", gid, f"budget '{bstr}' is not a number")
+        else:
+            bnum = int(bstr)
+            if bnum > 3 and not budget_reason:
+                add_v("R5", gid, f"budget {bnum} exceeds 3 with no budget_reason")
+            if bnum < 1:
+                add_v("R5", gid, "budget must be at least 1")
+
+    if layer == "runtime-warn-after-write" and not precheck_gap:
+        add_v("R6", gid, "post-write guard with no precheck_gap")
+
+    if not owner:
+        add_v("R7", gid, "owner is empty")
+    else:
+        for part in re.split(r"[,+]", owner):
+            f = part.replace(" ", "").replace("\t", "")
+            if not f:
+                continue
+            if not os.path.exists(f"{root}/{f}"):
+                add_v("R7", gid, f"nonexistent owner file {f}")
+
+    # Mirrors bin/fm-guard-registry-lib.sh fm_guard_registry_test_items.
+    raw_test = entry.get("test")
+    tstr = jq_str_raw(raw_test)
+    test_items = [p.strip(" \t") for p in tstr.split(",")]
+    test_items = [p for p in test_items if p]
+    if not test_items:
+        add_v("R7", gid, "test is empty")
+    else:
+        for item in test_items:
+            if any(ord(ch) < 32 or ord(ch) == 127 for ch in item):
+                add_v("R7", gid, f"test path {json.dumps(item)} holds a control character")
+            elif not os.path.exists(f"{root}/{item}"):
+                add_v("R7", gid, f"nonexistent test file {item}")
+
+    if not telemetry:
+        add_v("R8", gid, "telemetry is empty")
+
+    if instrumented:
+        if not owner:
+            add_v("R8", gid, "instrumented guard has no owner")
+        else:
+            raw_em = entry.get("emitters")
+            emitters = []
+            if isinstance(raw_em, list):
+                for item in raw_em:
+                    if isinstance(item, str) and item:
+                        emitters.extend(item.split())
+            candidates = [owner] + emitters
+            if not any(file_has_writer(c, writer_cache) for c in candidates):
+                suffix = " or its emitters" if emitters else ""
+                add_v("R8", gid, f"instrumented guard never calls the guard event writer in {owner}{suffix}")
+
+    if exemptions:
+        for ex in exemptions:
+            case_text = jq_str(ex.get("case")) if isinstance(ex, dict) else ""
+            deriv = jq_str(ex.get("derivation")) if isinstance(ex, dict) else ""
+            demot = jq_str(ex.get("demotion")) if isinstance(ex, dict) else ""
+            if not case_text:
+                add_v("R9", gid, "exemption has no case")
+            if not deriv:
+                add_v("R9", gid, f"exemption '{case_text}' has no derivation")
+            if not demot:
+                add_v("R9", gid, f"exemption '{case_text}' has no demotion candidate")
+        if not json_mode:
+            info_lines.append(f"INFO {gid}: exemptions={len(exemptions)}\n")
+
+if retired_path and os.path.isfile(retired_path):
+    try:
+        with open(retired_path, "r", encoding="utf-8-sig") as fh:
+            retired_rows = json.load(fh)
+    except (OSError, ValueError) as exc:
+        sys.stderr.write(f"error: retired guard registry is unreadable or invalid JSON ({retired_path}): {exc}\n")
+        sys.exit(2)
+    if isinstance(retired_rows, dict):
+        retired_iter = list(retired_rows.values())
+    elif isinstance(retired_rows, list):
+        retired_iter = retired_rows
+    else:
+        sys.stderr.write(f"error: retired guard registry must be a JSON array or object ({retired_path})\n")
+        sys.exit(2)
+    seen_rids = set()
+    for row in retired_iter:
+        if not isinstance(row, dict):
+            continue
+        raw_id = row.get("id")
+        if raw_id is None or raw_id is False or raw_id == "":
+            continue
+        rid = jq_str(raw_id)
+        if not isinstance(raw_id, str):
+            add_v("R1", rid, "retired id must be a string")
+        if rid in seen_rids:
+            add_v("R1", rid, "duplicate retired guard id")
+        seen_rids.add(rid)
+        # Match jq (.why // .reason // ""): only null/false fall through to .reason (0 stays "0").
+        why_raw = row.get("why")
+        reason = jq_str(why_raw) if (why_raw is not None and why_raw is not False) else jq_str(row.get("reason"))
+        rtest = jq_str(row.get("retirement_test"))
+        if not reason:
+            add_v("R1", rid, "retired entry has no reason")
+        if not rtest:
+            add_v("R1", rid, "retired entry has no retirement test")
+        if not os.path.exists(f"{root}/{rtest}"):
+            add_v("R7", rid, f"retirement test {rtest} does not exist")
+        if rid in active_ids:
+            add_v("R1", rid, "retired guard is still registered")
+
+with open(viol_path, "a", encoding="utf-8") as fh:
+    fh.writelines(out_lines)
+if info_lines:
+    sys.stdout.writelines(info_lines)
+PY
+py_rc=$?
+[ "$py_rc" -eq 0 ] || exit "$py_rc"
 
 if [ "$COUNTS" -eq 1 ]; then
   audited=$(jq -r '.audited // 0' "$REGISTRY")
@@ -373,9 +514,12 @@ shown=${counts#* }
 [ "$JSON" -eq 1 ] || awk -F'\t' '{printf "VIOLATION %s %s: %s\n", $1, $2, $3}' "$SC"
 
 stale=0
-stale_lines=$(awk -F'\t' -v vf="$VIOLATIONS" '
-  FILENAME == vf {seen[$1 "\t" $2] = 1; next}
-  $1 != "" && !(($2 "\t" $1) in seen) {print $2 "\t" $1}' "$VIOLATIONS" "$ALLOWED_FILE")
+stale_lines=''
+if [ "$PARTIAL_SITES" -eq 0 ]; then
+  stale_lines=$(awk -F'\t' -v vf="$VIOLATIONS" '
+    FILENAME == vf {seen[$1 "\t" $2] = 1; next}
+    $1 != "" && !(($2 "\t" $1) in seen) {print $2 "\t" $1}' "$VIOLATIONS" "$ALLOWED_FILE")
+fi
 if [ -n "$stale_lines" ]; then
   stale=$(printf '%s\n' "$stale_lines" | wc -l | tr -d ' ')
   [ "$JSON" -eq 1 ] || printf '%s\n' "$stale_lines" \

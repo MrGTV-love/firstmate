@@ -977,7 +977,8 @@ For a non-informational row, an unknown age stays `null` and counts as overdue, 
 
 | Category | A row exists when | Default limit |
 | --- | --- | --- |
-| `missing_worker` | an In flight item requiring child metadata lacks a task record, or its worker or an ordinary task's worker has a confirmed missing endpoint or dead agent without a recorded stop | 600 s |
+| `orphan_in_flight` | an In flight backlog item without a live or aged captain hold has missing, non-regular, unreadable, or unconfined `state/<id>.meta` | 0 s |
+| `missing_worker` | an In flight item's regular `state/<id>.meta` or an ordinary task's worker has a confirmed missing endpoint or dead agent without a recorded stop | 600 s |
 | `ready_not_started` | a Queued item has no hold kind or unresolved blocker, and its optional hold date is absent or due; unselected items are informational | 1800 s |
 | `unanswered_question` | a `needs-decision` or `blocked` status key is still open, or a current captain-held backlog row is in the `live` or `aged` hold bucket | 1800 s |
 | `unhandled_board_answer` | this home's `state/procevent-inbox/*.result` has a `lavish` `.adapter` sibling and no `.handled` sibling; captures from other adapters never appear; firstmate owns routing, the next action names the captured board-answer file and its `.owner-task` value (or an unknown owner), and age comes from the result's mtime regardless of a parked, dead, or missing owner task; a result whose owner task is a current, live `working` task is an informational row owned by `worker:<id>` whose action says that worker holds the round | 300 s |
@@ -993,6 +994,7 @@ For a non-informational row, an unknown age stays `null` and counts as overdue, 
 | `coverage` | a source is unreadable, so coverage is incomplete; an unsupported forge is instead an informational skip | 0 s |
 
 Each home reports only what it owns.
+An In flight backlog row with missing, non-regular, unreadable, or path-escaping `state/<id>.meta` emits `orphan_in_flight` immediately (default limit 0 s, suppressed by live or aged captain holds, while non-dropped ships still report unlanded commits via confined read-only custody checks).
 The `silent_report` clock is the newest nonfuture time among the last logical status event's canonical `[at=...]` stamp (or status-file mtime when unstamped), the latest acknowledgement move into the report's steering inbox `handled/`, and a pending-reply record's `resolved_epoch` for that report.
 The handled-directory mtime records the latest move when it contains handled messages, because a rename preserves the message's send mtime.
 Pane activity, commits, pipeline progress, request creation, and transport delivery do not reset this clock.
@@ -1382,11 +1384,17 @@ Model-free commands and completed batches with nothing pending need no resolutio
 **Launch contract.** The caller derives each role's requirements from the work: agent, permitted tiers, reasoning class, effort and its source, and any required context.
 [`model-and-effort.md`](../.agents/skills/harness-adapters/references/common/model-and-effort.md) owns effort precedence and the program's accepted-set rule.
 The caller sends all pending requirements together to `bin/fm-application-roles.py` synchronously; its `--help` describes the JSON protocol.
+For `omp`, `bin/fm-application-roles.py` accepts the verified `omp --thinking` levels (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, and `auto`) outside Z.ai GLM (`high` only) and Backpass (whose core enforces `off`, `auto`, `low`, `high`, and `max`), while `agy` and `claude` accept `low`, `medium`, `high`, `xhigh`, and `max`.
 The shared resolver selects the models, not the operator or the caller.
 An explicit model or a fixed panel can constrain the result, but the caller must require exact agreement with the freshly resolved roles, releases, and efforts before using them.
 Only those resolved selections may run.
 Neither [worker dispatch profiles](#crew-dispatch-profiles-configcrew-dispatchjson) nor independent-review settings supply application roles, and no [fleet model index](#fleet-model-index-configmodel-indexjson) configuration is required.
 The check runs in the caller, not in the shell: integrate a new program before using it for model work.
+
+**Evaluation preflight.** Pass `--preflight-eval <eval-plan.json>` to `bin/fm-application-roles.py` before freezing an evaluation plan to admit every role in `model_roles` together in one check.
+Each `model_roles` entry specifies the work requirements alongside positive integer `estimated_calls` and `estimated_seconds_per_call` volume estimates, and any declared legacy `reviewer`, `judges`, or `judge_efforts` fields must match a unique role in `model_roles` and agree with the resolved model IDs.
+The command rejects symlinked or non-regular plan files and sums the per-role estimates (taking the maximum with optional positive integer `horizon_seconds` when present) into `horizonSeconds` to gate measured-runway routes such as `agy` Gemini while checking point-in-time pool or credit health on `omp` and `claude` routes.
+A passing run emits an `fm-eval-role-preflight.v1` JSON receipt with the derived `horizonSeconds`, canonical `roles_sha256` over `model_roles`, resolved roles, and live capacity evidence.
 
 **Backpass.** Use the Firstmate caller `bin/fm-backpass.mjs` with the adopted core, not the package binary that skips this integration.
 In the bound repository, the caller supplies the current eligible Sol release on the OMP `openai-codex` subscription with high effort by default.

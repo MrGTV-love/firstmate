@@ -25,6 +25,7 @@ Do not infer this guard's scope, loop safety, or compatibility tradeoffs for tha
 | Claude's Stop auto-arm cooperation, block budget, and fail-open | [Claude cooperative mode](#claude-cooperative-mode) |
 | Cursor's parked hook | [Cursor park](#cursor-park) |
 | Antigravity's parked hook and opt-in background supervision | [Antigravity park](#antigravity-park) |
+| Why a reply that asks the captain to choose gets a forced correction | [Captain ask check](#captain-ask-check) |
 | Known gaps | [Compatibility limits](#compatibility-limits) |
 | Tests and live evidence | [Regression coverage](#regression-coverage) |
 
@@ -594,6 +595,50 @@ See the [Antigravity supervision protocol](supervision-protocols/agy.md) for han
 If a passive adapter cannot invoke its SDK, or the Grok legacy fallback cannot find `grok` or a session id, the next pull-based `fm-guard.sh` call reports the problem.
 That warning uses `bin/fm-supervision-instructions.sh --repair-line`, so it always points to the active harness protocol rather than embedding another repair command.
 
+## Captain ask check
+
+A Claude or agy primary reply that ends by asking the captain to choose or confirm gets one corrective continuation, so an ask whose answer is already fixed is withdrawn before the captain has to answer it.
+It backs AGENTS.md section 9's recommendation-quality rule: present only plausible options, and treat a single plausible option as the plan rather than a decision.
+`bin/fm-captain-ask-check.py` owns detection and the continuation text, and `bin/fm-captain-ask-hook.sh` owns scope, the one-continuation bound, and the guard event.
+
+Detection is deliberately narrow and deterministic: it finds an ask and never judges whether the ask is genuine.
+It examines the closing paragraph outside code fences and blockquotes, plus the paragraph before it when the closing one is only list items, so an option list keeps its question.
+A line there is an ask when it matches one of the English forms in `ASK_PATTERNS`, such as "would you like", "do you want me to", "do you approve", "let me know if", `Say "..."`, "should I ...?", or "which route should".
+A stated default such as "unless you tell me otherwise", a question in an earlier paragraph, a factual clarifying question, and an elliptical imperative question are outside that boundary.
+
+The forced continuation makes the agent, which holds the accepted objective and the evidence, test the ask in two steps.
+Authority comes first: the ask is genuine only if the next step needs the captain's word, which means a destructive, irreversible, or security-sensitive action, a credential or login, spend outside a grant, a merge the standing merge rule does not cover, a product, design, or policy pick only the captain can make, or a fact only the captain holds.
+Plausibility comes second: an option is implausible when it abandons, pauses, or narrows accepted unfinished work, keeps a known defect or debt, or is one the agent would not recommend on current evidence.
+An ask that is not genuine is withdrawn with one `Correction:` line that asks nothing and names the path, which the agent then takes.
+A genuine ask that offered an implausible option drops it and is judged again on the options left.
+When none of them needs the captain's word it is withdrawn like any other rubber stamp, because asking the captain to confirm the only plausible option is itself one.
+When an option left needs the captain's word, the ask is restated in one `Correction:` line with only those options, and it stays an ask even when one option remains, so the agent takes no action that needs the captain's word.
+A genuine ask whose options are all plausible gets exactly `Ask stands.`, so a single-option approval the captain must give is preserved.
+
+The check runs after publication because no supported harness exposes final text before it is shown, so the captain sees the ask followed at once by its correction or confirmation rather than a menu left waiting.
+Each forced continuation records one `deny` event under guard `captain-ask-check`, rule `captain-ask-continuation`.
+The reason carries a fresh nonce (8 random bytes as 16 lowercase hex characters), and a per-session marker, `state/.captain-ask-continuation-<session>`, holds it.
+The next turn end removes the marker, and checks that turn only when the transcript shows the harness's Stop hook feedback carrying the nonce and, after it, new input to the session: that turn is then known to follow an interrupted continuation.
+New input is a captain message, an interruption, a notification, or another hook's feedback once the model has answered in between; a tool result, a skill body, a compaction summary, and the feedback of another hook that blocked the same stop are not.
+In every other case the check declines: at the forced continuation's own turn end, and whenever the marker, the feedback, or the only entries after it are missing, damaged, or unreadable.
+A lost, damaged, or unforeseen entry therefore never leads from one correction to another; the cost is that a turn after such a loss can end with an unchecked ask.
+A skill body or compaction summary that lost only the flag marking it as one is the exception, because it is then a valid captain message.
+A payload without a readable transcript cannot bound a continuation, so the check stands down for it.
+Scope is the supervisor-scope primary of `fm_supervisor_hook_active`: task workers (`FM_TASK_ID`), non-supervisor sessions, and child worktrees are not checked.
+A missing `jq` or `python3`, unreadable text, and an unwritable marker mean the check declines to force a continuation; the guard's own supervision, lock, and park decisions then run unchanged.
+A forced continuation defers those decisions by that one continuation, and they run unchanged at its turn end.
+The check also runs under a measured time limit (`ASK_CHECK_TIMEOUT_SECS` in `bin/fm-captain-ask-hook.sh`, with its measurement beside it), so a stalled transcript or marker read declines the same way instead of holding up those decisions; a marker a stopped check placed has no matching feedback, so it costs one later turn its check and is gone.
+
+| Harness | Text source and placement | Rendering |
+| --- | --- | --- |
+| claude | The Stop payload's `last_assistant_message`, keyed by `session_id`, with the marker bound through `transcript_path`, in `bin/fm-turnend-guard.sh --claude` after primary scope and before every supervision verdict. | Exit 2 with the reason on stderr; the supervision block budget is not charged. |
+| agy | The newest `PLANNER_RESPONSE` in the payload's `transcriptPath`, keyed by `conversationId`, in `bin/fm-turnend-guard-agy.sh` before any lock, away-mode, or park decision; at or past the loop ceiling the ceiling decisions still run and carry the ask, so the ceiling notice goes out with it and a stop becomes its one continuation, which settles at its own turn end. | `{"decision":"continue","reason":...}`. |
+
+Both transcript shapes are observed formats, verified live: Claude Code 2.1.346 records a blocking Stop hook's stderr as a `user` entry starting `Stop hook feedback:`, and agy 1.5.29 records the reply as a `PLANNER_RESPONSE` before its Stop hook runs and a continue reason as a `SYSTEM_MESSAGE` containing `Stop hook blocked termination:`.
+When several Stop hooks block the same stop, each harness records their feedback as separate adjacent entries, in either order.
+A changed transcript shape reads as no reply or as missing feedback, so the check stands down.
+Every other harness is not covered, because its turn-end adapter does not supply final text.
+
 ## Compatibility limits
 
 - Child crewmate and scout worktrees are outside scope.
@@ -617,6 +662,8 @@ That warning uses `bin/fm-supervision-instructions.sh --repair-line`, so it alwa
 - No harness adapter uses a shell ampersand to manufacture supervision.
 
 ## Regression coverage
+
+`tests/fm-captain-ask.test.sh` covers the [captain ask check](#captain-ask-check): the recorded determined-answer asks it must flag, the outcomes, defaults, and quoted examples it must pass, and the one-continuation bound on both the Claude and agy paths.
 
 `tests/fm-turnend-guard.test.sh` covers:
 
