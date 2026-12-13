@@ -103,7 +103,10 @@ PY
 # trace file, so a case can ask what a crash would leave at the moment the registry is cut. A synced
 # file or directory counts only once it is past the drive's own cache, which on macOS takes
 # F_FULLFSYNC as well as fsync; cutting the registry before its fragment survives a crash stops the
-# run. A fail-<kind> mode makes every sync of that kind fail: the fragment's file (file), the
+# run. A sync of a file holding the fragment is traced with the mode the file had when the sync was
+# asked, so a case can ask that the copy was read-only by its last sync. Only the registry's own
+# directory, which holds the saved copy's name, counts as "directory"; any other is "other directory".
+# A fail-<kind> mode makes every sync of that kind fail: the fragment's file (file), the
 # directory that holds its name (directory), or the registry itself (registry). Any write, cut,
 # rename, link, removal or opening for rewrite of the registry is traced, through the interpreter's
 # own audit events, so a rewrite through a path a case did not think of still shows.
@@ -123,7 +126,7 @@ import errno, fcntl, os, pathlib, runpy, stat, sys
 ledger, fragment, trace_file, cli, mode = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]).read_bytes(), sys.argv[3], sys.argv[4], sys.argv[5]
 real_fsync, real_fcntl, real_ftruncate, real_write, real_pwrite, real_link = os.fsync, fcntl.fcntl, os.ftruncate, os.write, os.pwrite, os.link
 def identity(st): return st.st_dev, st.st_ino
-ledger_id, ledger_name = identity(ledger.stat()), os.path.realpath(ledger)
+ledger_id, ledger_name, ledger_dir_id = identity(ledger.stat()), os.path.realpath(ledger), identity(ledger.parent.stat())
 if mode.startswith("flush-") and not hasattr(fcntl, "F_FULLFSYNC"): fcntl.F_FULLFSYNC = 51
 full_sync = getattr(fcntl, "F_FULLFSYNC", None)
 cached, durable, trace, own_opens = {}, {}, [], []
@@ -152,13 +155,13 @@ def moment():
     own_opens.pop()
 def fsync(fd):
     st = os.fstat(fd)
-    kind = "directory" if stat.S_ISDIR(st.st_mode) else "registry" if identity(st) == ledger_id else "file"
+    kind = ("directory" if identity(st) == ledger_dir_id else "other directory") if stat.S_ISDIR(st.st_mode) else "registry" if identity(st) == ledger_id else "file"
     if mode == f"fail-{kind}": raise OSError(errno.EIO, "injected sync failure")
     real_fsync(fd)
     contents, names = beside()
     if kind == "directory": cached["names"] = names
     elif identity(st) in contents: cached[identity(st)] = contents[identity(st)]
-    trace.append(f"sync {'fragment' if kind == 'file' and fragment and cached.get(identity(st)) == fragment else kind}")
+    trace.append(f"sync fragment at {stat.S_IMODE(st.st_mode):04o}" if kind == "file" and fragment and cached.get(identity(st)) == fragment else f"sync {kind}")
     if full_sync is None or mode.startswith("flush-unsupported-"): durable.update(cached)
     moment()
 def full_fcntl(fd, command, *rest):
@@ -236,19 +239,21 @@ run_shim() {
   env FM_HOME="$HOME_DIR" python3 "$SHIM" "$LEDGER" "$fragment" "$trace" "$REG" "$mode" "$@"
 }
 
-# The durable order of a recovery: the saved fragment's bytes, then its name, then (on macOS) the
-# drive's own cache are synced before the registry is cut, and the cut is synced before the append.
-DURABLE_ORDER=$'sync fragment\nsync directory'
+# The durable order of a recovery: the saved fragment's bytes, already read-only, then its name in
+# the registry's directory, then (on macOS) the drive's own cache are synced before the registry is
+# cut, and the cut is synced before the append.
+DURABLE_ORDER=$'sync fragment at 0444\nsync directory'
 if python3 -c 'import fcntl, sys; sys.exit(not hasattr(fcntl, "F_FULLFSYNC"))'; then DURABLE_ORDER+=$'\nflush drive'; fi
 DURABLE_ORDER+=$'\ncut registry\nsync registry\nappend registry\nsync registry'
 
-# recovery_order <trace-file>: the trace from the last fragment sync before the cut onward.
+# recovery_order <trace-file>: the trace from the last fragment sync before the cut onward, at
+# whatever mode that sync saw, so a copy still writable then shows in the diff.
 recovery_order() {
   python3 - "$1" <<'PY'
 import pathlib, sys
 trace = pathlib.Path(sys.argv[1]).read_text().splitlines()
 cut = trace.index("cut registry") if "cut registry" in trace else len(trace)
-start = max((i for i, event in enumerate(trace[:cut]) if event == "sync fragment"), default=0)
+start = max((i for i, event in enumerate(trace[:cut]) if event.startswith("sync fragment at ")), default=0)
 print("\n".join(trace[start:]))
 PY
 }
@@ -257,6 +262,10 @@ PY
 registry_events() { grep 'registry' "$1" || true; }
 
 torn_files() { find "$DOD_DIR" -name '*torn*' | LC_ALL=C sort; }
+
+# saved_name <fragment-file>: where a recovery saves that fragment: beside the registry, under the
+# sha256 of the fragment's bytes.
+saved_name() { printf '%s.torn-%s\n' "$LEDGER" "$(python3 -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$1")"; }
 
 # expect_appended <prefix-file> <event> <label>: the registry is the prefix's exact bytes plus one
 # complete row of that event.
@@ -441,6 +450,54 @@ PY
   pass "a stale staging file of the saved fragment never blocks recovery, is never taken for the saved copy, and is cleared"
 }
 
+# After a crash the registry's tail can come back other than the fragment an earlier recovery saved:
+# shorter, or with NUL fill where its bytes were. That tail is a new fragment with its own digest and
+# so its own name: the write saves it there and goes through, and the earlier copy, the only one of
+# its bytes, keeps its file, bytes and mode. register runs on each tail, and settle, traced for the
+# durable order, on each tail too.
+test_a_different_torn_tail_is_saved_under_its_own_name() {
+  local first="$FRAGMENTS/partial-row" tails="$TMP_ROOT/other-tails" tail name writer label out trace first_saved saved id event
+  mkdir -p "$tails"
+  python3 - "$first" "$tails" <<'PY' || fail "could not build the other tails"
+import pathlib, sys
+first, tails = pathlib.Path(sys.argv[1]).read_bytes(), pathlib.Path(sys.argv[2])
+(tails / "shorter").write_bytes(first[:30])
+(tails / "nul-filled").write_bytes(first[:20] + b"\x00" * (len(first) - 20))
+assert all(t.read_bytes() != first for t in tails.iterdir()), "a tail must differ from the saved fragment"
+PY
+  for tail in "$tails/shorter" "$tails/nul-filled"; do
+    name=${tail##*/}
+    for writer in register settle; do
+      label="saved partial-row, $name tail, $writer"
+      new_home "other-tail-$name-$writer"
+      trace="$HOME_DIR/trace"
+      cat "$CLEAN" "$first" > "$LEDGER"
+      reg settle --dod-id DOD-A >/dev/null || fail "$label: first recovery failed"
+      first_saved=$(saved_name "$first")
+      saved=$(saved_name "$tail")
+      assert_equals "$first_saved" "$(torn_files)" "$label: the first recovery did not save the first fragment under its name"
+      id=$(identity_of "$first_saved")
+      cat "$CLEAN" "$tail" > "$LEDGER"
+      if [ "$writer" = settle ]; then
+        out=$(run_shim "$trace" "$tail" trace settle --dod-id DOD-A --json 2>&1) || fail "$label: settle refused: $out"
+        event=pr-settled
+        assert_equals "$DURABLE_ORDER" "$(recovery_order "$trace")" "$label: the recovery did not keep the durable order"
+      else
+        out=$(register DOD-NEW 2>&1) || fail "$label: register refused: $out"
+        event=registered
+      fi
+      expect_appended "$CLEAN" "$event" "$label"
+      assert_equals "$(printf '%s\n%s' "$first_saved" "$saved" | LC_ALL=C sort)" "$(torn_files)" "$label: expected the earlier copy and the new tail's copy, each under its own name"
+      cmp "$tail" "$saved" || fail "$label: the new tail's copy does not hold its exact bytes"
+      assert_equals 444 "$(mode_of "$saved")" "$label: the new tail's copy is not 0444"
+      cmp "$first" "$first_saved" || fail "$label: the earlier copy's bytes changed"
+      assert_equals "$id 444" "$(identity_of "$first_saved") $(mode_of "$first_saved")" "$label: the earlier copy was replaced or its mode changed"
+      assert_equals "" "$(find "$DOD_DIR" -name '.*.tmp')" "$label: a staging file remains"
+    done
+  done
+  pass "a torn tail that differs from a fragment already saved is saved under its own name, the earlier copy stays as it was, and the write goes through"
+}
+
 # Nothing should ever put other bytes at a name made from the fragment's own digest, so a file
 # that holds some is damage or tampering: neither it nor the only good copy may be lost.
 test_write_refuses_when_other_bytes_hold_the_torn_file_name() {
@@ -512,23 +569,32 @@ PY
 }
 
 # A crash right after the registry is cut must not lose the fragment, whether this write saved it
-# or found it left by a recovery that died before syncing it.
+# or found it left by a recovery that died before syncing it, and must not leave the copy writable:
+# its mode reaches disk only with a sync, so the last one must already see 0444. A copy reused while
+# writable (reused-writable) is made read-only by this write, so that sync must come after it.
 test_fragment_is_durable_before_the_registry_is_cut() {
-  local fragment="$FRAGMENTS/invalid-utf8" state label out trace
-  for state in fresh reused; do
+  local fragment="$FRAGMENTS/invalid-utf8" state label out trace id
+  for state in fresh reused reused-writable; do
     label="$state fragment"
     new_home "durable-$state"
     trace="$HOME_DIR/trace"
     cat "$CLEAN" "$fragment" > "$LEDGER"
-    if [ "$state" = reused ]; then
+    id=""
+    if [ "$state" != fresh ]; then
       reg settle --dod-id DOD-A >/dev/null || fail "$label: first recovery failed"
+      [ "$state" != reused-writable ] || chmod 644 "$(torn_files)"
+      id=$(identity_of "$(torn_files)")
       cat "$CLEAN" "$fragment" > "$LEDGER"
     fi
     out=$(run_shim "$trace" "$fragment" trace settle --dod-id DOD-A --json 2>&1) || fail "$label: $out"
     expect_appended "$CLEAN" pr-settled "$label"
     expect_set_aside "$fragment" "$label"
+    [ -z "$id" ] || assert_equals "$id" "$(identity_of "$(torn_files)")" "$label: the saved copy was replaced instead of reused"
+    assert_equals "sync fragment at 0444" "$(grep '^sync fragment at ' "$trace" | tail -n 1)" "$label: the saved copy was not read-only by its last sync"
+    recovery_order "$trace" | sed '/^cut registry$/,$d' | grep -qx 'sync directory' \
+      || fail "$label: the registry's directory, which holds the saved name, was not synced between the copy's last sync and the cut"
     assert_equals "$DURABLE_ORDER" "$(recovery_order "$trace")" "$label: the recovery did not keep the durable order"
-    [ "$state" != reused ] || assert_equals "$DURABLE_ORDER" "$(cat "$trace")" "$label: the reused recovery did more or less than the durable order"
+    [ "$state" = fresh ] || assert_equals "$DURABLE_ORDER" "$(cat "$trace")" "$label: the reused recovery did more or less than the durable order"
   done
   pass "the fragment and its directory entry are durable before the registry is cut"
 }
@@ -753,6 +819,7 @@ torn_test_cases=(
   test_writer_that_does_not_read_first_also_recovers
   test_write_finishes_an_interrupted_recovery
   test_stale_staging_file_never_blocks_recovery
+  test_a_different_torn_tail_is_saved_under_its_own_name
   test_write_refuses_when_other_bytes_hold_the_torn_file_name
   test_saved_fragment_differing_only_in_nul_bytes_is_not_the_fragment
   test_fragment_is_durable_before_the_registry_is_cut
