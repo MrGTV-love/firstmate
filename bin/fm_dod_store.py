@@ -559,7 +559,8 @@ def verify_carryover(*, dod_id: str = "", contract_sha256: str = "", surface_tre
 
 def settle_entry(*, pr_url: str = "", dod_id: str = "", scope: str = "home", repo_root: str | None = None,
                  registry_override: str | None = None, home: Path | str | None = None, ack_tracked_ledger: bool = False) -> dict:
-    if not pr_url and not dod_id: raise RegistryError("INVALID_INPUT", "supply --pr-url or --dod-id to settle", 2)
+    if not pr_url and not dod_id:
+        raise RegistryError("INVALID_INPUT", "supply --pr-url or --dod-id to settle", 2)
     hdir, _, _, reg_path, _ = _prepare_store_ctx(scope, repo_root, registry_override, home, write_repo=True, ack_tracked_ledger=ack_tracked_ledger)
     with _acquire_custody_locks(hdir, reg_path, exclusive=True, create_registry=True, use_state_lock=(scope != "repo")) as (_, dfd):
         row = {"schema_version": SCHEMA_VERSION, "event": "pr-settled", "pr_url": pr_url, "dod_id": dod_id,
