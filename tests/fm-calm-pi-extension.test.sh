@@ -4083,7 +4083,7 @@ test_interactive_terminal_e2e() {
   boat_resume_snapshot="$TMP_ROOT/boat-resume.txt"
   restarted_snapshot="$TMP_ROOT/restarted.txt"
   resumed_restored_snapshot="$TMP_ROOT/resumed-restored.txt"
-  mkdir -p "$project/.pi/extensions/lib" "$project/bin" "$project/state" "$config" "$home/config"
+  mkdir -p "$project/.pi/extensions/lib" "$project/bin" "$project/state" "$config" "$home/config" "$home/state"
   fm_git_init_commit "$project"
   : > "$project/AGENTS.md"
   cp "$EXT" "$project/.pi/extensions/fm-calm.ts"
@@ -4101,13 +4101,7 @@ test_interactive_terminal_e2e() {
   cp "$ROOT/.pi/extensions/lib/fm-async-exec.ts" "$project/.pi/extensions/lib/fm-async-exec.ts"
   cp "$WATCH_EXT" "$project/.pi/extensions/fm-primary-pi-watch.ts"
   cp "$ROOT/.pi/extensions/fm-primary-turnend-guard.ts" "$project/.pi/extensions/fm-primary-turnend-guard.ts"
-  cp \
-    "$ROOT/bin/fm-sessionstart-run.sh" \
-    "$ROOT/bin/fm-sessionstart-nudge.sh" \
-    "$ROOT/bin/fm-primary-scope-lib.sh" \
-    "$ROOT/bin/fm-hook-host-lib.sh" \
-    "$ROOT/bin/fm-operational-input.sh" \
-    "$project/bin/"
+  cp -R "$ROOT/bin/." "$project/bin/"
   # The real digest is out of scope here: this lab is about how Calm RENDERS the
   # session-open message and whether it keeps its operational provenance, not
   # about what session start reports. A stub keeps the run tier's real routing

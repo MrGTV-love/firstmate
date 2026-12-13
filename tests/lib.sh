@@ -1011,6 +1011,15 @@ fm_live_gate() {
 # cannot be reported as an unparseable build simply for answering `--version`
 # with nothing.
 
+# Copy every importable bin/ Python module into a fixture's bin. Only fm_*.py
+# names can be imported, so this is exactly what a copied fm-*.py tool may load;
+# naming modules one by one breaks the fixture each time a tool gains an import.
+# A fixture that runs real shell scripts copies the whole directory instead:
+# cp -R "$ROOT/bin/." "$fixture/bin/", then overwrites the scripts it stubs.
+fm_test_copy_py_modules() {  # <fixture-bin-dir>
+  cp -p "$ROOT"/bin/fm_*.py "$1/"
+}
+
 fm_fakebin() {
   local dir=$1 fakebin="$1/fakebin"
   mkdir -p "$fakebin"
