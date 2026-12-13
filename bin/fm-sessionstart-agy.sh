@@ -15,7 +15,11 @@ set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# shellcheck source=bin/fm-primary-scope-lib.sh
+. "$SCRIPT_DIR/fm-primary-scope-lib.sh"
+
 SOURCE=
+HOOK_SESSION_ID=
 while [ $# -gt 0 ]; do
   case "$1" in
     --source)
@@ -27,18 +31,21 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-if [ -z "$SOURCE" ] && [ ! -t 0 ]; then
+if [ ! -t 0 ]; then
   PAYLOAD=$(cat 2>/dev/null || true)
-  SOURCE=$(printf '%s' "$PAYLOAD" | awk '
-    BEGIN { RS = "\"" }
-    seen == 2 { print; exit }
-    seen == 1 && $0 ~ /^[[:space:]]*:[[:space:]]*$/ { seen = 2; next }
-    seen == 1 { seen = 0 }
-    $0 == "source" { seen = 1 }
-  ')
+  if [ -z "$SOURCE" ]; then
+    SOURCE=$(printf '%s' "$PAYLOAD" | awk '
+      BEGIN { RS = "\"" }
+      seen == 2 { print; exit }
+      seen == 1 && $0 ~ /^[[:space:]]*:[[:space:]]*$/ { seen = 2; next }
+      seen == 1 { seen = 0 }
+      $0 == "source" { seen = 1 }
+    ')
+  fi
+  fm_posture_payload_session_id_to HOOK_SESSION_ID "$PAYLOAD"
 fi
 
-DIGEST=$("$SCRIPT_DIR/fm-sessionstart-run.sh" --source "${SOURCE:-startup}" </dev/null 2>/dev/null || true)
+DIGEST=$("$SCRIPT_DIR/fm-sessionstart-run.sh" --source "${SOURCE:-startup}" --session-id "$HOOK_SESSION_ID" </dev/null 2>/dev/null || true)
 if [ -z "$DIGEST" ] || ! command -v jq >/dev/null 2>&1; then
   printf '{}\n'
   exit 0

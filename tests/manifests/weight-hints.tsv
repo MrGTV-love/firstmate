@@ -552,6 +552,7 @@ portable-family-parallel	tests/fm-pending-reply.test.sh	66015
 portable-family-parallel	tests/fm-pi-branch-extension.test.sh	103294
 portable-family-parallel	tests/fm-pi-watch-extension.test.sh	151294
 portable-family-parallel	tests/fm-pi-watch-non-supervisor.test.sh	2479
+portable-family-parallel	tests/fm-posture.test.sh	18000
 portable-family-parallel	tests/fm-pr-check-refresh.test.sh	3170
 portable-family-parallel	tests/fm-pr-check-security.test.sh	626419
 portable-family-parallel	tests/fm-pr-degraded-arming.test.sh	124651
