@@ -108,6 +108,54 @@ awk 'END{print NR}' d.TOML
 SH
 }
 
+# Lines 2-11: the gap between a key and its colon is whitespace however the regex spells it.
+shell_red_gaps() {
+  cat <<'SH'
+#!/usr/bin/env bash
+grep -P '"id"[ \t\r\n]*:' "$cfg"
+grep -E '"id"[[:space:][:blank:]]*:' "$cfg"
+grep -E '"id"[\s]{0,4}:' "$cfg"
+grep -o '"id"[[:space:]]\{0,\}:' "$cfg"
+sed -n 's/"id"[ ]\+: *//p' "$cfg"
+grep -P '"id"\r?\n?:' "$cfg"
+grep -P '"id"(?:\s|\n)*:' "$cfg"
+grep -P '"id"\h*:' "$cfg"
+grep -E '("id")[ \t]*:' "$cfg"
+awk '/"id"[ \t\r]*:/ {print $2}' "$cfg"
+SH
+}
+
+# Lines 3-11 are JSON keys in the same spellings; lines 12-25 are tag markup.
+py_red_gaps_and_tags() {
+  cat <<'PY'
+import re
+TEXT = ""
+re.search(r'"id"[ \t\r\n]*:', TEXT)
+re.search(r'"id"[\s]*:', TEXT)
+re.search(r'"id"[\n\r\t ]{0,8}:', TEXT)
+re.search(r'"id"\r?\n?\s*:', TEXT)
+re.search(r'"id"(?:\s|\n)*:', TEXT)
+re.search(r'"id"( |\t)*:', TEXT)
+re.search(r'("id")\s*:', TEXT)
+re.search(r'"id"[\f\v]?:', TEXT)
+re.search('"id"[ \t]*:', TEXT)
+re.search(r'<limit>', TEXT)
+re.search(r'<[a-zA-Z]+>', TEXT)
+re.search(r'<\w+[^>]*', TEXT)
+re.search(r'<[a-z]+\s+class="x"', TEXT)
+re.search(r'Total<b>(\d+)', TEXT)
+re.search(r'x</td', TEXT)
+re.search(r'\b<script', TEXT)
+re.search(r'<a\s', TEXT)
+re.search(r'<my-tag id="1">', TEXT)
+re.search(r'<td[^<]*>', TEXT)
+re.search(r'<[a-zA-Z]', TEXT)
+re.search(r'[^<]*<[a-z]+', TEXT)
+re.search(r'<time\s+datetime="', TEXT)
+re.search(r'<item \[(?P<n>\d+)\]>', TEXT)
+PY
+}
+
 py_red_c10() {
   cat <<'PY'
 import re
@@ -437,6 +485,12 @@ test_shell_regex_parse_rejects_structured_extraction() {
   for n in 2 3 4 5 6 7 8 9 10 11 13 14 15; do set -- "$@" "bin/backends/y.sh:$n: shell-json-key"; done
   for n in 2 3 4 5 6 7; do set -- "$@" "bin/z.sh:$n: shell-data-file"; done
   expect_lint "C01-C03 shell structured extraction" "$repo" 1 "$@"
+  repo=$(make_repo shell-gaps)
+  shell_red_gaps >"$repo/bin/g.sh"
+  commit_all "$repo"
+  set --
+  for n in 2 3 4 5 6 7 8 9 10 11; do set -- "$@" "bin/g.sh:$n: shell-json-key"; done
+  expect_lint "C02 whitespace spellings before the colon" "$repo" 1 "$@"
   pass "shell regex-parse check rejects JSON key extraction and literal JSON/YAML/TOML operands with a parser remedy"
 }
 
@@ -461,6 +515,10 @@ awk '{ c = (x) / 2 ? "k" : v / 3 }' "$f"
 awk '{print "cksum:" $1 ":" $2}' "$f"
 printf '{"id": %s}\n' "$n"
 grep -c x "$f" > out.json
+grep -E '"GET"[ ,]*:' "$log"
+grep -E '"id"[^ \t]:' "$log"
+sed -e 's/x/"y"/
+:again' "$f"
 SH
   expect_lint "C04-C05 legacy and compliant shell" "$repo" 0
   pass "shell regex-parse check accepts untouched legacy lines, real parsers, plain text, and awk ternaries"
@@ -545,7 +603,7 @@ SH
 }
 
 test_python_regex_parse_ratchet() {
-  local repo
+  local repo n
   repo=$(make_repo py-red)
   mkdir -p "$repo/ci"
   py_red_c10 >"$repo/bin/x.py"
@@ -558,6 +616,14 @@ test_python_regex_parse_ratchet() {
     'bin/x.py:10: python-syntax' 'bin/x.py:11: python-json-key' 'bin/x.py:12: python-json-key' \
     'bin/x.py:13: python-html-tag' 'ci/y.py:2: python-json-key' 'parse with json (yaml.safe_load or tomllib' \
     'parse markup with html.parser' 'parse Python with ast.parse'
+
+  repo=$(make_repo py-gaps)
+  py_red_gaps_and_tags >"$repo/bin/g.py"
+  commit_all "$repo"
+  set --
+  for n in 3 4 5 6 7 8 9 10 11; do set -- "$@" "bin/g.py:$n: python-json-key"; done
+  for n in 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do set -- "$@" "bin/g.py:$n: python-html-tag"; done
+  expect_lint "C10 whitespace spellings and tag markup" "$repo" 1 "$@"
 
   repo=$(make_repo py-green)
   mkdir -p "$repo/ci"
@@ -581,6 +647,17 @@ re.compile(r'(?<=x)y')
 re.compile(r'level=(\w+) msg=(\S+)')
 re.compile(f'"{KEY}":')
 search(r'"id":', TEXT)
+re.search(r'cpu<limit', TEXT)
+re.search(r'cpu\s*<limit', TEXT)
+re.search(r'\w+<\w+', TEXT)
+re.search(r'cpu<limit (?P<unit>\w+)', TEXT)
+re.search(r'cpu<limit.*mem>floor', TEXT)
+re.search(r'cpu<limit -> (\w+)', TEXT)
+re.search(r'i<b', TEXT)
+re.search(r'[a-z]+<[a-z]+', TEXT)
+re.search(r'(\d+)<[a-z]+', TEXT)
+re.search(r'<<EOF', TEXT)
+re.search(r'"GET"[ ,]*:', TEXT)
 PY
   expect_lint "C11-C12 legacy and lexical Python regexes" "$repo" 0
 
