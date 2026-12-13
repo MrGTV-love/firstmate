@@ -41,11 +41,11 @@ fm_guard_registry_refcheck_items() {  # <registry-path>
       | map(select(length > 0))
       | map(if (explode | any(. < 32 or . == 127)) then ["invalid", tojson] else ["path", .] end);
     .guards[] | (.id // "") as $id |
-    (((.owner // "") | parse_items(true))[] | [$id, .[0], .[1]] | @tsv),
+    (((.owner // "") | parse_items(true))[] | "\($id)\t\(.[0])\t\(.[1])"),
     (((.test // "") | parse_items(false)) as $tests |
       if ($tests | length) == 0 then
-        [$id, "invalid", "(no test path)"] | @tsv
+        "\($id)\tinvalid\t(no test path)"
       else
-        $tests[] | [$id, .[0], .[1]] | @tsv
+        $tests[] | "\($id)\t\(.[0])\t\(.[1])"
       end)' "$1"
 }
