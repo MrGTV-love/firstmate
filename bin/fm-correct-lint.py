@@ -227,7 +227,7 @@ def check_review_runner_no_shell_tools(root: Path) -> list[str]:
     banned = {"bash", "shell", "exec", "pwsh", "run_command"}
     try:
         tree = ast.parse(src, filename=str(runner_path))
-    except SyntaxError as exc:
+    except (SyntaxError, ValueError) as exc:
         return [f"bin/fm-review-runner.py: cannot parse Python AST to verify read-only reviewer tools: {exc}"]
     def walk_tools(node: ast.AST, enclosing_class: str | None) -> None:
         if isinstance(node, ast.ClassDef):

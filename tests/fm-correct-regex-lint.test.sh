@@ -109,7 +109,8 @@ grep -P '("id"\s*):' "$cfg"
 SH
 }
 
-# Lines 3-11 and 26-27 are JSON keys in the same spellings; lines 12-25 and 28-29 are tag markup.
+# Lines 3-11 and 26-27 are JSON keys in the same spellings; lines 12-25 and 28-32 are tag markup. Lines 30-32 follow a
+# word: a `>` or an attribute still makes a tag there, so a line that really compares twice (32) needs the annotation.
 py_red_gaps_and_tags() {
   cat <<'PY'
 import re
@@ -141,6 +142,9 @@ re.search(r'"id"[^\S\r\n]*:', TEXT)
 re.search(r'"id"(?P<ws>\s*)[:]', TEXT)
 re.search(r'<(\w+)>', TEXT)
 re.search(r'<(?:p|div)\b[^>]*>', TEXT)
+re.search(r'\w+<custom disabled>', TEXT)
+re.search(r'Total<a\s+href="', TEXT)
+re.search(r'cpu<limit.*mem>floor', TEXT)
 PY
 }
 
@@ -313,7 +317,7 @@ test_python_regex_parse_ratchet() {
   commit_all "$repo"
   set --
   for n in 3 4 5 6 7 8 9 10 11 26 27; do set -- "$@" "bin/g.py:$n: python-json-key"; done
-  for n in 12 13 14 15 16 17 18 19 20 21 22 23 24 25 28 29; do set -- "$@" "bin/g.py:$n: python-html-tag"; done
+  for n in 12 13 14 15 16 17 18 19 20 21 22 23 24 25 28 29 30 31 32; do set -- "$@" "bin/g.py:$n: python-html-tag"; done
   expect_lint "C10 whitespace spellings and tag markup" "$repo" 1 "$@"
 
   repo=$(make_repo py-green)
@@ -342,7 +346,6 @@ re.search(r'cpu<limit', TEXT)
 re.search(r'cpu\s*<limit', TEXT)
 re.search(r'\w+<\w+', TEXT)
 re.search(r'cpu<limit (?P<unit>\w+)', TEXT)
-re.search(r'cpu<limit.*mem>floor', TEXT)
 re.search(r'cpu<limit -> (\w+)', TEXT)
 re.search(r'i<b', TEXT)
 re.search(r'[a-z]+<[a-z]+', TEXT)

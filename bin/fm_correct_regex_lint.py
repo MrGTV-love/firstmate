@@ -51,13 +51,13 @@ def json_key_pattern(text: str) -> tuple[int, int] | None:
 
 
 def html_tag_pattern(text: str) -> tuple[int, int] | None:
-    """Span of a tag opener with evidence of markup: a slash, a later `>`, an attribute, a name class, or a known element.
-    A `<` after a left operand compares (cpu<limit) unless a slash or its own `>` closes a tag."""
+    """Span of a tag opener: one with a slash, a later `>`, or an attribute; or a name class or known element that no
+    left operand precedes (cpu<limit and \\w+<\\w+ compare). `a<b and c>d` has a tag's shape, so it counts as one."""
     for m in HTML_OPEN_RE.finditer(text):
-        lt, end, close = m.start(), m.end(), HTML_CLOSE_RE.match(text, m.end())
-        compares = COMPARE_LHS_RE.search(text, max(0, lt - 40), lt)
-        if m["slash"] or close and (not compares or close.end() == end + 1 or not text[close.end() - 2].isalnum()) or (
-                not compares and (not m["name"][0].isalpha() or m["name"].lower() in HTML_ELEMENTS or HTML_ATTR_RE.match(text, end))):
+        lt, end = m.start(), m.end()
+        if m["slash"] or HTML_CLOSE_RE.match(text, end) or HTML_ATTR_RE.match(text, end) or (
+                (not m["name"][0].isalpha() or m["name"].lower() in HTML_ELEMENTS)
+                and not COMPARE_LHS_RE.search(text, max(0, lt - 40), lt)):
             return (lt, end - 1)
     return None
 
