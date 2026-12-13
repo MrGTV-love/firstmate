@@ -201,13 +201,11 @@ PY
   ! grep -q '^pre_code_seal=' "$home/state/ord-ship.meta" || fail "ord-ship must not set pre_code_seal"
   ! grep -q '_design_scope=' "$home/state/ord-ship.meta" || fail "ord-ship must not set design_scope"
 
-  # Undeclared Row 1, Row 2, and Row 3 ship spawns (including plain-language benchmark & hook descriptions) refuse BEFORE worktree allocation and meta publish!
+  # Undeclared Row 1, Row 2, and Row 3 ship spawns naming actual gate/eval/hook paths refuse BEFORE worktree allocation and meta publish!
   for row_spec in \
     "undec-r1|Scope: \`.github/workflows/ci.yml\`.|Harden CI workflow guard." \
     "undec-r2|Scope: \`eval-plan.json\`.|Tune eval-design scorer with held-out corpus." \
-    "undec-r2-plain|Scope: \`README.md\`.|Build a new benchmark for model selection." \
-    "undec-r3|Scope: \`.pre-commit-config.yaml\`.|Add PreToolUse hook handler." \
-    "undec-r3-plain|Scope: \`README.md\`.|Implement a new hook to intercept command execution."; do
+    "undec-r3|Scope: \`.pre-commit-config.yaml\`.|Add PreToolUse hook handler."; do
     IFS='|' read -r tid sc ask <<< "$row_spec"
     FM_HOME="$home" "$BRIEF_BIN" "$tid" demo-proj --mode direct-PR >/dev/null
     make_valid_contract "$home/data/$tid/contract.md" "$sc"
@@ -228,6 +226,26 @@ PY
     pool_after=$(wc -l < "$cdir/pool.log" 2>/dev/null | tr -d ' ' || echo 0)
     [ -n "$pool_after" ] || pool_after=0
     [ "$pool_after" = "$pool_before" ] || fail "$tid refused spawn touched pool before refusal ($pool_before -> $pool_after)"
+  done
+
+  # Plain-language prose mentioning guard/ratchet/benchmark/hook/scorer on non-gate Scope: README.md must admit with rows: [].
+  for plain_spec in \
+    "plain-r2|Scope: \`README.md\`.|Build a new benchmark scorer and ratchet summary." \
+    "plain-r3|Scope: \`README.md\`.|Implement documentation for a new hook and guard wording."; do
+    IFS='|' read -r pid psc pask <<< "$plain_spec"
+    FM_HOME="$home" "$BRIEF_BIN" "$pid" demo-proj --mode direct-PR >/dev/null
+    make_valid_contract "$home/data/$pid/contract.md" "$psc"
+    python3 - "$home/data/$pid/brief.md" "$pask" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+p.write_text(p.read_text().replace("{TASK}", sys.argv[2]).replace("{FIRSTMATE_SPEC}", sys.argv[2]))
+PY
+    local wt_p="$cdir/wt-$pid"
+    rgit "$proj" worktree add -q "$wt_p" -b "pool-slot-$pid" main
+    fm_test_pool_row "$cdir/pool.json" "$wt_p"
+    out=$(run_spawn_in_world "$home" "$wt_p" "$fakebin" "$pid" "$proj" --mode direct-PR --yolo off --harness claude --model claude-sonnet-5-5 2>&1) \
+      || fail "$pid plain-prose ship spawn should admit cleanly without design-gate false positive: $out"
+    ! grep -q '^pre_code_seal=' "$home/state/$pid.meta" || fail "$pid plain-prose ship must not require pre_code_seal"
   done
 
   # Declared Row 1+3 ship spawn succeeds on ALL OSes (Darwin & Linux) and persists scopes + pre_code_seal=required before pr=.
@@ -589,7 +607,7 @@ JSON
   [ -f "$home/state/t-r5.pre-code-session-r1.jsonl" ] || fail "session receipt missing"
 
   # 4. Append-only 2-round pre-code-check: Round 1/2 FAIL -> Round 2/2 PASS
-  rm -f "$home/state/t-r5.pre-code-seal.json" "$home/state/t-r5.pre-code-session-r"* "$rec/pre-code-check.md"
+  rm -f "$home/state/t-r5.pre-code-seal.json" "$home/state/t-r5.pre-code-session-r"* "$home/state/t-r5.meta" "$rec/pre-code-check.md"
   printf 'FAIL\n' > "$claude_cfg/mode"
   out=$(CLAUDE_CONFIG_DIR="$claude_cfg" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" PATH="$claude_bin:$PATH" \
     python3 "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r5 --author-models claude-opus-5-5 --round 1 --json) \

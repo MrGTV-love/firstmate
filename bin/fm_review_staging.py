@@ -7,6 +7,8 @@ import hashlib, json, os, re, shutil, signal, subprocess, sys, tarfile, tempfile
 from pathlib import Path
 
 BIN = Path(__file__).resolve().parent
+if str(BIN) not in sys.path:
+    sys.path.insert(0, str(BIN))
 REPO = BIN.parent
 SKILL = "assess-done-and-grade"
 RUBRIC = REPO / "docs" / "review-rubric.md"
@@ -453,8 +455,8 @@ def collect_task_evidence(review_dir, home, task):
                         collected[rel] = data
                 except OSError:
                     continue
-    return collected
-
+    from fm_evidence_manifest import collect_state_evidence
+    return collect_state_evidence(home, task, collected)
 
 def skill_files_for(skill_root):
     return {

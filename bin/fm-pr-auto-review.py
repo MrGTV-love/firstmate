@@ -154,6 +154,8 @@ BIN = Path(__file__).resolve().parent
 if str(BIN) not in sys.path:
     sys.path.insert(0, str(BIN))
 import fm_review_policy as review_policy
+import fm_gate_rounds as gate_rounds
+import fm_evidence_manifest as evidence_manifest
 RULE_PREFIX = "Isolated independent quality review"
 PR_URL = re.compile(r"https://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)/pull/([1-9][0-9]*)")
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -695,12 +697,14 @@ def collect(home, task, url, sha, base, side, meta):
 
     def burn(att, model_id, text, reason, key=None, wake=None):
         att.update(state="failed", reason=reason)
-        emit(home, task, side, sha, key or f"failed:{model_id}", text, wake)
+        emit(home, task, side, sha, key or f"failed:{model_id}", text, None if head.get("is_tiebreak") else wake)
 
     def stand_failed(att, actual, report, why=""):
         att["state"] = "returned" if why else "recorded"
-        head["outcome"] = {"kind": "fail", "detail": report}
-        phase(side, sha, "fail", f"report {report}")
+        is_tb = bool(head.get("is_tiebreak"))
+        gate_rounds.record_post_code_served(home.state, task, [m.strip() for m in actual.split(",") if m.strip()])
+        head["outcome"] = {"kind": "quarantined:round-cap" if is_tb else "fail", "detail": report}
+        phase(side, sha, "quarantined:round-cap" if is_tb else "fail", f"report {report}")
         ran = f"; the runner exited {att['exited']}" if att.get("exited") else ""
         dod_id = (meta or {}).get("dod_id", "").strip()
         if report:
@@ -762,6 +766,10 @@ def collect(home, task, url, sha, base, side, meta):
                         os.replace(str(tmp_fx), str(fx_dest))
                 except OSError as exc:
                     why = f"{why}; regression fixture capture failed: {exc}" if why else f"regression fixture capture failed: {exc}"
+        if is_tb:
+            gate_rounds.write_quarantined_meta(home.state, task, "post-code", f"tie-break FAIL at {sha[:12]}: {report}")
+            emit(home, task, side, sha, "quarantined:round-cap", f"quarantined:round-cap at {sha[:12]} read by {actual}, report {report}{ran}")
+            return
         emit(home, task, side, sha, "fail", f"fail: {sha[:12]} read by {actual}, report {report}" + (f" (not recorded: {why})" if why else "") + ran,
              f"FAIL at {sha[:12]} read by {actual}; findings are in {report}{ran}")
 
@@ -815,7 +823,7 @@ def collect(home, task, url, sha, base, side, meta):
             head["outcome"] = {"kind": "incomplete", "detail": report}
             phase(side, sha, "held", f"review INCOMPLETE, report {report}")
             emit(home, task, side, sha, "incomplete", f"held: review INCOMPLETE at {sha[:12]} by {named}, report {report}",
-                 f"INCOMPLETE read of {sha[:12]} by {named}; missing evidence or decision is in {report}")
+                 None if head.get("is_tiebreak") else f"INCOMPLETE read of {sha[:12]} by {named}; missing evidence or decision is in {report}")
             continue
         if len(facts) < 3:
             if verdict == "FAIL":
@@ -1002,6 +1010,12 @@ def collect(home, task, url, sha, base, side, meta):
             att["planned"] = planned
         planned_note = f"; Planned, evidence still owed: {', '.join(planned)}" if planned else ""
         emit(home, task, side, sha, f"recorded:{named}", f"verdict recorded: PASS for {sha[:12]} by {named}, report {report}{planned_note}")
+    if head.get("is_tiebreak") and not outstanding and not any(a.get("state") == "recorded" and a.get("verdict") == "PASS" for a in head["attempts"].values()) and (head.get("outcome") or {}).get("kind") != "quarantined:round-cap":
+        reason_q = f"alternate-family tie-break did not PASS at {sha[:12]}"
+        head["outcome"] = {"kind": "quarantined:round-cap", "detail": reason_q}
+        phase(side, sha, "quarantined:round-cap", reason_q)
+        gate_rounds.write_quarantined_meta(home.state, task, "post-code", reason_q)
+        emit(home, task, side, sha, "quarantined:round-cap", f"quarantined:round-cap: {reason_q}")
     side.save()
     return outstanding
 
@@ -1381,6 +1395,7 @@ def closure_pack_section(worktree, sha, review_dir, prior_fail):
         f"- Raise a new blocking finding only if it is material and introduced by the fix diff (`{prev_head[:12]}..{sha[:12]}`, written to `closure-diff.patch` when available).",
         "- Do not re-audit unchanged code for fresh nits, wording, style, or PR-body prose.",
         f"- Return `VERDICT: PASS head={sha}` when every prior blocking finding is `MET` and the fix diff introduces no new material defect.",
+        *gate_rounds.build_closure_scope_lines(report_text, f"head {prev_head[:12]}"),
         "",
         f"## Fix diff summary ({prev_head[:12]}..{sha[:12]})",
         "```",
@@ -1896,7 +1911,7 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
             "The protected classes are destructive, irreversible, and security-sensitive changes.",
         ]) + "\n\n" + contract
     (review_dir / "pr.diff").write_text(diff.stdout, encoding="utf-8")
-    (review_dir / "contract.md").write_text(contract, encoding="utf-8")
+    (review_dir / "contract.md").write_text(evidence_manifest.normalize_contract_text(contract), encoding="utf-8")
     (review_dir / "ci-evidence.md").write_text(ci_text(sha, view), encoding="utf-8")
     (review_dir / "dod-items.txt").write_text(
         "".join(f"{item['tier']} {item['stage']} {ident}\n" for ident, item in dod_ids.items()), encoding="utf-8")
@@ -1905,6 +1920,7 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
         return "the head or base moved while the review pack was built"
     (review_dir / "target.md").write_text(target_text(url, sha, again), encoding="utf-8")
     copy_records(home, task, review_dir)
+    evidence_manifest.stage_cold_verifier_evidence(review_dir, home, task, sha)
     if prior_fail is None:
         record_dir = home.data / task
         scopes_now, s_err = read_meta_all_scopes(home, task)
@@ -1940,6 +1956,7 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
         head["attempts"][model_id]["verified_snapshot_sha256"] = snap_first["snapshot_sha256"]
         head["attempts"][model_id]["snapshot_nonce"] = snap_first["snapshot_nonce"]
     side.save()
+    gate_rounds.record_post_code_dispatch(home.state, task, sha, model_id, is_tiebreak=bool(head.get("is_tiebreak")))
     lock = open(run_dir / "lock", "a+")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "_read", str(run_dir), str(lock.fileno())],
@@ -2388,29 +2405,33 @@ def advance(home, task, url, meta, side):
                 emit(home, task, side, sha, "dod-carryover-unverified", f"held: {reason} at {sha[:12]}")
             side.save()
             return
-    redesign_check = load_redesign_module().check_redesign(
-        url=url,
-        sha=sha,
-        home_path=home.home,
-        state_dir=home.state,
-        task=task,
-        sidecar_data=side.data,
-        worktree=meta.get("worktree") or None,
-    )
-    if not redesign_check["ok"]:
-        short_heads = ",".join(h[:12] for h in redesign_check["failed_heads"])
-        reason = f"premise redesign required ({len(redesign_check['failed_heads'])} consecutive failed heads: {short_heads}): {redesign_check['reason']}"
-        phase(side, sha, "held", reason)
-        emit(home, task, side, sha, "premise-redesign-required",
-             f"held: {reason} at {sha[:12]}",
-             f"{url} refused automatic re-review at {sha[:12]}: {reason}; write {redesign_check['redesign_path']} (schema fm-premise-redesign.v1) or record an owner convergence ruling")
+    author_ms = [a["model"] for gl in (plan.get("groups") or {}).values() for a in gl if isinstance(a, dict) and a.get("model")]
+    rc_plan = gate_rounds.post_code_round_plan(home.state, task, home.config, author_ms, prior_fail)
+    if rc_plan["action"] == "quarantined":
+        head["outcome"] = {"kind": "quarantined:round-cap", "detail": rc_plan["reason"]}
+        phase(side, sha, "quarantined:round-cap", rc_plan["reason"])
+        emit(home, task, side, sha, f"quarantined:{sha[:12]}", f"quarantined:round-cap at {sha[:12]}: {rc_plan['reason']}")
+        side.save()
         return
-    if MAX_FAIL_ROUNDS > 0 and len(failed_heads) >= MAX_FAIL_ROUNDS:
-        # Information only: the closure-scoped read of this head proceeds, and nothing waits on Main.
-        short_heads = ",".join(h[:12] for h in failed_heads)
-        note = f"{len(failed_heads)} consecutive failed heads before {sha[:12]} ({short_heads})"
-        emit(home, task, side, sha, "review-loop-notice", f"note: {note}; the closure-scoped read continues",
-             f"{url}: {note}; for information only, the closure-scoped read of {sha[:12]} continues and nothing waits on Main")
+    if rc_plan["action"] == "protected":
+        redesign_check = load_redesign_module().check_redesign(
+            url=url, sha=sha, home_path=home.home, state_dir=home.state,
+            task=task, sidecar_data=side.data, worktree=meta.get("worktree") or None,
+        )
+        if not redesign_check["ok"]:
+            short_heads = ",".join(h[:12] for h in redesign_check["failed_heads"])
+            reason = f"premise redesign required ({len(redesign_check['failed_heads'])} consecutive failed heads: {short_heads}): {redesign_check['reason']}"
+            phase(side, sha, "held", reason)
+            emit(home, task, side, sha, "premise-redesign-required", f"held: {reason} at {sha[:12]}",
+                 f"{url} refused automatic re-review at {sha[:12]}: {reason}; write {redesign_check['redesign_path']} (schema fm-premise-redesign.v1) or record an owner convergence ruling")
+            return
+        if MAX_FAIL_ROUNDS > 0 and len(failed_heads) >= MAX_FAIL_ROUNDS:
+            short_heads = ",".join(h[:12] for h in failed_heads)
+            note = f"{len(failed_heads)} consecutive failed heads before {sha[:12]} ({short_heads})"
+            emit(home, task, side, sha, "review-loop-notice", f"note: {note}; the closure-scoped read continues",
+                 f"{url}: {note}; for information only, the closure-scoped read of {sha[:12]} continues and nothing waits on Main")
+    elif rc_plan["action"] == "tiebreak":
+        head["is_tiebreak"] = True
     runner, why = runner_path(home)
     if not runner:
         phase(side, sha, "held", f"review runner unavailable: {why}")
@@ -2421,10 +2442,22 @@ def advance(home, task, url, meta, side):
     again = [model_id for model_id, att in head["attempts"].items() if att["state"] == "reask"]
     if again:
         pick = (again[0], head["attempts"][again[0]]["covers"])
+    elif head.get("is_tiebreak") and rc_plan.get("model"):
+        tb_m = rc_plan["model"]
+        tb_cov = [g for g in plan["groups"] if gate_rounds.derive_family(tb_m) not in {a["family"] for a in plan["groups"][g] if a.get("family")}]
+        pick = (tb_m, tb_cov or sorted(plan["groups"])) if tb_m not in head["attempts"] else None
     else:
         prefer = [set().union(*(item["prefer_outside"][step] for item in plan["uncovered"])) for step in (0, 1)]
         pick = choose_reader(tiers, set(head["attempts"]), needs, prefer) if tiers else None
     if not pick:
+        if head.get("is_tiebreak"):
+            why_q = f"no eligible tie-break reader left at {sha[:12]}"
+            head["outcome"] = {"kind": "quarantined:round-cap", "detail": why_q}
+            phase(side, sha, "quarantined:round-cap", why_q)
+            gate_rounds.write_quarantined_meta(home.state, task, "post-code", why_q)
+            emit(home, task, side, sha, "quarantined:round-cap", f"quarantined:round-cap: {why_q}")
+            side.save()
+            return
         if tiers:
             # Only an exhaustion of the eligible models ends the head; a config read that fails is retried.
             why = f"no model left for {','.join(sorted(needs))} at {sha[:12]}"
@@ -2595,7 +2628,7 @@ def state_line(home, task):
         return "idle"
     name, detail = current["state"], current.get("detail", "")
     return {"reading": f"reading {detail}", "queued": f"queued {detail}", "merged": f"merged {detail}",
-            "fail": f"fail {detail}", "held": f"held: {detail}"}.get(name, f"waiting: {detail}")
+            "fail": f"fail {detail}", "held": f"held: {detail}", "quarantined:round-cap": f"quarantined:round-cap {detail}"}.get(name, f"waiting: {detail}")
 
 
 def events_text(home, task):
