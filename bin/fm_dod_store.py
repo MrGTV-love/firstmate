@@ -134,7 +134,21 @@ def _open_locked_jsonl(path: Path | None, exclusive: bool, create: bool, err_ope
 
 @contextlib.contextmanager
 def open_registry(registry_path: Path, write: bool):
-    with _open_locked_jsonl(registry_path, write, write, "REGISTRY_UNAVAILABLE", "REGISTRY_UNSAFE", 0o755) as fd: yield fd
+    with _open_locked_jsonl(registry_path, write, write, "REGISTRY_UNAVAILABLE", "REGISTRY_UNSAFE", 0o755) as fd:
+        if write and fd is not None: _set_aside_torn_tail(fd, registry_path)
+        yield fd
+
+
+def _set_aside_torn_tail(fd: int, registry_path: Path) -> None:
+    """Under Lock 2, move an unterminated last line (a writer died mid-append) into a 0444 `.torn-<sha256>` file beside the registry, then cut it off."""
+    if (size := os.fstat(fd).st_size) == 0 or os.pread(fd, 1, size - 1) == b"\n": return
+    read_all_rows(fd)  # every complete line must still validate (REGISTRY_CORRUPT) before the file is touched
+    with os.fdopen(os.dup(fd), "rb") as stream: stream.seek(0); data = stream.read()
+    keep = data.rfind(b"\n") + 1; fragment = data[keep:]
+    _atomic_link_0444(registry_path.parent / f"{registry_path.name}.torn-{hashlib.sha256(fragment).hexdigest()}", fragment, staging_path=None,
+                      exists_code="REGISTRY_UNAVAILABLE", exists_msg=f"torn-line file beside {registry_path} holds other bytes",
+                      staging_code="REGISTRY_UNAVAILABLE", io_code="REGISTRY_UNAVAILABLE", allow_identical=True)
+    os.ftruncate(fd, keep); os.fsync(fd)
 
 
 @contextlib.contextmanager
@@ -153,12 +167,13 @@ def _acquire_custody_locks(home_dir: Path | str | None, registry_path: Path, *, 
             finally: _LOCK_CTX.state = None
 
 
-def _read_jsonl_fd(fd, err_code: str, label: str, validator) -> list[dict]:
+def _read_jsonl_fd(fd, err_code: str, label: str, validator, skip_torn_tail: bool = False) -> list[dict]:
     if fd is None: return []
     rows = []
     with os.fdopen(os.dup(fd), "rb") as stream:
         stream.seek(0)
         for lineno, raw in enumerate(stream, start=1):
+            if skip_torn_tail and not raw.endswith(b"\n"): break  # only the last line can lack "\n": an uncommitted append
             if not raw.endswith(b"\n"): raise RegistryError(err_code, f"{label} line {lineno} is incomplete (missing newline)", 1)
             try: row = json.loads(raw.decode("utf-8")); validator(row, lineno)
             except (UnicodeError, ValueError, TypeError) as exc: raise RegistryError(err_code, f"{label} is invalid at line {lineno} ({exc}); preserve history before retrying", 1) from exc
@@ -168,7 +183,7 @@ def _read_jsonl_fd(fd, err_code: str, label: str, validator) -> list[dict]:
 
 def read_all_rows(fd) -> list[dict]:
     return _read_jsonl_fd(fd, "REGISTRY_CORRUPT", "dod-registry.jsonl",
-                          lambda r, ln: None if isinstance(r, dict) and r.get("schema_version") == SCHEMA_VERSION else (_ for _ in ()).throw(ValueError(f"unsupported schema_version at line {ln}")))
+                          lambda r, ln: None if isinstance(r, dict) and r.get("schema_version") == SCHEMA_VERSION else (_ for _ in ()).throw(ValueError(f"unsupported schema_version at line {ln}")), skip_torn_tail=True)
 
 
 def read_review_rows(fd, validator=None) -> list[dict]:
