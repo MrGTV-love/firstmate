@@ -61,6 +61,8 @@ fm-project-mode.test.sh
 fm-rovo-harness.test.sh
 fm-send-popup-settle.test.sh
 fm-send-settle.test.sh
+fm-size-ratchet-gates.test.sh
+fm-size-ratchet.test.sh
 fm-supervision-instructions.test.sh
 fm-task-delivery-dod.test.sh
 fm-task-delivery.test.sh
