@@ -2274,12 +2274,11 @@ test_auto_review_green_uncovered_pr_is_read_recorded_and_merged() {
 
 test_auto_review_makes_no_request_when_the_pr_is_not_ready() {
   local scenario case_dir sha
-  for scenario in draft red pending unreported conflicting unregistered local-only closed covered-by-captain-word stale-diff; do
+  for scenario in draft red unreported conflicting unregistered local-only closed covered-by-captain-word stale-diff; do
     case_dir=$(auto_case "none-$scenario")
     case $scenario in
       draft) jq '.isDraft = true' "$case_dir/github-view.json" > "$case_dir/v" && mv "$case_dir/v" "$case_dir/github-view.json" ;;
       red) jq '.mergeStateStatus = "UNSTABLE" | .statusCheckRollup[0].conclusion = "FAILURE"' "$case_dir/github-view.json" > "$case_dir/v" && mv "$case_dir/v" "$case_dir/github-view.json" ;;
-      pending) jq '.statusCheckRollup[0].status = "IN_PROGRESS"' "$case_dir/github-view.json" > "$case_dir/v" && mv "$case_dir/v" "$case_dir/github-view.json" ;;
       unreported) jq '.mergeStateStatus = "BLOCKED"' "$case_dir/github-view.json" > "$case_dir/v" && mv "$case_dir/v" "$case_dir/github-view.json" ;;
       conflicting) jq '.mergeable = "CONFLICTING" | .mergeStateStatus = "DIRTY"' "$case_dir/github-view.json" > "$case_dir/v" && mv "$case_dir/v" "$case_dir/github-view.json" ;;
       unregistered) grep -v '^pr=' "$case_dir/state/task-x1.meta" > "$case_dir/m" && mv "$case_dir/m" "$case_dir/state/task-x1.meta" ;;
@@ -2308,7 +2307,7 @@ test_auto_review_makes_no_request_when_the_pr_is_not_ready() {
     expect_code 0 "$(auto_reviews "$case_dir")" "none-$scenario: a review record was written"
     auto_dump "$case_dir" "G1/G4 no request: $scenario"
   done
-  pass "a draft, red, pending, unreported, conflicting, unregistered, local-only, closed or captain-worded PR, or one whose fetched diff is another head's, gets no read and no merge"
+  pass "a draft, red, unreported, conflicting, unregistered, local-only, closed or captain-worded PR, or one whose fetched diff is another head's, gets no read and no merge"
 }
 
 # The unset opt-out, the opted-in tracked runner and `off` are tests/fm-review-runner.test.sh's.
@@ -3130,6 +3129,74 @@ test_auto_review_judges_each_check_before_spending_a_read() {
   pass "a red or cancelled check, a failed status context and an unreported required check stop a read; a green, re-run or reported head is read"
 }
 
+test_auto_review_runs_stage2_in_parallel_with_pending_ci_and_merges_only_when_green() {
+  local case_dir head
+  # Pending CI with mergeStateStatus BLOCKED launches read-only cross-family review immediately,
+  # holds merge until CI turns green, and then merges without re-running the review.
+  case_dir=$(auto_case parallel-pending-ci)
+  head=$(auto_sha "$case_dir" h1)
+  write_github_rollup_json "$case_dir" "$head" "$(check_run 'PR Gate' IN_PROGRESS -)"
+  jq -c '.mergeStateStatus = "BLOCKED"' "$case_dir/github-view.json" > "$case_dir/view.tmp" && mv "$case_dir/view.tmp" "$case_dir/github-view.json"
+  auto_step "$case_dir"
+  auto_wait "$case_dir"
+  expect_code 1 "$(auto_calls "$case_dir")" "parallel-pending-ci: review must launch while CI is pending"
+  auto_step "$case_dir"
+  expect_code 1 "$(auto_reviews "$case_dir")" "parallel-pending-ci: finished PASS must be recorded while CI is pending"
+  expect_code 0 "$(auto_merges "$case_dir")" "parallel-pending-ci: merge must wait while CI is still pending"
+  case $(auto_state "$case_dir") in "waiting: "*) ;; *) fail "parallel-pending-ci: expected waiting state before CI turns green, got: $(auto_state "$case_dir")" ;; esac
+  # Once CI turns green, the next pass merges using the recorded PASS without a second review.
+  write_github_rollup_json "$case_dir" "$head" "$(check_run 'PR Gate' COMPLETED SUCCESS)"
+  auto_step "$case_dir"
+  expect_code 1 "$(auto_calls "$case_dir")" "parallel-pending-ci: must not spend a second read after CI turns green"
+  expect_code 1 "$(auto_merges "$case_dir")" "parallel-pending-ci: must merge once CI is green and PASS is recorded"
+  # Pending + failing check together must still wait and not spend a read.
+  case_dir=$(auto_case parallel-pending-plus-red)
+  head=$(auto_sha "$case_dir" h1)
+  write_github_rollup_json "$case_dir" "$head" "$(check_run 'PR Gate' IN_PROGRESS -)" "$(check_run lint COMPLETED FAILURE)"
+  jq -c '.mergeStateStatus = "BLOCKED"' "$case_dir/github-view.json" > "$case_dir/view.tmp" && mv "$case_dir/view.tmp" "$case_dir/github-view.json"
+  auto_step "$case_dir"
+  expect_code 0 "$(auto_calls "$case_dir")" "parallel-pending-plus-red: a failing check alongside a pending check must not launch a review"
+  expect_code 0 "$(auto_merges "$case_dir")" "parallel-pending-plus-red: must not merge"
+  # Same-name completed FAILURE + IN_PROGRESS rerun must stay failed and block review launch.
+  case_dir=$(auto_case parallel-same-name-fail-and-pending)
+  head=$(auto_sha "$case_dir" h1)
+  write_github_rollup_json "$case_dir" "$head" \
+    "$(check_run 'PR Gate' COMPLETED FAILURE 2026-11-16T00:00:01Z)" \
+    "$(check_run 'PR Gate' IN_PROGRESS - 2026-11-16T00:00:02Z)"
+  jq -c '.mergeStateStatus = "BLOCKED"' "$case_dir/github-view.json" > "$case_dir/view.tmp" && mv "$case_dir/view.tmp" "$case_dir/github-view.json"
+  auto_step "$case_dir"
+  expect_code 0 "$(auto_calls "$case_dir")" "parallel-same-name-fail-and-pending: unsuperseded same-name failure must not launch a review"
+  expect_code 0 "$(auto_merges "$case_dir")" "parallel-same-name-fail-and-pending: must not merge"
+  # INCOMPLETE returned while CI was pending must wait for green CI and re-read once rather than stranding the head.
+  case_dir=$(auto_case parallel-incomplete-pending-ci)
+  head=$(auto_sha "$case_dir" h1)
+  auto_mode "$case_dir" "$AUTO_SONNET" incomplete
+  write_github_rollup_json "$case_dir" "$head" "$(check_run 'PR Gate' IN_PROGRESS -)"
+  jq -c '.mergeStateStatus = "BLOCKED"' "$case_dir/github-view.json" > "$case_dir/view.tmp" && mv "$case_dir/view.tmp" "$case_dir/github-view.json"
+  auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
+  expect_code 1 "$(auto_calls "$case_dir")" "parallel-incomplete-pending-ci: first read launched while CI pending"
+  expect_code 0 "$(auto_merges "$case_dir")" "parallel-incomplete-pending-ci: must not merge on INCOMPLETE"
+  # A repeat pass while CI is still pending must wait without launching another read.
+  auto_step "$case_dir"
+  expect_code 1 "$(auto_calls "$case_dir")" "parallel-incomplete-pending-ci: must wait for green CI before re-reading"
+  # If a transient pack error interrupts the first green-CI retry, waiting-ci stays durable and the next pass still uses -ci-green.
+  auto_mode "$case_dir" "$AUTO_SONNET" pass
+  write_github_rollup_json "$case_dir" "$head" "$(check_run 'PR Gate' COMPLETED SUCCESS)"
+  mv "$case_dir/data/task-x1/brief.md" "$case_dir/data/task-x1/brief.md.bak"
+  auto_step "$case_dir"
+  expect_code 1 "$(auto_calls "$case_dir")" "parallel-incomplete-pending-ci: transient pack error must not launch or lose waiting-ci"
+  mv "$case_dir/data/task-x1/brief.md.bak" "$case_dir/data/task-x1/brief.md"
+  auto_step "$case_dir"
+  # Polling immediately while the retry is in flight must not read the stale first INCOMPLETE result.json.
+  auto_step "$case_dir"
+  auto_wait "$case_dir"; auto_step "$case_dir"
+  [ -d "$case_dir/state/.pr-auto-review/task-x1.d/${head:0:12}-claude-sonnet-5-5_1m_-ci-green.run" ] \
+    || fail "parallel-incomplete-pending-ci: green-CI retry must use an isolated -ci-green.run directory after transient error"
+  expect_code 2 "$(auto_calls "$case_dir")" "parallel-incomplete-pending-ci: must re-read once CI turns green"
+  expect_code 1 "$(auto_merges "$case_dir")" "parallel-incomplete-pending-ci: must merge after green-CI re-read PASS"
+  pass "Stage 2 review launches in parallel with pending CI, retries pending-CI INCOMPLETE once green, and blocks on failing checks"
+}
+
 test_auto_review_treats_a_failed_runner_exit_as_a_failed_read() {
   local case_dir
   # F4, fail case: a runner that exits nonzero after writing a PASS report is a failed read; the next model is asked.
@@ -3639,6 +3706,7 @@ test_auto_review_reaches_the_merge_gate_on_a_recorded_routine_pass
 test_auto_review_incomplete_review_pack_is_held_and_never_dispatched
 test_auto_review_reads_the_definition_of_done_as_fm_dod_lib_does
 test_auto_review_judges_each_check_before_spending_a_read
+test_auto_review_runs_stage2_in_parallel_with_pending_ci_and_merges_only_when_green
 test_auto_review_treats_a_failed_runner_exit_as_a_failed_read
 test_auto_review_retries_a_wake_that_failed_to_append
 test_auto_review_three_prs_through_the_housekeeping_pass

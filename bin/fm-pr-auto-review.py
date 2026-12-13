@@ -25,11 +25,10 @@ A pass for a kind=ship task in mode no-mistakes or direct-PR that records a GitH
      only when the reads still owed did not shrink. A read of an
      older head never stops the live head from being read; once it ends it is marked returned and is
      never recorded, planned or reported;
-  3. stops unless the PR is open, not a draft, mergeable and reported CLEAN or HAS_HOOKS by the forge,
-     every check is green as bin/fm-pr-merge.sh judges one (each check run and each status context on its
-     own, never the aggregate state alone) and every check the base branch requires has reported. This is
-     a fail-closed prefilter for spending a read, never the merge gate: bin/fm-pr-merge.sh re-reads every
-     condition live and stays the only authority;
+  3. allows Stage 2 read-only review launch while CI checks are pending (when open, non-draft, mergeable,
+     and no check has failed) while requiring full green CI (every check run/status green and required
+     checks reported) before any merge call; an INCOMPLETE review launched on pending CI waits for green
+     CI and re-reads once instead of stranding the head. bin/fm-pr-merge.sh re-reads every condition live;
   4. asks `fm-review-record.py verify --json`. A qualifying independent-review PASS, including one verify
      carried from an earlier head across a clean base update (its carried_from field), goes to
      bin/fm-pr-merge.sh <task> <url> with no other argument, never an override, waiver or captain word,
@@ -158,6 +157,7 @@ RULE_PREFIX = "Isolated independent quality review"
 PR_URL = re.compile(r"https://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)/pull/([1-9][0-9]*)")
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 GREEN_STATES = ("CLEAN", "HAS_HOOKS")
+PARALLEL_REVIEW_STATES = ("CLEAN", "HAS_HOOKS", "BLOCKED", "UNSTABLE")
 CLASSES = ("destructive", "irreversible", "security-sensitive")
 FACTS = review_policy.FACTS
 GRADES = review_policy.GRADES
@@ -406,7 +406,8 @@ def checks_not_green(rollup):
         reds = [run_ for run_ in group if not run_["ok"]]
         greens = [run_["at"] for run_ in group if run_["ok"] and run_["at"]]
         if reds and (not greens or any(not r["completed"] or r["at"] is None for r in reds) or max(r["at"] for r in reds) >= max(greens)):
-            problems.append(("pending" if any(not r["completed"] for r in reds) else "failed", reds[0]["name"]))
+            has_fail = any(r["completed"] and (not greens or r["at"] is None or r["at"] >= max(greens)) for r in reds)
+            problems.append(("failed" if has_fail else "pending", reds[0]["name"]))
     return problems
 
 
@@ -485,6 +486,29 @@ def ready_reason(url, view):
     for context in sorted(required - reported):
         return f"required check {context} has not reported"
     return None
+
+
+def review_ready_reason(url, view):
+    """None when the PR can launch Stage 2 read-only review (pending CI allowed; failing checks or unmergeable state wait)."""
+    if str(view.get("state", "")).upper() != "OPEN":
+        return "pull request is not open"
+    if view.get("isDraft") is not False:
+        return "pull request is a draft"
+    if view.get("mergeable") != "MERGEABLE":
+        return f"pull request is {view.get('mergeable') or 'not mergeable'}"
+    merge_state = view.get("mergeStateStatus")
+    if merge_state not in PARALLEL_REVIEW_STATES:
+        return f"forge merge state is {merge_state or 'unreadable'}, not green"
+    rollup = view.get("statusCheckRollup")
+    problems = checks_not_green(rollup) if isinstance(rollup, list) else None
+    if problems is None:
+        return "check rollup unreadable"
+    for state, name in problems:
+        if state != "pending":
+            return f"check {name} is not green"
+    if any(state == "pending" for state, _ in problems):
+        return None
+    return ready_reason(url, view)
 
 
 def runner_path(home):
@@ -811,6 +835,12 @@ def collect(home, task, url, sha, base, side, meta):
             continue
         att.update(report=report, verdict=verdict, actual_models=served, exited=exited)
         if verdict == "INCOMPLETE":
+            if att.get("ci_pending"):
+                att["state"] = "waiting-ci"
+                phase(side, sha, "waiting", f"review INCOMPLETE while CI was pending; waiting for green CI at {sha[:12]}")
+                emit(home, task, side, sha, "incomplete-pending-ci",
+                     f"waiting: review INCOMPLETE while CI was pending at {sha[:12]} by {named}; will re-read once CI is green")
+                continue
             att["state"] = "returned"
             head["outcome"] = {"kind": "incomplete", "detail": report}
             phase(side, sha, "held", f"review INCOMPLETE, report {report}")
@@ -1851,7 +1881,7 @@ def _commit_snapshot_pass_review(home, task, url, sha, base, worktree, snap_info
         return True, "", ""
 
 
-def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, covers, prior_fail=None, reask=""):
+def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, covers, prior_fail=None, reask="", ci_retry=False):
     worktree, number = meta.get("worktree", ""), PR_URL.fullmatch(url).group(3)
     if not os.path.isabs(worktree):
         return "diff unavailable: the task records no absolute worktree"
@@ -1873,7 +1903,8 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
     contract_base = contract
     runner, _ = runner_path(home)
     # A repeat read gets its own pack, so the first read's report and result stay as they were.
-    review_dir = home.root / f"{task}.d" / (f"{sha[:12]}-{slug(model_id)}" + ("-again" if reask else ""))
+    suffix = "-again" if reask else ("-ci-green" if ci_retry else "")
+    review_dir = home.root / f"{task}.d" / f"{sha[:12]}-{slug(model_id)}{suffix}"
     review_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     pulled = f"refs/fm-review/pull/{number}/head"
     run(["git", "-C", worktree, "update-ref", "-d", pulled])
@@ -1897,12 +1928,14 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
         ]) + "\n\n" + contract
     (review_dir / "pr.diff").write_text(diff.stdout, encoding="utf-8")
     (review_dir / "contract.md").write_text(contract, encoding="utf-8")
-    (review_dir / "ci-evidence.md").write_text(ci_text(sha, view), encoding="utf-8")
     (review_dir / "dod-items.txt").write_text(
         "".join(f"{item['tier']} {item['stage']} {ident}\n" for ident, item in dod_ids.items()), encoding="utf-8")
     again = gh_view(url)
     if not again or again["headRefOid"] != sha or again.get("baseRefOid") != base:
         return "the head or base moved while the review pack was built"
+    if again_reason := review_ready_reason(url, again):
+        return again_reason
+    (review_dir / "ci-evidence.md").write_text(ci_text(sha, again), encoding="utf-8")
     (review_dir / "target.md").write_text(target_text(url, sha, again), encoding="utf-8")
     copy_records(home, task, review_dir)
     if prior_fail is None:
@@ -1935,7 +1968,7 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
     write_atomic(run_dir / "request.json", json.dumps(request, indent=1) + "\n")
     head = side.head(sha)
     head["attempts"][model_id] = {"state": "requested", "at": request["at"], "dir": str(review_dir), "covers": covers,
-                                  "dod": dod_ids}
+                                  "dod": dod_ids, "ci_pending": bool(ready_reason(url, again))}
     if snap_first and snap_first.get("in_scope"):
         head["attempts"][model_id]["verified_snapshot_sha256"] = snap_first["snapshot_sha256"]
         head["attempts"][model_id]["snapshot_nonce"] = snap_first["snapshot_nonce"]
@@ -2274,7 +2307,7 @@ def advance(home, task, url, meta, side):
     ensure_objects(meta, sha, base)
     if collect(home, task, url, sha, base, side, meta) or head.get("outcome"):
         return
-    reason = ready_reason(url, view)
+    reason = review_ready_reason(url, view)
     if reason:
         phase(side, sha, "waiting", reason)
         side.save()
@@ -2289,7 +2322,8 @@ def advance(home, task, url, meta, side):
         )
         return
     if is_repair_lane(meta, view):
-        merge_repair_lane(home, task, url, sha, side, meta)
+        merge_repair_lane(home, task, url, sha, side, meta, view=view)
+        side.save()
         return
     rv_err = _ensure_rv_clean_for_head(home, task, sha)
     if rv_err:
@@ -2325,7 +2359,8 @@ def advance(home, task, url, meta, side):
             return
         # A PASS verify carried from an earlier head answers the protected-class question for this one:
         # verify proved this head adds no change that read did not see.
-        merge(home, task, url, sha, side, meta, outcome.get("carried_from") or sha)
+        merge(home, task, url, sha, side, meta, outcome.get("carried_from") or sha, view=view)
+        side.save()
         return
     standing = latest_review(home, url)
     if standing and standing.get("head") == sha and standing.get("verdict") == "FAIL":
@@ -2381,7 +2416,7 @@ def advance(home, task, url, meta, side):
         if carry_res == "carried":
             outcome = verify(home, task, url, sha, base)
             if outcome.get("ok") is True and outcome.get("basis") == "independent-review":
-                merge(home, task, url, sha, side, meta, outcome.get("carried_from") or sha)
+                merge(home, task, url, sha, side, meta, outcome.get("carried_from") or sha, view=view)
             else:
                 reason = "dod-registry carryover failed post-record verify"
                 phase(side, sha, "held", reason)
@@ -2417,10 +2452,19 @@ def advance(home, task, url, meta, side):
         emit(home, task, side, sha, "runner-unavailable", f"review runner unavailable: {why}",
              f"review runner unavailable: {why}; set FM_REVIEW_RUNNER or config/review-runner")
         return
+    waiting_ci = [m for m, att in head["attempts"].items() if att.get("state") == "waiting-ci"]
+    if waiting_ci:
+        ci_reason = ready_reason(url, view)
+        if ci_reason:
+            phase(side, sha, "waiting", ci_reason)
+            side.save()
+            return
     tiers, why = candidate_models(home)
     again = [model_id for model_id, att in head["attempts"].items() if att["state"] == "reask"]
     if again:
         pick = (again[0], head["attempts"][again[0]]["covers"])
+    elif waiting_ci:
+        pick = (waiting_ci[0], head["attempts"][waiting_ci[0]]["covers"])
     else:
         prefer = [set().union(*(item["prefer_outside"][step] for item in plan["uncovered"])) for step in (0, 1)]
         pick = choose_reader(tiers, set(head["attempts"]), needs, prefer) if tiers else None
@@ -2434,7 +2478,7 @@ def advance(home, task, url, meta, side):
         return
     reask = head["attempts"][pick[0]]["reason"] if again else ""
     problem = request_read(home, task, url, sha, base, side, meta, view, plan, pick[0], pick[1], prior_fail=prior_fail,
-                           reask=reask)
+                           reask=reask, ci_retry=(not again and pick[0] in waiting_ci))
     if again and not problem:
         head["attempts"][pick[0]]["reasked"] = True
     if problem:
@@ -2444,8 +2488,11 @@ def advance(home, task, url, meta, side):
     side.save()
 
 
-def merge_repair_lane(home, task, url, sha, side, meta):
+def merge_repair_lane(home, task, url, sha, side, meta, view=None):
     """Merge a gate-removal repair-lane PR directly once exact-head CI is green, with no review loop."""
+    if view is not None and (merge_reason := ready_reason(url, view)):
+        phase(side, sha, "waiting", merge_reason)
+        return
     head = side.head(sha)
     if head.get("merge_next", 0) > time.time():
         phase(side, sha, "waiting", "repair-lane merge retry backoff")
@@ -2522,7 +2569,10 @@ def carried_note(carry):
     return f" on the PASS carried from {carry[:12]}" if carry else ""
 
 
-def merge(home, task, url, sha, side, meta, read_sha):
+def merge(home, task, url, sha, side, meta, read_sha, view=None):
+    if view is not None and (merge_reason := ready_reason(url, view)):
+        phase(side, sha, "waiting", merge_reason)
+        return
     head = side.head(sha)
     rv_dir = home.state / f"{task}.readiness-verified"
     if (rv_dir / f"{sha}.json").exists() or (rv_dir / f"{read_sha}.json").exists() or rv_dir.exists():
