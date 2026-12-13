@@ -2631,7 +2631,7 @@ families_for_changed_path() {
       # The pool-copy prune after a merge, proven against a fake pool.
       printf '%s\n' "__script__:fm-merge-prune.test.sh"
       ;;
-    bin/fm_core/*|bin/fm_workspace_custody_hygiene.py|bin/fm_workspace_custody_treehouse.py)
+    bin/fm_core/*|bin/fm_workspace_custody_hygiene.py|bin/fm_workspace_custody_treehouse.py|bin/fm_workspace_custody_hygiene_cli.py)
       printf '%s\n' "__script__:fm-workspace-custody-unified.test.sh"
       printf '%s\n' "__script__:fm-workspace-custody.test.sh"
       printf '%s\n' "__script__:fm-merge-prune.test.sh"
