@@ -740,12 +740,19 @@ d1_dir = tmp_root / "d1-bin"
 d1_dir.mkdir(parents=True, exist_ok=True)
 shutil.copy2(root_dir / "bin" / "fm-correct-lint.py", d1_dir / "fm-correct-lint.py")
 shutil.copy2(root_dir / "bin" / "fm_correct_merge_lint.py", d1_dir / "fm_correct_merge_lint.py")
-d1_src = (d1_dir / "fm-correct-lint.py").read_text(encoding="utf-8")
-d1_target = "    findings.extend(check_pr_gate_no_full_runner_var(root))"
-assert d1_target in d1_src
-(d1_dir / "fm-correct-lint.py").write_text(d1_src.replace(d1_target, "    pass", 1), encoding="utf-8")
+d1_driver = d1_dir / "d1-driver.py"
+d1_driver.write_text(
+    "import importlib.util, pathlib, sys\n"
+    "p = pathlib.Path(__file__).with_name('fm-correct-lint.py')\n"
+    "sp = importlib.util.spec_from_file_location('d1_lint', p)\n"
+    "m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)\n"
+    "m.check_pr_gate_no_full_runner_var = lambda _root: []\n"
+    "raise SystemExit(m.main())\n",
+    encoding="utf-8",
+)
 wf_yml.write_text(pr778_wf, encoding="utf-8")
-assert run_cli(repo, lint_bin=d1_dir / "fm-correct-lint.py")[0] == 0
+assert run_cli(repo, lint_bin=d1_dir / "fm-correct-lint.py")[0] == 1
+assert run_cli(repo, lint_bin=d1_driver)[0] == 0
 
 diamond_bad = "\n".join(["m0: &m0 ['${{ vars.FM_LINUX_FULL_RUNNER }}']"] + [f"m{i}: &m{i} [*m{i-1}, *m{i-1}]" for i in range(1, 36)]) + "\n"
 r2_cases = [
@@ -756,6 +763,7 @@ r2_cases = [
     ("literal-block", "jobs:\n  a:\n    steps:\n      - run: |\n          echo one\n          echo FM_LINUX_FULL_RUNNER\n", ":4:"),
     ("folded-block", "jobs:\n  a:\n    steps:\n      - run: >\n          echo one\n          FM_LINUX_FULL_RUNNER\n", ":4:"),
     ("anchored-job", ".tmpl: &bad_job\n  runs-on: ${{ vars.FM_LINUX_FULL_RUNNER }}\njobs:\n  a: *bad_job\n", ":2:"),
+    ("anchored-scalar", ".runner: &bad_runner ${{ vars.FM_LINUX_FULL_RUNNER }}\njobs:\n  a:\n    runs-on: *bad_runner\n", ":1:"),
     ("diamond-35-bad", diamond_bad, ":1:"),
     ("multidoc-2", "name: clean\n---\nname: ${{ vars.FM_LINUX_FULL_RUNNER }}\n", ":3:"),
 ]
@@ -914,9 +922,16 @@ with mock.patch("os.close", side_effect=overwrite_bad_on_wf_close):
     findings = mod.check_pr_gate_no_full_runner_var(repo)
 assert swapped2["done"] and findings == [], findings
 
-# R3 PATH-shimmed ruby faults (missing, exit-1, invalid-JSON, hanging non-exec sleep-30 subshell) + real kernel ESRCH race
+# R3 PATH-shimmed ruby faults (missing via PATH directory without ruby, exit-1, invalid-JSON, hanging non-exec sleep-30 subshell) + real kernel ESRCH race
 wf_yml.write_text(clean_wf, encoding="utf-8")
 wf_yaml.write_text(clean_wf, encoding="utf-8")
+no_ruby_dir = tmp_root / "no-ruby-path"
+no_ruby_dir.mkdir(parents=True, exist_ok=True)
+git_exe = shutil.which("git")
+if git_exe:
+    (no_ruby_dir / "git").symlink_to(git_exe)
+rc, out = run_cli(repo, env=dict(os.environ, PATH=str(no_ruby_dir)))
+assert rc == 1 and "ruby executable not found" in out and "pr-gate.yml:" in out and "pr-gate.yaml:" in out, f"missing-ruby PATH: {rc} {out}"
 with mock.patch("shutil.which", return_value=None):
     findings = mod.check_pr_gate_no_full_runner_var(repo)
 assert len(findings) == 2 and all("ruby executable not found" in x for x in findings), findings
