@@ -170,7 +170,7 @@ const initialPaths = resolveFirstmateEffectivePaths(
 const fmHome = initialPaths.effectiveHome;
 const state = initialPaths.effectiveState;
 const config = initialPaths.effectiveConfig;
-const latestSessionId = process.env.PI_SESSION_ID || "";
+let latestSessionId = process.env.PI_SESSION_ID || "";
 const armScript = `${fmRoot}/bin/fm-watch-arm.sh`;
 const marker = `${state}/.pi-watch-extension-loaded`;
 const handoffDir = `${state}/extensions/pi-primary-watch`;
@@ -743,13 +743,29 @@ export default function (pi: ExtensionAPI) {
     successorTimer = timer;
   }
 
-  async function armFromSession(): Promise<ArmResult> {
+  function captureContextSessionId(ctx?: unknown): void {
+    const sid = (ctx as { sessionManager?: { getSessionId?: () => unknown } } | undefined)?.sessionManager?.getSessionId?.();
+    if (typeof sid === "string" && sid.trim()) latestSessionId = sid.trim();
+  }
+
+  function retireIfNonSupervisor(ctx?: unknown): boolean {
+    captureContextSessionId(ctx);
+    const resolved = resolveFirstmatePosture(fmRoot, fmHome, state, latestSessionId);
+    if (resolved.posture === "supervisor") return false;
+    clearSuccessorTimer();
+    const child = liveArmChild(generation);
+    if (child) void retireArm(child);
+    return true;
+  }
+
+  async function armFromSession(ctx?: unknown): Promise<ArmResult> {
+    captureContextSessionId(ctx);
     const resolved = resolveFirstmatePosture(fmRoot, fmHome, state, latestSessionId);
     if (resolved.posture !== "supervisor") {
       clearSuccessorTimer();
       const child = liveArmChild(generation);
       if (child) await retireArm(child);
-      return { ok: true, message: `watcher: stood down (posture=${resolved.posture}; no supervision)` };
+      return { ok: false, message: `watcher: stood down (posture=${resolved.posture}; no supervision)` };
     }
     if (!instance.isCurrent()) {
       lifecycle("arm-refused", { reason: "superseded-instance", current: instance.current()?.id });
@@ -1379,22 +1395,32 @@ export default function (pi: ExtensionAPI) {
     return result;
   }
 
-  pi.on?.("before_agent_start", (event) => {
+  pi.on?.("before_agent_start", (event, ctx) => {
+    if (retireIfNonSupervisor(ctx)) return;
     if (!instance.isCurrent()) return;
     if (!("prompt" in event) || typeof event.prompt !== "string") return;
     consumeWake(generation, event.prompt);
   });
-  pi.on?.("message_start", (event) => {
+  pi.on?.("message_start", (event, ctx) => {
+    if (retireIfNonSupervisor(ctx)) return;
     if (!instance.isCurrent()) return;
     if (event.message.role !== "user") return;
     consumeWake(generation, userMessageText(event.message.content));
   });
+  pi.on?.("turn_end", (_event, ctx) => {
+    retireIfNonSupervisor(ctx);
+  });
+  pi.on?.("agent_end", (_event, ctx) => {
+    retireIfNonSupervisor(ctx);
+  });
 
-  pi.on?.("session_start", async () => {
+  pi.on?.("session_start", async (_event, ctx) => {
+    captureContextSessionId(ctx);
     if (!instance.isCurrent()) {
       lifecycle("session_start-ignored", { reason: "superseded-instance" });
       return;
     }
+    if (retireIfNonSupervisor(ctx)) return;
     if (!isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) return;
     lifecycle("session_start", { generation: generation.id, stopping: generation.stopping });
     await generationStopped;
@@ -1472,8 +1498,8 @@ export default function (pi: ExtensionAPI) {
       refreshWatchToolShell(state, theme, context);
       return new Container();
     },
-    execute: async () => {
-      const result = await armFromSession();
+    execute: async (_toolCallId, _params, _signal, _onUpdate, ctx) => {
+      const result = await armFromSession(ctx);
       return {
         content: [{ type: "text", text: result.message }],
         details: result,

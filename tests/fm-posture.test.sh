@@ -63,26 +63,47 @@ test_home_level_policy_lifecycle_and_header() {
   assert_contains "$out" '"posture":"repair-slot"' "json reports repair-slot"
   assert_contains "$out" '"source":"root-config"' "json reports root-config source"
 
-  # 3-line header in repair-slot mode.
+  local home_canon expected_repair_hdr expected_dev_hdr
+  home_canon=$(cd -P "$home" && pwd -P)
+  expected_repair_hdr=$(printf '%s\n%s\n%s' \
+    "FIRSTMATE POSTURE: repair-slot (home=$home_canon, source=root-config)" \
+    "Role: Direct engineering session - NO Firstmate fleet supervision. Do NOT acquire fleet locks, drain wakes, arm watchers, or address the user as captain." \
+    "Writes: Main-checkout tracked files are read-only; make code edits in an isolated worktree off origin/main (data/, state/, config/ stay writable). Switch session: bin/fm-posture.sh session <direct-dev|supervisor|clear>.")
+  expected_dev_hdr=$(printf '%s\n%s\n%s' \
+    "FIRSTMATE POSTURE: direct-dev (home=$home_canon, source=root-config)" \
+    "Role: Direct engineering session - NO Firstmate fleet supervision. Do NOT acquire fleet locks, drain wakes, arm watchers, or address the user as captain." \
+    "Writes: Writing and committing directly in this checkout are permitted. Switch session: bin/fm-posture.sh session <repair-slot|supervisor|clear>.")
+
+  # Exact 3-line header in repair-slot mode.
   out=$(clean_posture_env "$POSTURE_CLI" header --root "$home")
-  assert_equals "3" "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" "repair-slot header must be exactly 3 lines"
-  assert_contains "$out" "FIRSTMATE POSTURE: repair-slot" "header line 1 names repair-slot"
-  assert_contains "$out" "Non-supervisor" "header line 2 overrides supervisor role"
-  assert_contains "$out" "isolated worktree" "header line 3 states repair-slot write confinement"
+  assert_equals "$expected_repair_hdr" "$out" "repair-slot header matches exact adopted 3-line oracle"
 
   clean_posture_env "$POSTURE_CLI" set direct-dev --root "$home" >/dev/null
   expect_code 0 $? "set direct-dev"
   assert_equals "direct-dev" "$(clean_posture_env "$POSTURE_CLI" get --root "$home")" "get returns direct-dev"
   out=$(clean_posture_env "$POSTURE_CLI" header --root "$home")
-  assert_equals "3" "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" "direct-dev header must be exactly 3 lines"
-  assert_contains "$out" "FIRSTMATE POSTURE: direct-dev" "header line 1 names direct-dev"
-  assert_contains "$out" "Writing permitted" "header line 3 states writing permitted"
+  assert_equals "$expected_dev_hdr" "$out" "direct-dev header matches exact adopted 3-line oracle"
 
-  # Invalid mode fails cleanly without corrupting config/home-posture.
+  # Invalid mode fails with exit 2 without corrupting config/home-posture.
   rc=0
   clean_posture_env "$POSTURE_CLI" set bogus-mode --root "$home" >/dev/null 2>&1 || rc=$?
-  expect_code 1 "$rc" "invalid mode exits 1"
+  expect_code 2 "$rc" "invalid mode exits 2"
   assert_equals "direct-dev" "$(clean_posture_env "$POSTURE_CLI" get --root "$home")" "invalid set preserves prior config"
+
+  # Symlinked config/home-posture is rejected with exit 2 and preserved untouched on both set <mode> and set default.
+  rm -f "$home/config/home-posture"
+  printf 'repair-slot\n' > "$TMP_ROOT/sym-target-posture"
+  ln -s "$TMP_ROOT/sym-target-posture" "$home/config/home-posture"
+  rc=0
+  clean_posture_env "$POSTURE_CLI" set direct-dev --root "$home" >/dev/null 2>&1 || rc=$?
+  expect_code 2 "$rc" "set <mode> on symlinked config/home-posture exits 2"
+  [ -L "$home/config/home-posture" ] || fail "set <mode> replaced symlinked config/home-posture"
+  assert_equals "repair-slot" "$(cat "$TMP_ROOT/sym-target-posture")" "symlink target untouched after set <mode>"
+  rc=0
+  clean_posture_env "$POSTURE_CLI" set default --root "$home" >/dev/null 2>&1 || rc=$?
+  expect_code 2 "$rc" "set default on symlinked config/home-posture exits 2"
+  [ -L "$home/config/home-posture" ] || fail "set default removed symlinked config/home-posture"
+  rm -f "$home/config/home-posture"
 
   # Supervisor and default emit 0 header lines.
   clean_posture_env "$POSTURE_CLI" set supervisor --root "$home" >/dev/null
@@ -263,39 +284,41 @@ test_claude_agy_cursor_hooks_across_modes_and_session_bypasses() {
   for mode in repair-slot direct-dev; do
     clean_posture_env "$POSTURE_CLI" set "$mode" --root "$home" >/dev/null
 
-    # Claude SessionStart (startup and resume) emits 3-line header, never lock-refused digest or nudge.
+    local expected_hdr
+    expected_hdr=$(clean_posture_env "$POSTURE_CLI" header --root "$home")
+
+    # Claude SessionStart (startup and resume) emits exact 3-line header, never lock-refused digest or nudge.
     out=$(printf '{"source":"startup","session_id":"c-1"}' \
       | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$main_home" FM_CONFIG_OVERRIDE="$main_home/config" \
         "$ROOT/bin/fm-sessionstart-run.sh")
     expect_code 0 $? "Claude SessionStart startup in $mode"
-    assert_equals "3" "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" "Claude SessionStart in $mode emits 3 lines"
-    assert_contains "$out" "FIRSTMATE POSTURE: $mode" "Claude SessionStart names $mode"
+    assert_equals "$expected_hdr" "$out" "Claude SessionStart in $mode matches exact 3-line header"
     assert_absent "$home/state/.lock" "SessionStart in $mode must not acquire state/.lock"
     assert_absent "$home/state/.session-start-complete" "SessionStart in $mode must not mark startup complete"
 
     out=$(printf '{"source":"resume","session_id":"c-1"}' \
       | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$main_home" \
         "$ROOT/bin/fm-sessionstart-run.sh")
-    assert_contains "$out" "FIRSTMATE POSTURE: $mode" "Claude SessionStart resume in $mode keeps posture header"
+    assert_equals "$expected_hdr" "$out" "Claude SessionStart resume in $mode matches exact 3-line header"
 
     # Cursor duplicate payload on Claude SessionStart still stands down silently.
     out=$(printf '{"source":"startup","cursor_version":"2026.08.11","session_id":"cur-dup"}' \
       | clean_posture_env FM_ROOT_OVERRIDE="$home" "$ROOT/bin/fm-sessionstart-run.sh")
     [ -z "$out" ] || fail "Cursor duplicate payload on Claude SessionStart must stay silent, got: $out"
 
-    # Cursor SessionStart wraps 3-line header in additional_context JSON.
+    # Cursor SessionStart wraps exact 3-line header in additional_context JSON.
     out=$(printf '{"session_id":"cur-1"}' \
       | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$main_home" \
         "$ROOT/bin/fm-sessionstart-cursor.sh" --source startup)
     msg=$(printf '%s' "$out" | jq -r '.additional_context')
-    assert_contains "$msg" "FIRSTMATE POSTURE: $mode" "Cursor SessionStart additional_context carries $mode header"
+    assert_equals "$expected_hdr" "$msg" "Cursor SessionStart additional_context matches exact 3-line header in $mode"
 
-    # agy SessionStart wraps 3-line header in injectSteps systemMessage JSON.
+    # agy SessionStart wraps exact 3-line header in injectSteps systemMessage JSON.
     out=$(printf '{"source":"startup"}' \
       | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$main_home" \
         "$ROOT/bin/fm-sessionstart-agy.sh")
     msg=$(printf '%s' "$out" | jq -r '.injectSteps[0].systemMessage.systemMessage')
-    assert_contains "$msg" "FIRSTMATE POSTURE: $mode" "agy SessionStart injectSteps carries $mode header"
+    assert_equals "$expected_hdr" "$msg" "agy SessionStart injectSteps matches exact 3-line header in $mode"
 
     # Claude Stop guard, auto-arm, PreToolUse watcher-arm check, and direct fm-watch-arm.sh stand down.
     rc=0
@@ -405,10 +428,22 @@ test_omp_and_pi_extensions_across_modes_and_midsession_bypasses() {
   make_checkout "$main_home" 1
   printf '%s\n' "$$" > "$main_home/state/.lock"
 
-  # Copy the real repo checkout files needed to load .omp and .pi extensions in-place.
+  # Copy the real repo checkout files needed to load .omp and .pi extensions in-place,
+  # overriding bin/fm-watch-arm.sh with a deterministic background sleeper that records
+  # its PID so live watcher retirement on mid-session posture transitions is proven directly.
   make_checkout "$repo" 1
-  rmdir "$repo/bin"
-  ln -s "$ROOT/bin" "$repo/bin"
+  cp -RL "$ROOT/bin/." "$repo/bin/"
+  cat > "$repo/bin/fm-watch-arm.sh" <<'SH'
+#!/usr/bin/env bash
+set -u
+STATE="${FM_STATE_OVERRIDE:-${FM_HOME:-$(cd "$(dirname "$0")/.." && pwd)}/state}"
+trap 'rm -f "$STATE/.live-watch-arm.pid"; exit 0' TERM INT
+printf '%s\n' "$$" > "$STATE/.live-watch-arm.pid"
+echo "armed: pid=$$"
+sleep 60 &
+wait $!
+SH
+  chmod +x "$repo/bin/fm-watch-arm.sh"
   ln -s "$ROOT/docs" "$repo/docs"
   : > "$repo/state/task1.meta"
   : > "$repo/config/supervision-host-off"
@@ -508,14 +543,20 @@ for (const h of handlers.get("session_stop") ?? []) {
   const res = await h({ type: "session_stop", stop_hook_active: false }, ctx);
   if (res?.continue) throw new Error(`omp session_stop blocked in repair-slot mode: ${JSON.stringify(res)}`);
 }
-const armTool = tools.get("fm_watch_arm_omp");
-if (armTool) {
-  const armRes = await armTool.execute("tc-1", {});
-  const txt = armRes?.content?.[0]?.text ?? "";
-  if (!txt.includes("stood down")) throw new Error(`fm_watch_arm_omp did not stand down in repair-slot: ${txt}`);
+const expectedHdr = spawnSync(process.env.POSTURE_CLI, ["header", "--root", repo], { encoding: "utf8" }).stdout;
+const expectedEncoded = spawnSync(`${repo}/bin/fm-operational-input.sh`, ["encode", "session-start"], { input: expectedHdr, encoding: "utf8" }).stdout.trim();
+if (injected.trim() !== expectedEncoded) {
+  throw new Error(`omp encoded posture header mismatch:\ngot: ${injected.trim()}\nwant: ${expectedEncoded}`);
 }
 
-// 2. Mid-session toggle to supervisor WITHOUT reloading extensions:
+const armTool = tools.get("fm_watch_arm_omp");
+if (!armTool) throw new Error("fm_watch_arm_omp tool not registered");
+const armRefused = await armTool.execute("tc-1", {}, undefined, undefined, ctx);
+if (armRefused?.details?.ok !== false) {
+  throw new Error(`fm_watch_arm_omp must return details.ok=false in repair-slot, got: ${JSON.stringify(armRefused)}`);
+}
+
+// 2. Mid-session toggle to supervisor WITHOUT reloading extensions, arming a REAL live watcher child:
 const setSup = spawnSync(process.env.POSTURE_CLI, ["session", "supervisor", "--root", repo, "--session-id", "omp-conv-1"], { encoding: "utf8" });
 if (setSup.status !== 0) throw new Error(`session supervisor failed: ${setSup.stderr}`);
 
@@ -533,9 +574,35 @@ for (const h of handlers.get("session_stop") ?? []) {
 }
 if (!blockedStop) throw new Error("mid-session toggle to supervisor did not re-enable omp session_stop turn-end guard");
 
-// 3. Mid-session toggle to direct-dev stands everything back down immediately:
+// Own state/.lock and arm a real live watcher child in supervisor posture:
+const { readFileSync, writeFileSync } = await import("node:fs");
+writeFileSync(`${repo}/state/.lock`, `${process.pid}\n`);
+const armLive = await armTool.execute("tc-2", {}, undefined, undefined, ctx);
+if (armLive?.details?.ok !== true) {
+  throw new Error(`fm_watch_arm_omp failed to arm in supervisor mode: ${JSON.stringify(armLive)}`);
+}
+async function waitUntilJs(pred) {
+  while (!pred()) {
+    // fixed-wait: pacing - yield event loop between child process state checks
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  return true;
+}
+const pidPath = `${repo}/state/.live-watch-arm.pid`;
+if (!(await waitUntilJs(() => existsSync(pidPath)))) throw new Error("live omp watcher child did not write pid file");
+const liveWatchPid = Number.parseInt(readFileSync(pidPath, "utf8").trim(), 10);
+process.kill(liveWatchPid, 0); // throws if not alive
+
+// 3. Switch to direct-dev mid-session and fire an ordinary agent_end turn WITHOUT calling fm_watch_arm_omp:
 const setDev = spawnSync(process.env.POSTURE_CLI, ["session", "direct-dev", "--root", repo, "--session-id", "omp-conv-1"], { encoding: "utf8" });
 if (setDev.status !== 0) throw new Error(`session direct-dev failed: ${setDev.stderr}`);
+
+for (const h of handlers.get("agent_end") ?? []) await h({ type: "agent_end" }, ctx);
+const ompWatchDead = await waitUntilJs(() => {
+  try { process.kill(liveWatchPid, 0); return false; }
+  catch { return true; }
+});
+if (!ompWatchDead) throw new Error(`live omp watcher pid ${liveWatchPid} was NOT retired on ordinary agent_end after switching to direct-dev`);
 
 for (const h of handlers.get("session_stop") ?? []) {
   const res = await h({ type: "session_stop", stop_hook_active: false }, ctx);
@@ -558,15 +625,19 @@ JS
 import { existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
+import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+
 const repo = process.env.REPO;
 const handlers = new Map();
+const tools = new Map();
 const followUps = [];
 const pi = {
   on(event, handler) {
     handlers.set(event, [...(handlers.get(event) ?? []), handler]);
   },
   registerCommand() {},
-  registerTool() {},
+  registerTool(tool) { tools.set(tool.name, tool); },
   sendMessage() {},
   sendUserMessage: async (msg) => { followUps.push(msg); },
   events: { on() {}, emit() {} },
@@ -584,8 +655,16 @@ for (const h of handlers.get("before_agent_start") ?? []) {
   const res = await h({ type: "before_agent_start", prompt: "hi" }, ctx);
   if (res?.message?.content) injected = String(res.message.content);
 }
-if (!injected.includes("FIRSTMATE POSTURE: direct-dev")) {
-  throw new Error(`expected direct-dev posture header in Pi, got: ${injected}`);
+const expectedPiHdr = spawnSync(`${repo}/bin/fm-posture.sh`, ["header", "--root", repo], { encoding: "utf8" }).stdout;
+const expectedPiEncoded = spawnSync(`${repo}/bin/fm-operational-input.sh`, ["encode", "session-start"], { input: expectedPiHdr, encoding: "utf8" }).stdout.trim();
+if (injected.trim() !== expectedPiEncoded) {
+  throw new Error(`Pi encoded posture header mismatch:\ngot: ${injected.trim()}\nwant: ${expectedPiEncoded}`);
+}
+const piArmTool = tools.get("fm_watch_arm_pi");
+if (!piArmTool) throw new Error("fm_watch_arm_pi tool not registered");
+const piRefused = await piArmTool.execute("tc-pi-1", {}, undefined, undefined, ctx);
+if (piRefused?.details?.ok !== false) {
+  throw new Error(`fm_watch_arm_pi must return details.ok=false in direct-dev, got: ${JSON.stringify(piRefused)}`);
 }
 for (const h of handlers.get("agent_settled") ?? []) await h({ type: "agent_settled" }, ctx);
 if (followUps.length !== 0) {
@@ -594,6 +673,37 @@ if (followUps.length !== 0) {
 if (existsSync(`${repo}/state/.pi-watch-extension-loaded`) || existsSync(`${repo}/state/.pi-turnend-extension-loaded`)) {
   throw new Error("Pi wrote supervisor extension markers in direct-dev mode");
 }
+
+// Switch Pi to supervisor mid-session, arm a real live watcher child, then switch back to direct-dev
+// and verify an ordinary before_agent_start event retires the live watcher without calling fm_watch_arm_pi:
+try { unlinkSync(`${repo}/state/.live-watch-arm.pid`); } catch {}
+writeFileSync(`${repo}/state/.lock`, `${process.pid}\n`);
+const piSup = spawnSync(`${repo}/bin/fm-posture.sh`, ["session", "supervisor", "--root", repo, "--session-id", "pi-conv-1"], { encoding: "utf8" });
+if (piSup.status !== 0) throw new Error(`Pi session supervisor failed: ${piSup.stderr}`);
+const piLive = await piArmTool.execute("tc-pi-2", {}, undefined, undefined, ctx);
+if (piLive?.details?.ok !== true) {
+  throw new Error(`fm_watch_arm_pi failed to arm in supervisor mode: ${JSON.stringify(piLive)}`);
+}
+async function waitUntilPi(pred) {
+  while (!pred()) {
+    // fixed-wait: pacing - yield event loop between child process state checks
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  return true;
+}
+const piPidPath = `${repo}/state/.live-watch-arm.pid`;
+if (!(await waitUntilPi(() => existsSync(piPidPath)))) throw new Error("live Pi watcher child did not write pid file");
+const piWatchPid = Number.parseInt(readFileSync(piPidPath, "utf8").trim(), 10);
+process.kill(piWatchPid, 0);
+
+const piDev = spawnSync(`${repo}/bin/fm-posture.sh`, ["session", "direct-dev", "--root", repo, "--session-id", "pi-conv-1"], { encoding: "utf8" });
+if (piDev.status !== 0) throw new Error(`Pi session direct-dev failed: ${piDev.stderr}`);
+for (const h of handlers.get("before_agent_start") ?? []) await h({ type: "before_agent_start", prompt: "next turn" }, ctx);
+const piWatchDead = await waitUntilPi(() => {
+  try { process.kill(piWatchPid, 0); return false; }
+  catch { return true; }
+});
+if (!piWatchDead) throw new Error(`live Pi watcher pid ${piWatchPid} was NOT retired on ordinary turn after switching to direct-dev`);
 process.exit(0);
 JS
   ) || rc=$?

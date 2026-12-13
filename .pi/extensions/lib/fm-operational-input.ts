@@ -302,7 +302,6 @@ export function resolveFirstmatePosture(
   }
 
   const validRoot =
-    existsSync(join(paths.effectiveRoot, "AGENTS.md")) &&
     existsSync(join(paths.effectiveRoot, "bin")) &&
     existsSync(paths.effectiveState);
   if (!validRoot) {

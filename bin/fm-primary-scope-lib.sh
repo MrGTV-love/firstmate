@@ -45,18 +45,30 @@ fm_root_is_dev_checkout() {
 }
 
 # Extract the first "session_id" or "conversation_id" string value from a JSON
-# hook payload without requiring jq.
+# hook payload using pure Bash parameter expansion (works even with empty PATH).
 fm_posture_payload_session_id_to() {  # <out-var> <payload>
-  local payload=${2:-} extracted=''
-  if [ -n "$payload" ]; then
-    extracted=$(printf '%s' "$payload" | awk '
-      BEGIN { RS = "\"" }
-      seen == 2 { print; exit }
-      seen == 1 && $0 ~ /^[[:space:]]*:[[:space:]]*$/ { seen = 2; next }
-      seen == 1 { seen = 0 }
-      $0 == "session_id" || $0 == "conversation_id" { seen = 1 }
-    ')
-  fi
+  local payload=${2:-} extracted='' rest key
+  for key in '"session_id"' '"conversation_id"'; do
+    case "$payload" in
+      *"$key"*)
+        rest=${payload#*"$key"}
+        rest=${rest#"${rest%%[![:space:]]*}"}
+        case "$rest" in
+          :*)
+            rest=${rest#:}
+            rest=${rest#"${rest%%[![:space:]]*}"}
+            case "$rest" in
+              \"*)
+                rest=${rest#\"}
+                extracted=${rest%%\"*}
+                break
+                ;;
+            esac
+            ;;
+        esac
+        ;;
+    esac
+  done
   printf -v "$1" '%s' "$extracted"
 }
 

@@ -328,18 +328,30 @@ EOF
 }
 
 # Extract the first "session_id" or "conversation_id" string value from a JSON
-# hook payload without requiring jq.
+# hook payload using pure Bash parameter expansion (works even with empty PATH).
 fm_posture_payload_session_id_to() {  # <out-var> <payload>
-  local payload=${2:-} extracted=''
-  if [ -n "$payload" ]; then
-    extracted=$(printf '%s' "$payload" | awk '
-      BEGIN { RS = "\"" }
-      seen == 2 { print; exit }
-      seen == 1 && $0 ~ /^[[:space:]]*:[[:space:]]*$/ { seen = 2; next }
-      seen == 1 { seen = 0 }
-      $0 == "session_id" || $0 == "conversation_id" { seen = 1 }
-    ')
-  fi
+  local payload=${2:-} extracted='' rest key
+  for key in '"session_id"' '"conversation_id"'; do
+    case "$payload" in
+      *"$key"*)
+        rest=${payload#*"$key"}
+        rest=${rest#"${rest%%[![:space:]]*}"}
+        case "$rest" in
+          :*)
+            rest=${rest#:}
+            rest=${rest#"${rest%%[![:space:]]*}"}
+            case "$rest" in
+              \"*)
+                rest=${rest#\"}
+                extracted=${rest%%\"*}
+                break
+                ;;
+            esac
+            ;;
+        esac
+        ;;
+    esac
+  done
   printf -v "$1" '%s' "$extracted"
 }
 
@@ -460,18 +472,18 @@ fm_resolve_posture() {  # <root> [<home>] [<state>] [<payload-session-id>]
 
 # Print the 3-line authoritative SessionStart header for repair-slot or
 # direct-dev postures; prints nothing for supervisor or inert postures.
-fm_posture_header() {  # <posture> <root> [<source>]
-  local posture=$1 root=$2 source=${3:-default}
+fm_posture_header() {  # <posture> <home> [<source>]
+  local posture=$1 home=$2 source=${3:-default}
   case "$posture" in
     repair-slot)
-      printf 'FIRSTMATE POSTURE: repair-slot (checkout=%s, source=%s)\n' "$root" "$source"
-      printf 'Role override: Non-supervisor engineering session; ignore AGENTS.md primary supervision, fleet-lock read-only, and watcher rules.\n'
-      printf 'Write policy: Work in an isolated worktree off origin/main; main-checkout tracked paths remain write-confined (private data/, state/, config/ stay writable).\n'
+      printf 'FIRSTMATE POSTURE: repair-slot (home=%s, source=%s)\n' "$home" "$source"
+      printf 'Role: Direct engineering session - NO Firstmate fleet supervision. Do NOT acquire fleet locks, drain wakes, arm watchers, or address the user as captain.\n'
+      printf 'Writes: Main-checkout tracked files are read-only; make code edits in an isolated worktree off origin/main (data/, state/, config/ stay writable). Switch session: bin/fm-posture.sh session <direct-dev|supervisor|clear>.\n'
       ;;
     direct-dev)
-      printf 'FIRSTMATE POSTURE: direct-dev (checkout=%s, source=%s)\n' "$root" "$source"
-      printf 'Role override: Non-supervisor engineering session; ignore AGENTS.md primary supervision, fleet-lock read-only, and watcher rules.\n'
-      printf 'Write policy: Writing permitted directly in this checkout and in isolated worktrees.\n'
+      printf 'FIRSTMATE POSTURE: direct-dev (home=%s, source=%s)\n' "$home" "$source"
+      printf 'Role: Direct engineering session - NO Firstmate fleet supervision. Do NOT acquire fleet locks, drain wakes, arm watchers, or address the user as captain.\n'
+      printf 'Writes: Writing and committing directly in this checkout are permitted. Switch session: bin/fm-posture.sh session <repair-slot|supervisor|clear>.\n'
       ;;
   esac
 }

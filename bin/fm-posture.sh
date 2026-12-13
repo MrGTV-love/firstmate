@@ -21,7 +21,7 @@ usage() {
 
 die() {
   printf 'fm-posture: %s\n' "$*" >&2
-  exit 1
+  exit 2
 }
 
 json_escape() {
@@ -127,7 +127,11 @@ case "$cmd" in
     done
     [ -d "$root" ] || die "root directory does not exist: $root"
     fm_posture_canon_dir_to canon_root "$root"
+    [ ! -L "$canon_root/config" ] || die "invalid config directory (must not be a symlink): $canon_root/config"
     cfg="$canon_root/config/home-posture"
+    if [ -L "$cfg" ] || { [ -e "$cfg" ] && [ ! -f "$cfg" ]; }; then
+      die "invalid config path (must be a regular non-symlink file): $cfg"
+    fi
     case "$mode" in
       default|unset|clear)
         rm -f "$cfg"

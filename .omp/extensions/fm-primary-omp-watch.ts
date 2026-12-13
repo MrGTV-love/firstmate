@@ -949,13 +949,22 @@ export default function (pi: ExtensionAPI) {
   // The arm tool and command. A superseded or waiting instance forwards to the
   // current one; a stopped generation is healed first, because the call itself
   // proves the session is live.
+  function retireIfNonSupervisor(ctx?: unknown): ResolvedFirstmatePosture | undefined {
+    currentSessionIdFromContext(ctx);
+    const resolved = resolveFirstmatePosture(fmRoot, fmHome, state, latestSessionId);
+    if (resolved.posture === "supervisor") return undefined;
+    clearHealTimer();
+    if (generation.child) void retireArm(generation.child);
+    return resolved;
+  }
+
   async function armFromSession(ctx?: unknown): Promise<ArmResult> {
     currentSessionIdFromContext(ctx);
     const resolved = resolveFirstmatePosture(fmRoot, fmHome, state, latestSessionId);
     if (resolved.posture !== "supervisor") {
       clearHealTimer();
       if (generation.child) await retireArm(generation.child);
-      return { ok: true, message: `watcher: stood down (posture=${resolved.posture}; no supervision)` };
+      return { ok: false, message: `watcher: stood down (posture=${resolved.posture}; no supervision)` };
     }
     if (!instance.isCurrent() && !claimHomeForPrimary("arm-call", ctx)) {
       const current = instance.current();
@@ -2024,7 +2033,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   pi.on?.("before_agent_start", (_event, ctx) => {
-    currentSessionIdFromContext(ctx);
+    if (retireIfNonSupervisor(ctx)) return;
     if (!isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) return;
     if (!instance.isCurrent()) {
       if (!claimHomeForPrimary("turn-start", ctx)) return;
@@ -2038,6 +2047,7 @@ export default function (pi: ExtensionAPI) {
     }
   });
   pi.on?.("message_start", (event, ctx) => {
+    if (retireIfNonSupervisor(ctx)) return;
     if (!instance.isCurrent()) return;
     sessionActivity += 1;
     rememberContext(ctx);
@@ -2048,7 +2058,7 @@ export default function (pi: ExtensionAPI) {
     consumeWake(generation, userMessageText(message.content));
   });
   pi.on?.("agent_end", (_event, ctx) => {
-    currentSessionIdFromContext(ctx);
+    if (retireIfNonSupervisor(ctx)) return;
     if (!isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) return;
     if (!instance.isCurrent()) return;
     sessionActivity += 1;
