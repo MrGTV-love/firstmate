@@ -1195,6 +1195,31 @@ raise "mg empty-head concurrency must use run_id not github.ref" unless eval_exp
 raise "pr concurrency mismatch" unless eval_expr.call(cg, {"github.event_name" => "pull_request", "github.event.pull_request.number" => "55", "github.ref" => "refs/pull/55/merge"}) == "pr-gate-pull_request-55"
 
 jobs = doc.fetch("jobs")
+[
+  ["same_repo_pr_fm_linux", "pull_request", "MrGTV-love/firstmate", "fm-linux", "fm-linux"],
+  ["same_repo_pr_fm_linux_v2", "pull_request", "MrGTV-love/firstmate", "fm-linux-v2", "fm-linux-v2"],
+  ["same_repo_pr_empty", "pull_request", "MrGTV-love/firstmate", "", "ubuntu-latest"],
+  ["same_repo_pr_nil", "pull_request", "MrGTV-love/firstmate", nil, "ubuntu-latest"],
+  ["merge_group_fm_linux", "merge_group", nil, "fm-linux", "fm-linux"],
+  ["merge_group_fm_linux_v2", "merge_group", nil, "fm-linux-v2", "fm-linux-v2"],
+  ["merge_group_empty", "merge_group", nil, "", "ubuntu-latest"],
+  ["merge_group_nil", "merge_group", nil, nil, "ubuntu-latest"],
+  ["workflow_dispatch_fm_linux", "workflow_dispatch", nil, "fm-linux", "fm-linux"],
+  ["workflow_dispatch_fm_linux_v2", "workflow_dispatch", nil, "fm-linux-v2", "fm-linux-v2"],
+  ["workflow_dispatch_empty", "workflow_dispatch", nil, "", "ubuntu-latest"],
+  ["workflow_dispatch_nil", "workflow_dispatch", nil, nil, "ubuntu-latest"],
+  ["fork_pr_fm_linux", "pull_request", "outsider/firstmate", "fm-linux", "ubuntu-latest"],
+  ["deleted_fork_pr_empty", "pull_request", "", "fm-linux", "ubuntu-latest"],
+  ["deleted_fork_pr_nil", "pull_request", nil, "fm-linux", "ubuntu-latest"],
+].each do |sc_name, ev_name, head_repo, runner_var, want_linux|
+  ctx = {"github.event_name" => ev_name, "github.repository" => "MrGTV-love/firstmate"}
+  ctx["github.event.pull_request.head.repo.full_name"] = head_repo unless head_repo.nil?
+  ctx["vars.FM_LINUX_FULL_RUNNER"] = runner_var unless runner_var.nil?
+  {"plan" => "ubuntu-latest", "pr-gate" => "ubuntu-latest", "contracts-macos" => "macos-latest", "changed-macos" => "macos-latest", "contracts-linux" => want_linux, "changed-linux" => want_linux}.each do |jid, want_r|
+    got_r = eval_expr.call(jobs.fetch(jid).fetch("runs-on"), ctx)
+    raise "#{sc_name}: #{jid} runs-on=#{got_r.inspect}, want #{want_r.inspect}" unless got_r == want_r
+  end
+end
 %w[contracts-linux contracts-macos].each { |j| raise "#{j} must launch at t=0" if jobs.fetch(j)["needs"] && !Array(jobs.fetch(j)["needs"]).empty? }
 gate_base = jobs.fetch("pr-gate").fetch("env", {}).fetch("EXPECTED_BASE")
 raise "pr-gate EXPECTED_BASE on merge_group must use merge_group.base_sha" unless eval_expr.call(gate_base, {"github.event_name" => "merge_group", "github.event.merge_group.base_sha" => "b1", "needs.plan.outputs.base_sha" => "p1"}) == "b1"

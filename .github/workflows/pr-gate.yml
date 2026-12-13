@@ -110,7 +110,7 @@ jobs:
 
   contracts-linux:
     name: Contracts (Linux)
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.FM_LINUX_FULL_RUNNER || 'ubuntu-latest' }}
     # defaults-lint: allow reason=stage2-pr-gate-contracts-linux-15m-timeout-per-stage2-ci-upgrades-plan expires=2027-01-07 approved-by=MrGTV-love
     timeout-minutes: 15
     env:
@@ -278,7 +278,7 @@ jobs:
 
   changed-linux:
     name: Changed (Linux ${{ matrix.lane_id }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.FM_LINUX_FULL_RUNNER || 'ubuntu-latest' }}
     # defaults-lint: allow reason=stage2-pr-gate-changed-linux-30m-timeout-per-stage2-ci-upgrades-plan expires=2027-01-07 approved-by=MrGTV-love
     timeout-minutes: 30
     env:
