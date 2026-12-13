@@ -335,10 +335,10 @@ EOF
     local wt_head="" gov_state=""
     wt_head=$(/usr/bin/git --no-replace-objects -c core.useReplaceRefs=false -C "$wt" rev-parse --verify 'HEAD^{commit}' 2>/dev/null || true)
     if [ -n "$wt_head" ]; then
-      gov_state=$(/usr/bin/python3 -IB "$self_dir/fm-guard-readiness.py" check-repo-governed --repo-dir "$wt" --ref "$wt_head") || return 1
+      gov_state=$(env -u BASH_ENV -u ENV /usr/bin/python3 -IB "$self_dir/fm-guard-readiness.py" check-repo-governed --repo-dir "$wt" --ref "$wt_head") || return 1
       if [ "$gov_state" = "governed" ]; then
-        if ! /bin/bash -p "$self_dir/fm-prepush-hook.sh" status --verify-fresh --repo "$wt" >/dev/null 2>&1; then
-          /bin/bash -p "$self_dir/fm-prepush-hook.sh" install --repo "$wt" >/dev/null || return 1
+        if ! env -u BASH_ENV -u ENV /bin/bash -p "$self_dir/fm-prepush-hook.sh" status --verify-fresh --repo "$wt" >/dev/null 2>&1; then
+          env -u BASH_ENV -u ENV /bin/bash -p "$self_dir/fm-prepush-hook.sh" install --repo "$wt" >/dev/null || return 1
         fi
       fi
     fi

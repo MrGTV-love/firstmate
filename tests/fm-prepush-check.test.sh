@@ -343,4 +343,39 @@ test_direct_pr_preflight_and_caller_grep() {
   pass "fm-prepush-check: direct-PR briefs include local pre-push check, caller grep, and stacked base"
 }
 
+test_base_narrowing_and_fast_guards_skip_readiness_refused() {
+  local dir fakebin out rc
+  dir="$TMP_ROOT/base-narrow"
+  fakebin="$TMP_ROOT/base-narrow-bin"
+  mkdir -p "$fakebin" "$dir/.github/workflows"
+  git init -q -b main "$dir"
+  printf 'name: ci\non: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n' > "$dir/.github/workflows/ci.yml"
+  printf 'base\n' > "$dir/README.md"
+  git -C "$dir" add -A && git -C "$dir" commit -q -m "init"
+  git -C "$dir" update-ref refs/remotes/origin/main HEAD
+  git -C "$dir" checkout -q -b feat/unsealed-narrow
+  # Commit 1 touches a governed workflow file (Row 1-3) without pre-code seal.
+  printf '# row1 edit\n' >> "$dir/.github/workflows/ci.yml"
+  git -C "$dir" commit -qam "unsealed workflow edit"
+  # Commit 2 touches only an ordinary file to test --base HEAD~1 hiding Commit 1.
+  printf 'doc\n' >> "$dir/README.md"
+  git -C "$dir" commit -qam "ordinary follow-up"
+
+  out=$(run_check "$dir" "$PATH" --base HEAD); rc=$?
+  expect_code 1 "$rc" "--base HEAD must fail closed when commits exist ahead of origin/main (got: $out)"
+  assert_contains "$out" "collapses to HEAD" "--base HEAD refusal should explain why it refused"
+
+  out=$(run_check "$dir" "$PATH" --base HEAD~1); rc=$?
+  expect_code 1 "$rc" "--base HEAD~1 must not hide earlier unsealed Row 1-3 commit (got: $out)"
+
+  rc=0; out=$(/bin/bash -p "$ROOT/bin/fm-fast-guards.sh" --root "$dir" --skip-readiness 2>&1) || rc=$?
+  expect_code 2 "$rc" "fm-fast-guards.sh --skip-readiness must fail closed with exit 2 (got: $out)"
+
+  rc=0; out=$(/bin/bash -p "$ROOT/bin/fm-fast-guards.sh" --root "$dir" --base HEAD~1 --skip-lint 2>&1) || rc=$?
+  expect_code 1 "$rc" "fm-fast-guards.sh --base HEAD~1 must not bypass design-readiness on unsealed Row 1-3 commit (got: $out)"
+
+  pass "fm-prepush-check and fm-fast-guards refuse --base HEAD, narrowing --base HEAD~1, and removed --skip-readiness"
+}
+
 test_direct_pr_preflight_and_caller_grep
+test_base_narrowing_and_fast_guards_skip_readiness_refused

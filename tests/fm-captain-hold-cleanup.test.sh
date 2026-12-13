@@ -1536,18 +1536,26 @@ test_local_merge_entrypoint_refuses_a_captain_held_task() {
 }
 
 test_pr_merge_entrypoint_separates_an_unreadable_record_from_an_absent_one() {
-  local home id pr rc merge_count
+  local home id pr rc merge_count repo wt base_sha head_sha
   home=$(make_home missing-pr-authority-record)
-  configure_merged_github "$home"
   id=sample-missing-pr-authority
   pr=https://github.com/sample/sample/pull/43
+  repo="$home/projects/sample"
+  wt="$home/projects/$id"
+  fm_git_worktree "$repo" "$wt" "fm/$id"
+  base_sha=$(git -C "$wt" rev-parse main)
+  printf 'ordinary pr delivery\n' > "$wt/ordinary.txt"
+  git -C "$wt" add ordinary.txt && git -C "$wt" commit -q -m "ordinary"
+  head_sha=$(git -C "$wt" rev-parse HEAD)
+  configure_merged_github "$home" "$head_sha" "$base_sha"
   write_origin_meta "$home" "$id" ship
+  sed -i.bak "s|^worktree=.*|worktree=$wt|" "$home/state/$id.meta" && rm -f "$home/state/$id.meta.bak"
 
   # A backlog that exists but cannot be read may hide a live captain hold, so
   # the merge must refuse without reaching the forge.
   chmod 000 "$home/data/backlog.md"
   rc=0
-  run_pr_merge "$home" "$id" "$pr" > "$home/missing-pr.out" 2> "$home/missing-pr.err" || rc=$?
+  FM_TEST_PR_HEAD="$head_sha" run_pr_merge "$home" "$id" "$pr" > "$home/missing-pr.out" 2> "$home/missing-pr.err" || rc=$?
   chmod 644 "$home/data/backlog.md"
   [ "$rc" -ne 0 ] || fail "the PR merge entrypoint accepted an unreadable captain-hold authority record"
   assert_grep "could not determine whether task $id is still held for the captain" "$home/missing-pr.err" \
@@ -1558,7 +1566,7 @@ test_pr_merge_entrypoint_separates_an_unreadable_record_from_an_absent_one() {
   # A home with no backlog at all records no captain calls, so nothing can be
   # held and the merge proceeds.
   rm "$home/data/backlog.md"
-  run_pr_merge "$home" "$id" "$pr" > "$home/absent-pr.out" 2> "$home/absent-pr.err" \
+  FM_TEST_PR_HEAD="$head_sha" run_pr_merge "$home" "$id" "$pr" > "$home/absent-pr.out" 2> "$home/absent-pr.err" \
     || fail "the PR merge entrypoint refused a home carrying no backlog"
   merge_count=$(grep -c 'pr merge 43 ' "$home/gh.log" || true)
   [ "$merge_count" -eq 1 ] || fail "the absent backlog did not permit exactly one PR merge"

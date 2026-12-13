@@ -213,6 +213,10 @@ def check_min_python_version(ver=None):
 
 
 _ROOT_PATH_OK_CACHE = set()
+_APPLE_XCODE_TRUSTED_RE = re.compile(
+    r"^(/Applications/Xcode(?:_[0-9A-Za-z.+-]+)?\.app)/Contents/Developer/"
+    r"(?:Library/Frameworks/Python3\.framework|usr/libexec/git-core)(?:/|$)"
+)
 
 
 def _check_root_owned_path(path_str, allow_final_symlink=False):
@@ -234,6 +238,78 @@ def _check_root_owned_path(path_str, allow_final_symlink=False):
             return f"trusted path {node} must be root-owned and non-group/world-writable (uid={st.st_uid} mode={oct(st.st_mode & 0o777)})"
     _ROOT_PATH_OK_CACHE.add(cache_key)
     return None
+
+
+def _check_system_binary_path(path_str):
+    """Verify a system binary path (allowing root-owned OS symlinks like Ubuntu /usr/bin/python3 -> python3.12)."""
+    cache_key = ("sysbin", path_str)
+    if cache_key in _ROOT_PATH_OK_CACHE:
+        return None
+    for candidate in (Path(os.path.abspath(str(path_str))), Path(os.path.realpath(str(path_str)))):
+        for node in (candidate,) + tuple(candidate.parents):
+            try:
+                lst = os.lstat(str(node))
+            except OSError as exc:
+                return f"trusted path {node} unreachable: {exc}"
+            if lst.st_uid != 0 or (not stat.S_ISLNK(lst.st_mode) and (lst.st_mode & 0o022) != 0):
+                return f"trusted path {node} must be root-owned and non-group/world-writable (uid={lst.st_uid} mode={oct(lst.st_mode & 0o777)})"
+            if stat.S_ISLNK(lst.st_mode):
+                try:
+                    st = os.stat(str(node))
+                except OSError as exc:
+                    return f"trusted symlink target {node} unreachable: {exc}"
+                if st.st_uid != 0 or (st.st_mode & 0o022) != 0:
+                    return f"trusted symlink target {node} must be root-owned and non-group/world-writable (uid={st.st_uid} mode={oct(st.st_mode & 0o777)})"
+    try:
+        final_st = os.stat(os.path.realpath(str(path_str)))
+    except OSError as exc:
+        return f"trusted binary {path_str} unreachable: {exc}"
+    if not stat.S_ISREG(final_st.st_mode) or (final_st.st_mode & 0o111) == 0:
+        return f"trusted binary {path_str} must be an executable regular file"
+    _ROOT_PATH_OK_CACHE.add(cache_key)
+    return None
+
+
+def _is_trusted_apple_xcode_path(real_path):
+    """Allow GitHub-hosted macOS Xcode_*.app runner bundles owned by the runner uid (unconfined only)."""
+    if sys.platform != "darwin":
+        return False
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return False
+    if os.environ.get("FM_WRITE_CONFINEMENT") or os.environ.get("FM_TASK_ID"):
+        return False
+    m = _APPLE_XCODE_TRUSTED_RE.match(real_path)
+    if not m:
+        return False
+    xcode_app = m.group(1)
+    if _check_root_owned_path("/Applications") is not None:
+        return False
+    my_uid = os.geteuid()
+    cur = Path(real_path)
+    app_path = Path(xcode_app)
+    for node in (cur,) + tuple(cur.parents):
+        if str(node) == "/Applications" or str(node) == "/":
+            break
+        try:
+            st = os.lstat(str(node))
+        except OSError:
+            return False
+        if stat.S_ISLNK(st.st_mode):
+            return False
+        if st.st_uid not in (0, my_uid) or (st.st_mode & 0o022) != 0:
+            return False
+        if node == app_path:
+            break
+    return True
+
+
+def _check_trusted_sys_or_xcode_path(real_path):
+    err = _check_root_owned_path(real_path)
+    if err is None:
+        return None
+    if _is_trusted_apple_xcode_path(real_path):
+        return None
+    return err
 
 
 def _get_kernel_exec_and_argv():
@@ -282,8 +358,11 @@ def _get_kernel_exec_and_argv():
 def _verify_trusted_system_python_exec(exec_path):
     if not exec_path or not os.path.isabs(exec_path):
         return f"interpreter exec_path {exec_path!r} is not absolute"
+    sys_err = _check_system_binary_path("/usr/bin/python3")
+    if sys_err:
+        return f"untrusted system /usr/bin/python3: {sys_err}"
     real_exec = os.path.realpath(exec_path)
-    err = _check_root_owned_path(real_exec)
+    err = _check_trusted_sys_or_xcode_path(real_exec)
     if err:
         return f"untrusted interpreter {real_exec!r}: {err}"
     if sys.platform == "darwin":
@@ -293,7 +372,11 @@ def _verify_trusted_system_python_exec(exec_path):
             "/Library/Developer/CommandLineTools/",
             "/Applications/Xcode.app/",
         )
-        if not (real_exec == "/usr/bin/python3" or real_exec.startswith(allowed_roots[1:])):
+        if not (
+            real_exec == "/usr/bin/python3"
+            or real_exec.startswith(allowed_roots[1:])
+            or bool(_APPLE_XCODE_TRUSTED_RE.match(real_exec))
+        ):
             return f"untrusted Darwin interpreter {real_exec!r}; must execute system /usr/bin/python3"
     else:
         sys_py = os.path.realpath("/usr/bin/python3")
@@ -316,7 +399,7 @@ def _check_hostile_env(env=None, allow_shell_startup_env=False, allow_physical_s
         if key == "GIT_EXEC_PATH":
             if not isinstance(val, str) or not val or not os.path.isabs(val) or not os.path.isdir(val):
                 return f"forbidden environment variable {key!r}"
-            ep_err = _check_root_owned_path(os.path.realpath(val))
+            ep_err = _check_trusted_sys_or_xcode_path(os.path.realpath(val))
             if ep_err:
                 return f"untrusted GIT_EXEC_PATH {val!r}: {ep_err}"
             continue
@@ -581,7 +664,7 @@ class _IsolatedGitContext:
 
     def run(self, *args, work_tree=None, index_file=None, text=True, input_bytes=None):
         _load_extended_stdlib()
-        git_err = _check_root_owned_path("/usr/bin/git")
+        git_err = _check_system_binary_path("/usr/bin/git")
         if git_err:
             raise ObjectIntegrityError(git_err)
         extra = {
@@ -829,42 +912,51 @@ class _VerifiedObjectStore:
         return {oid: self._cache[oid] for oid in closure_oids}, files
 
 
-def _read_verified_primary_blob(primary_top, rel_path):
+def _read_verified_primary_blobs(primary_top, rel_paths, *, integrity_checked=False, repo_info=None):
     _load_extended_stdlib()
-    info = _resolve_git_dirs_pure(primary_top)
+    info = repo_info if repo_info is not None else _resolve_git_dirs_pure(primary_top)
     if info["is_linked"]:
         raise ObjectIntegrityError(f"primary_top {primary_top} is a linked worktree, not a primary checkout")
-    err = _verify_repo_object_integrity(primary_top, repo_info=info)
-    if err:
-        raise ObjectIntegrityError(err)
+    if not integrity_checked:
+        err = _verify_repo_object_integrity(primary_top, repo_info=info)
+        if err:
+            raise ObjectIntegrityError(err)
     hd = _isolated_git_run(primary_top, "rev-parse", "--verify", "HEAD^{commit}", repo_info=info)
     if hd.returncode != 0 or not COMMIT_SHA_RE.match(hd.stdout.strip()):
         raise ObjectIntegrityError(f"cannot resolve HEAD commit in primary checkout {primary_top}")
     head_oid = hd.stdout.strip().lower()
+    out = {}
     with _VerifiedObjectStore(info) as store:
         tree_oid, _, _ = store.read_commit(head_oid)
-        parts = [p for p in rel_path.replace("\\", "/").split("/") if p and p != "."]
-        cur_tree = tree_oid
-        for idx, seg in enumerate(parts):
-            entries = store.parse_tree_entries(cur_tree)
-            matched = [e for e in entries if e[1] == seg]
-            if len(matched) != 1:
-                raise ObjectIntegrityError(f"path {rel_path!r} not found at PRIMARY_HEAD {head_oid[:12]}")
-            mode, _, e_oid = matched[0]
-            if idx < len(parts) - 1:
-                if mode != "040000":
-                    raise ObjectIntegrityError(f"path segment {seg!r} in {rel_path!r} is not a tree")
-                cur_tree = e_oid
-            else:
-                if mode == "120000":
-                    raise ObjectIntegrityError(f"primary blob {rel_path!r} at HEAD is a symlink")
-                if mode not in ("100644", "100755"):
-                    raise ObjectIntegrityError(f"primary blob {rel_path!r} has unsupported mode {mode}")
-                otype, blob = store.get(e_oid)
-                if otype != "blob":
-                    raise ObjectIntegrityError(f"primary path {rel_path!r} is not a blob")
-                return head_oid, blob, hashlib.sha256(blob).hexdigest()
-    raise ObjectIntegrityError(f"empty rel_path {rel_path!r}")
+        for rel_path in rel_paths:
+            parts = [p for p in rel_path.replace("\\", "/").split("/") if p and p != "."]
+            if not parts:
+                raise ObjectIntegrityError(f"empty rel_path {rel_path!r}")
+            cur_tree = tree_oid
+            for idx, seg in enumerate(parts):
+                entries = store.parse_tree_entries(cur_tree)
+                matched = [e for e in entries if e[1] == seg]
+                if len(matched) != 1:
+                    raise ObjectIntegrityError(f"path {rel_path!r} not found at PRIMARY_HEAD {head_oid[:12]}")
+                mode, _, e_oid = matched[0]
+                if idx < len(parts) - 1:
+                    if mode != "040000":
+                        raise ObjectIntegrityError(f"path segment {seg!r} in {rel_path!r} is not a tree")
+                    cur_tree = e_oid
+                else:
+                    if mode == "120000":
+                        raise ObjectIntegrityError(f"primary blob {rel_path!r} at HEAD is a symlink")
+                    if mode not in ("100644", "100755"):
+                        raise ObjectIntegrityError(f"primary blob {rel_path!r} has unsupported mode {mode}")
+                    otype, blob = store.get(e_oid)
+                    if otype != "blob":
+                        raise ObjectIntegrityError(f"primary path {rel_path!r} is not a blob")
+                    out[rel_path] = (head_oid, blob, hashlib.sha256(blob).hexdigest())
+    return out
+
+
+def _read_verified_primary_blob(primary_top, rel_path):
+    return _read_verified_primary_blobs(primary_top, (rel_path,))[rel_path]
 
 
 def _verify_repo_object_integrity(repo_dir, check_commits=(), repo_info=None):
@@ -1039,12 +1131,10 @@ def _verify_closure_on_disk(common_dir, closure_objs, hash_algo="sha1"):
     return None
 
 
-def _is_primary_v2_deployed(primary_top):
-    _load_extended_stdlib()
+def _blob_is_v2_engine(blob):
     try:
-        _, blob, _ = _read_verified_primary_blob(primary_top, "bin/fm-guard-readiness.py")
         tree = ast.parse(blob.decode("utf-8"))
-    except (OSError, ObjectIntegrityError, UnicodeError, SyntaxError):
+    except (UnicodeError, SyntaxError):
         return False
     for node in tree.body:
         if isinstance(node, ast.Assign):
@@ -1053,6 +1143,15 @@ def _is_primary_v2_deployed(primary_top):
                     if isinstance(node.value, ast.Constant) and type(node.value.value) is int and node.value.value >= 2:
                         return True
     return False
+
+
+def _is_primary_v2_deployed(primary_top):
+    _load_extended_stdlib()
+    try:
+        _, blob, _ = _read_verified_primary_blob(primary_top, "bin/fm-guard-readiness.py")
+    except (OSError, ObjectIntegrityError):
+        return False
+    return _blob_is_v2_engine(blob)
 
 
 def _require_trusted_supervisor_caller(
@@ -1214,7 +1313,7 @@ def _require_trusted_supervisor_caller(
     return None
 
 
-def resolve_trusted_readiness_engine(repo_dir, primary_top=None):
+def resolve_trusted_readiness_engine(repo_dir, primary_top=None, *, return_verified=False):
     _load_extended_stdlib()
     if primary_top is None:
         info = _resolve_git_dirs_pure(repo_dir)
@@ -1222,22 +1321,31 @@ def resolve_trusted_readiness_engine(repo_dir, primary_top=None):
     else:
         primary_top = Path(os.path.realpath(str(primary_top)))
         info = _resolve_git_dirs_pure(primary_top)
-    if _is_primary_v2_deployed(primary_top):
-        _, _, head_sha = _read_verified_primary_blob(primary_top, "bin/fm-guard-readiness.py")
+    p_info = info if not info["is_linked"] else _resolve_git_dirs_pure(primary_top)
+    try:
+        _, blob, head_sha = _read_verified_primary_blobs(
+            primary_top, ("bin/fm-guard-readiness.py",), repo_info=p_info
+        )["bin/fm-guard-readiness.py"]
+    except (OSError, ObjectIntegrityError):
+        res = Path(__file__).resolve()
+        return (res, False) if return_verified else res
+    if _blob_is_v2_engine(blob):
+        same_primary = not info["is_linked"]
         snap = info["common_dir"] / "hooks" / f"fm-guard-readiness.{head_sha}.trusted.py"
         if os.path.lexists(str(snap)):
             try:
                 raw, st = _read_no_follow_bytes(snap)
                 if st.st_nlink == 1 and (st.st_mode & 0o777) == 0o444 and hashlib.sha256(raw).hexdigest() == head_sha:
-                    return snap
+                    return (snap, same_primary) if return_verified else snap
             except OSError:
                 pass
         anchored = primary_top / "bin" / "fm-guard-readiness.py"
         raw, st = _read_no_follow_bytes(anchored)
         if st.st_nlink != 1 or (st.st_mode & 0o022) != 0 or hashlib.sha256(raw).hexdigest() != head_sha:
             raise ObjectIntegrityError(f"primary readiness engine {anchored} is dirty or tampered")
-        return anchored
-    return Path(__file__).resolve()
+        return (anchored, same_primary) if return_verified else anchored
+    res = Path(__file__).resolve()
+    return (res, False) if return_verified else res
 
 
 def _build_all_stdlib_lower():
@@ -1262,7 +1370,7 @@ def _build_all_stdlib_lower():
     for d in dict.fromkeys(dirs):
         if not os.path.isdir(d):
             raise RuntimeError(f"stdlib directory missing: {d}")
-        err = _check_root_owned_path(os.path.realpath(d))
+        err = _check_trusted_sys_or_xcode_path(os.path.realpath(d))
         if err:
             raise RuntimeError(f"unsafe stdlib directory {d}: {err}")
         for entry in os.listdir(d):
@@ -1282,8 +1390,14 @@ def _build_all_stdlib_lower():
     return _ALL_STDLIB_CACHE
 
 
-def _resolve_fm_bin_dir(filename="fm-review-record.py"):
-    if (BIN / filename).is_file():
+_POLICY_MODULE = []
+
+
+def _resolve_fm_bin_dir(filename="fm-review-record.py", required_siblings=()):
+    def _has_all(d):
+        return (d / filename).is_file() and all((d / sib).is_file() for sib in required_siblings)
+
+    if _has_all(BIN):
         return BIN
     cands = []
     for env_key in ("FM_PREPUSH_PRIMARY_TOP", "FM_ROOT_OVERRIDE", "FM_HOME"):
@@ -1296,15 +1410,33 @@ def _resolve_fm_bin_dir(filename="fm-review-record.py"):
     except (OSError, ObjectIntegrityError):
         pass
     for c in cands:
+        if _has_all(c):
+            return c
+    if (BIN / filename).is_file():
+        return BIN
+    for c in cands:
         if (c / filename).is_file():
             return c
     return BIN
 
 
+def load_policy_module():
+    _load_extended_stdlib()
+    if not _POLICY_MODULE:
+        bdir = _resolve_fm_bin_dir("fm_review_policy.py")
+        p_file = bdir / "fm_review_policy.py"
+        if p_file.is_file():
+            spec = importlib.util.spec_from_file_location("fm_review_policy_gr", p_file)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            _POLICY_MODULE.append(module)
+    return _POLICY_MODULE[0] if _POLICY_MODULE else None
+
+
 def load_record_module():
     _load_extended_stdlib()
     if not _RECORD_MODULE:
-        bdir = _resolve_fm_bin_dir("fm-review-record.py")
+        bdir = _resolve_fm_bin_dir("fm-review-record.py", required_siblings=("fm_review_policy.py", "fm_dod_store.py", "fm_slack.py"))
         spec = importlib.util.spec_from_file_location("fm_review_record", bdir / "fm-review-record.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
@@ -1324,6 +1456,12 @@ def load_runner_module():
 
 
 def derive_model_family(model_id):
+    pol = load_policy_module()
+    if pol is not None:
+        try:
+            return pol.derive_model_family(model_id, "model")
+        except Exception:
+            return "unknown"
     mod = load_record_module()
     try:
         return mod.model(model_id, "model")
@@ -7996,20 +8134,24 @@ def _run_check_worktree_single(args, info, vstore, *, integrity_checked=False):
     return run_check(chk_ns)
 
 
-def run_check_worktree(args):
+def run_check_worktree(args, *, integrity_checked=False, repo_info=None):
     _load_extended_stdlib()
     repo_dir = Path(args.repo_dir)
-    try:
-        info = _resolve_git_dirs_pure(repo_dir)
-    except (OSError, ObjectIntegrityError) as exc:
-        return {"schema": "fm-guard-readiness-result.v1", "ok": False, "in_scope": True, "reasons": [str(exc)]}
+    if repo_info is not None:
+        info = repo_info
+    else:
+        try:
+            info = _resolve_git_dirs_pure(repo_dir)
+        except (OSError, ObjectIntegrityError) as exc:
+            return {"schema": "fm-guard-readiness-result.v1", "ok": False, "in_scope": True, "reasons": [str(exc)]}
     ref_specs = getattr(args, "ref_spec", None) or []
     if not ref_specs:
         with _VerifiedObjectStore(info) as vstore:
-            return _run_check_worktree_single(args, info, vstore, integrity_checked=False)
-    int_err = _verify_repo_object_integrity(repo_dir, repo_info=info)
-    if int_err:
-        return {"schema": "fm-guard-readiness-result.v1", "ok": False, "in_scope": True, "reasons": [int_err]}
+            return _run_check_worktree_single(args, info, vstore, integrity_checked=integrity_checked)
+    if not integrity_checked:
+        int_err = _verify_repo_object_integrity(repo_dir, repo_info=info)
+        if int_err:
+            return {"schema": "fm-guard-readiness-result.v1", "ok": False, "in_scope": True, "reasons": [int_err]}
     with _VerifiedObjectStore(info) as vstore:
         last_res = {"schema": "fm-guard-readiness-result.v1", "ok": True, "in_scope": False, "active_rows": [], "reasons": []}
         for spec in ref_specs:
@@ -8808,12 +8950,14 @@ def main(argv=None):
     cwt.add_argument("--ref-spec", action="append", default=[])
     cwt.add_argument("--pre-push", action="store_true")
     cwt.add_argument("--repair-lane", action="store_true")
+    cwt.add_argument("--resolve-trusted", action="store_true")
     cwt.add_argument("--json", action="store_true")
 
     cdiff = sub.add_parser("classify-diff", help="classify git merge_base..head paths into Rows 1-3")
     cdiff.add_argument("--repo-dir", required=True)
     cdiff.add_argument("--base", required=True)
     cdiff.add_argument("--head", required=True)
+    cdiff.add_argument("--resolve-trusted", action="store_true")
     cdiff.add_argument("--json", action="store_true")
 
     cint = sub.add_parser("classify-intake", help="classify brief/contract/owned-paths into Rows 1-3")
@@ -8923,10 +9067,51 @@ def main(argv=None):
         emit_outcome(result, args.json, args.record_dir)
         return 0 if result["ok"] else 1
     if args.command == "check-worktree":
-        result = run_check_worktree(args)
+        trusted_verified = False
+        if getattr(args, "resolve_trusted", False):
+            try:
+                eng, eng_verified = resolve_trusted_readiness_engine(args.repo_dir, return_verified=True)
+            except (OSError, ObjectIntegrityError) as exc:
+                err_res = {"schema": "fm-guard-readiness-result.v1", "ok": False, "in_scope": True, "reasons": [str(exc)]}
+                emit_outcome(err_res, args.json, args.record_dir or "<record-dir>")
+                return 1
+            same_file = os.path.realpath(str(eng)) == os.path.realpath(__file__)
+            if not same_file:
+                try:
+                    eng_b, _ = _read_no_follow_bytes(eng)
+                    self_b, _ = _read_no_follow_bytes(__file__)
+                    same_file = hashlib.sha256(eng_b).hexdigest() == hashlib.sha256(self_b).hexdigest()
+                except OSError:
+                    same_file = False
+            if not same_file:
+                fwd = [t for t in raw_argv if t != "--resolve-trusted"]
+                os.execv("/usr/bin/python3", ["/usr/bin/python3", "-I", "-B", str(eng), *fwd])
+            trusted_verified = eng_verified
+        result = run_check_worktree(args, integrity_checked=trusted_verified)
         emit_outcome(result, args.json, args.record_dir or "<record-dir>")
         return 0 if result["ok"] else 1
     if args.command == "classify-diff":
+        if getattr(args, "resolve_trusted", False):
+            try:
+                eng = resolve_trusted_readiness_engine(args.repo_dir)
+            except (OSError, ObjectIntegrityError) as exc:
+                res = {"ok": False, "error": str(exc)}
+                if args.json:
+                    print(json.dumps(res, separators=(",", ":")))
+                else:
+                    print(f"error: {exc}", file=sys.stderr)
+                return 1
+            same_file = os.path.realpath(str(eng)) == os.path.realpath(__file__)
+            if not same_file:
+                try:
+                    eng_b, _ = _read_no_follow_bytes(eng)
+                    self_b, _ = _read_no_follow_bytes(__file__)
+                    same_file = hashlib.sha256(eng_b).hexdigest() == hashlib.sha256(self_b).hexdigest()
+                except OSError:
+                    same_file = False
+            if not same_file:
+                fwd = [t for t in raw_argv if t != "--resolve-trusted"]
+                os.execv("/usr/bin/python3", ["/usr/bin/python3", "-I", "-B", str(eng), *fwd])
         if not COMMIT_SHA_RE.match(args.base) or not COMMIT_SHA_RE.match(args.head):
             print("error: base and head must be full commit SHAs", file=sys.stderr)
             return 2

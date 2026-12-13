@@ -213,12 +213,12 @@ SH
 }
 
 run_pr_merge() {  # <home> <id> <url>
-  local home=$1
+  local home=$1 head_sha=${FM_TEST_PR_HEAD:-1111111111111111111111111111111111111111}
   shift
   # Yes-trigger independent PASS evidence must not bypass the separate hold guards.
-  printf 'VERDICT: PASS head=%s\n' 1111111111111111111111111111111111111111 > "$home/review.md"
+  printf 'VERDICT: PASS head=%s\n' "$head_sha" > "$home/review.md"
   FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$ROOT/bin/fm-review-record.py" review \
-    --pr "$2" --head 1111111111111111111111111111111111111111 \
+    --pr "$2" --head "$head_sha" \
     --verdict PASS --reader-model claude-opus-5-5 --author-groups '{"all":["gpt-5.1-codex"]}' \
     --loosens-deny-allow-list yes --widens-guard yes --customer-data-billing-spend yes \
     --dod-grades-verified --skill-receipt-sha256 1111111111111111111111111111111111111111111111111111111111111111 --report "$home/review.md" >/dev/null || return

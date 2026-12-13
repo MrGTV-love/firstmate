@@ -85,7 +85,7 @@ gh_case() {  # <name> <number>
   local case_dir
   case_dir=$(make_case "$1-${CLOSE_PRUNE:-off}")
   mkdir -p "$case_dir/wt" "$case_dir/bodies"
-  add_gh_mocks "$case_dir" "$(printf '%040d' "$2")"
+  add_gh_mocks "$case_dir" "$TEMPLATE_HEAD"
   : > "$case_dir/gh-axi.log"
   printf '%s\n' "$2" > "$case_dir/merged-prs"
   printf '%s\n' "$case_dir"

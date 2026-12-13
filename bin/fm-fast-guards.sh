@@ -5,11 +5,11 @@ case ":${SHELLOPTS-}:" in *:privileged:*) ;; *) printf '%s: refused: invoke dire
 # repair-lane merge checks, and CI's test-coverage job.
 #
 # Usage:
-#   bin/fm-fast-guards.sh [--base <git-ref>] [--root <dir>] [--ci] [--skip-lint] [--skip-readiness] [-h|--help]
+#   bin/fm-fast-guards.sh [--base <git-ref>] [--root <dir>] [--record-dir <dir>] [--repair-lane] [--ci] [--skip-lint] [-h|--help]
 #
 # Checks (every check runs even after an earlier one fails so one pass reports
 # every violation):
-#   design-readiness  bin/fm-guard-readiness.py check-worktree (local unless --skip-readiness)
+#   design-readiness  bin/fm-guard-readiness.py check-worktree (local)
 #                     or classify-diff manifest/blob integrity check (--ci)
 #   coverage          bin/fm-test-run.sh --check-coverage
 #   partitions        env -u FM_TEST_ONLY bash tests/fm-test-run-splits.test.sh <partition cases>
@@ -36,15 +36,17 @@ die_usage() { echo "fm-fast-guards: $*" >&2; exit 2; }
 base_ref=''
 ci_mode=0
 skip_lint=0
-skip_readiness=0
+record_dir=''
+repair_lane=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --base) [ $# -ge 2 ] || die_usage "--base needs a git ref"; base_ref=$2; shift 2 ;;
     --root) [ $# -ge 2 ] || die_usage "--root needs a directory"; ROOT=$2; shift 2 ;;
+    --record-dir) [ $# -ge 2 ] || die_usage "--record-dir needs a directory"; record_dir=$2; shift 2 ;;
+    --repair-lane) repair_lane=1; shift ;;
     --ci) ci_mode=1; shift ;;
     --skip-lint) skip_lint=1; shift ;;
-    --skip-readiness) skip_readiness=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die_usage "unknown argument '$1'" ;;
   esac
@@ -57,13 +59,16 @@ git_safe() {
   /usr/bin/git --no-replace-objects -c core.useReplaceRefs=false -C "$ROOT" "$@"
 }
 
+explicit_base_ref=$base_ref
+auth_base_ref=''
+for candidate in origin/main main origin/master master; do
+  if git_safe rev-parse --verify -q "$candidate^{commit}" >/dev/null 2>&1; then
+    auth_base_ref=$candidate
+    break
+  fi
+done
 if [ -z "$base_ref" ]; then
-  for candidate in origin/main main; do
-    if git_safe rev-parse --verify -q "$candidate^{commit}" >/dev/null 2>&1; then
-      base_ref=$candidate
-      break
-    fi
-  done
+  base_ref=$auth_base_ref
   [ -n "$base_ref" ] || die_usage "neither origin/main nor main resolves in $ROOT; pass --base <git-ref>"
 fi
 
@@ -71,6 +76,21 @@ merge_base=$(git_safe merge-base "$base_ref" HEAD 2>/dev/null) \
   || die_usage "no merge-base between '$base_ref' and HEAD in $ROOT; pass --base <git-ref>"
 head_sha=$(git_safe rev-parse --verify "HEAD^{commit}" 2>/dev/null) \
   || die_usage "cannot resolve HEAD commit in $ROOT"
+
+readiness_base=$merge_base
+if [ "$ci_mode" -eq 0 ] && [ -n "$explicit_base_ref" ] && [ -n "$auth_base_ref" ]; then
+  auth_merge_base=$(git_safe merge-base "$auth_base_ref" HEAD 2>/dev/null || true)
+  resolved_sym=$(git_safe rev-parse --symbolic-full-name "$explicit_base_ref" 2>/dev/null || true)
+  case "$resolved_sym" in
+    refs/remotes/*) ;;
+    *)
+      if [ -n "$auth_merge_base" ] && [ "$auth_merge_base" != "$merge_base" ] \
+        && git_safe merge-base --is-ancestor "$auth_merge_base" "$merge_base" 2>/dev/null; then
+        readiness_base=$auth_merge_base
+      fi
+      ;;
+  esac
+fi
 
 checks=0
 failed=0
@@ -84,10 +104,7 @@ run_check() {  # <name> <command...>
 }
 
 run_design_readiness_guard() {
-  local helper="" eng_py=""
-  if [ "$ci_mode" -eq 0 ] && [ "$skip_readiness" -eq 1 ]; then
-    return 0
-  fi
+  local helper=""
   if [ -f "$SCRIPT_DIR/fm-guard-readiness.py" ]; then
     helper="$SCRIPT_DIR/fm-guard-readiness.py"
   elif [ -f "$ROOT/bin/fm-guard-readiness.py" ]; then
@@ -102,32 +119,17 @@ run_design_readiness_guard() {
     fi
     return 0
   fi
-  eng_py=$(/usr/bin/python3 -IB - "$helper" "$ROOT" <<'PY'
-import subprocess, sys
-proc = subprocess.run(["/usr/bin/python3", "-I", "-B", sys.argv[1], "resolve-engine", "--repo-dir", sys.argv[2]], capture_output=True, text=True, check=False)
-if proc.returncode != 0 or not proc.stdout.strip():
-    detail = proc.stderr.strip() or proc.stdout.strip() or f"exit {proc.returncode}"
-    print(detail, file=sys.stderr)
-    sys.exit(1)
-print(proc.stdout.strip())
-PY
-  ) || eng_py=""
-  if [ -z "$eng_py" ] || [ ! -f "$eng_py" ]; then
-    checks=$((checks + 1))
-    failed=$((failed + 1))
-    printf 'fm-fast-guards: failed to resolve trusted readiness engine\n' >&2
-    printf 'FAST_GUARD design-readiness rc=1\n'
-    return 0
-  fi
   if [ "$ci_mode" -eq 1 ]; then
-    run_check design-readiness /usr/bin/python3 -IB "$eng_py" classify-diff --repo-dir "$ROOT" --base "$merge_base" --head "$head_sha" --json
+    run_check design-readiness /usr/bin/python3 -IB "$helper" classify-diff --resolve-trusted --repo-dir "$ROOT" --base "$merge_base" --head "$head_sha" --json
     return 0
   fi
-  local -a r_args=(check-worktree --repo-dir "$ROOT" --base "$merge_base" --head "$head_sha" --json)
+  local -a r_args=(check-worktree --resolve-trusted --repo-dir "$ROOT" --base "$readiness_base" --head "$head_sha" --json)
+  [ -z "$record_dir" ] || r_args+=(--record-dir "$record_dir")
+  [ "$repair_lane" -eq 0 ] || r_args+=(--repair-lane)
   if [ -n "${FM_GUARD_READINESS_CONFIG:-}" ]; then
     r_args+=(--config-file "$FM_GUARD_READINESS_CONFIG")
   fi
-  run_check design-readiness /usr/bin/python3 -IB "$eng_py" "${r_args[@]}"
+  run_check design-readiness /usr/bin/python3 -IB "$helper" "${r_args[@]}"
 }
 
 if [ "$ci_mode" -eq 1 ]; then

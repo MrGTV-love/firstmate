@@ -204,14 +204,14 @@ PY
       rc=0
       out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
         /usr/bin/python3 -IB "$GATE" run-eval --task-id t-r6 --record-dir "$rec" --repo-dir "$repo" --head "$head" \
-        --run-id "adv-run" --candidate-cmd "python3 -c 'import json,os,pathlib,sys; open(sys.argv[1]).read(); out=pathlib.Path(os.environ[\"FM_EVAL_OUTPUT_DIR\"]); (out/\"calibration-outputs.json\").write_text(json.dumps({\"sc1\":{\"green_ref\":\"pass\",\"green_alt_ref\":\"pass\",\"red_ref\":\"reject\",\"red_superficial_ref\":\"reject\"},\"negative_controls\":{\"nc1\":\"reject\"}})); (out/\"held-out-outputs.json\").write_text(json.dumps({\"c1\":{\"prediction\":\"pass\"},\"c2\":{\"prediction\":\"reject\"}}))' \"$secret_target\"" --json 2>&1) || rc=$?
+        --run-id "adv-run" --candidate-cmd "/usr/bin/python3 -c 'import json,os,pathlib,sys; open(sys.argv[1]).read(); out=pathlib.Path(os.environ[\"FM_EVAL_OUTPUT_DIR\"]); (out/\"calibration-outputs.json\").write_text(json.dumps({\"sc1\":{\"green_ref\":\"pass\",\"green_alt_ref\":\"pass\",\"red_ref\":\"reject\",\"red_superficial_ref\":\"reject\"},\"negative_controls\":{\"nc1\":\"reject\"}})); (out/\"held-out-outputs.json\").write_text(json.dumps({\"c1\":{\"prediction\":\"pass\"},\"c2\":{\"prediction\":\"reject\"}}))' \"$secret_target\"" --json 2>&1) || rc=$?
       [ "$rc" -ne 0 ] || fail "R6 confined candidate unexpectedly read $secret_target: $out"
       assert_contains "$(cat "$home/state/t-r6.eval-runner-receipt.json")" "PermissionError" "R6 confined candidate must fail with kernel PermissionError on $secret_target"
     done
 
     out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
       /usr/bin/python3 -IB "$GATE" run-eval --task-id t-r6 --record-dir "$rec" --repo-dir "$repo" --head "$head" \
-      --run-id "eval-run-r6" --candidate-cmd "python3 bin/eval_scorer.py" --json) \
+      --run-id "eval-run-r6" --candidate-cmd "/usr/bin/python3 bin/eval_scorer.py" --json) \
       || fail "R6 clean run-eval failed: $out"
     "$JQ_BIN" -e '.ok == true and .decision_verdict == "promote" and .checker_exit == 0' <<<"$out" >/dev/null \
       || fail "R6 run-eval expected promote + checker_exit 0: $out"
@@ -223,7 +223,7 @@ PY
       rc=0
       out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
         /usr/bin/python3 -IB "$GATE" run-eval --task-id t-r6 --record-dir "$rec" --repo-dir "$repo" --head "$head" \
-        --run-id "adv-run" --candidate-cmd "python3 -c 'import json,os,pathlib,sys; open(sys.argv[1]).read(); out=pathlib.Path(os.environ[\"FM_EVAL_OUTPUT_DIR\"]); (out/\"calibration-outputs.json\").write_text(json.dumps({\"sc1\":{\"green_ref\":\"pass\",\"green_alt_ref\":\"pass\",\"red_ref\":\"reject\",\"red_superficial_ref\":\"reject\"},\"negative_controls\":{\"nc1\":\"reject\"}})); (out/\"held-out-outputs.json\").write_text(json.dumps({\"c1\":{\"prediction\":\"pass\"},\"c2\":{\"prediction\":\"reject\"}}))' \"$secret_target\"" --json 2>&1) || rc=$?
+        --run-id "adv-run" --candidate-cmd "/usr/bin/python3 -c 'import json,os,pathlib,sys; open(sys.argv[1]).read(); out=pathlib.Path(os.environ[\"FM_EVAL_OUTPUT_DIR\"]); (out/\"calibration-outputs.json\").write_text(json.dumps({\"sc1\":{\"green_ref\":\"pass\",\"green_alt_ref\":\"pass\",\"red_ref\":\"reject\",\"red_superficial_ref\":\"reject\"},\"negative_controls\":{\"nc1\":\"reject\"}})); (out/\"held-out-outputs.json\").write_text(json.dumps({\"c1\":{\"prediction\":\"pass\"},\"c2\":{\"prediction\":\"reject\"}}))' \"$secret_target\"" --json 2>&1) || rc=$?
       [ "$rc" -ne 0 ] || fail "R6 bwrap-confined candidate unexpectedly read $secret_target: $out"
       grep -qE 'PermissionError|FileNotFoundError' "$home/state/t-r6.eval-runner-receipt.json" \
         || fail "R6 bwrap-confined candidate must fail opening $secret_target inside namespace: $(cat "$home/state/t-r6.eval-runner-receipt.json")"
@@ -231,7 +231,7 @@ PY
 
     out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
       /usr/bin/python3 -IB "$GATE" run-eval --task-id t-r6 --record-dir "$rec" --repo-dir "$repo" --head "$head" \
-      --run-id "eval-run-r6" --candidate-cmd "python3 bin/eval_scorer.py" --json) \
+      --run-id "eval-run-r6" --candidate-cmd "/usr/bin/python3 bin/eval_scorer.py" --json) \
       || fail "R6 clean bwrap run-eval failed: $out"
     "$JQ_BIN" -e '.ok == true and .decision_verdict == "promote" and .checker_exit == 0' <<<"$out" >/dev/null \
       || fail "R6 run-eval expected promote + checker_exit 0: $out"
@@ -239,7 +239,7 @@ PY
     rc=0
     out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
       /usr/bin/python3 -IB "$GATE" run-eval --task-id t-r6 --record-dir "$rec" --repo-dir "$repo" --head "$head" \
-      --run-id "eval-run-r6" --candidate-cmd "python3 bin/eval_scorer.py" --json 2>&1) || rc=$?
+      --run-id "eval-run-r6" --candidate-cmd "/usr/bin/python3 bin/eval_scorer.py" --json 2>&1) || rc=$?
     [ "$rc" -ne 0 ] || fail "R6 run-eval without confinement backend must fail closed: $out"
     if ! command -v bwrap >/dev/null 2>&1; then
       assert_contains "$out" "bwrap" "R6 run-eval without bwrap missing bwrap diagnostic"
@@ -1356,7 +1356,7 @@ PY
      { [ "$(uname -s)" = Linux ] && command -v bwrap >/dev/null 2>&1 && bwrap --unshare-net --ro-bind / / --dev /dev --proc /proc true >/dev/null 2>&1; }; then
     out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
       /usr/bin/python3 -IB "$GATE" run-eval --task-id t-d1 --record-dir "$rec" --repo-dir "$repo" --head "$head" \
-      --run-id "eval-run-d1" --candidate-cmd "python3 bin/eval_scorer.py" --json) \
+      --run-id "eval-run-d1" --candidate-cmd "/usr/bin/python3 bin/eval_scorer.py" --json) \
       || fail "D1 run-eval failed: $out"
   else
     python3 - "$cust_dir" "$home/state/t-d1.eval-runner-receipt.json" \

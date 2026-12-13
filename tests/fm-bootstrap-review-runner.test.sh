@@ -70,7 +70,7 @@ test_v2_bootstrap_and_strip_trailers_hook_rollout() {
   mkdir -p "$home/bin" "$home/state" "$home/config" "$home/data" "$home/docs/guards" "$home/.github/workflows"
   cp "$ROOT/bin/"fm-*.sh "$ROOT/bin/fm-guard-readiness.py" "$ROOT/bin/fm-review-runner.py" \
      "$ROOT/bin/fm-pr-auto-review.py" "$ROOT/bin/fm-review-record.py" \
-     "$ROOT/bin/fm-enforcement-plane.py" "$ROOT/bin/fm-dod-registry.py" "$home/bin/"
+     "$ROOT/bin/fm-enforcement-plane.py" "$ROOT/bin/fm-dod-registry.py" "$ROOT/bin/"fm_*.py "$home/bin/"
   chmod +x "$home/bin/"*
   printf '{"schema_version":1,"guards":[]}\n' > "$home/docs/guards/registry.json"
   printf 'name: ci\non: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n' > "$home/.github/workflows/ci.yml"

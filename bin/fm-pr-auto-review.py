@@ -1912,7 +1912,7 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
     run_dir = review_dir.parent / (review_dir.name + ".run")
     run_dir.mkdir(mode=0o700, exist_ok=True)
     fmgr = load_guard_readiness_module()
-    py_err = fmgr._check_root_owned_path("/usr/bin/python3")
+    py_err = fmgr._check_system_binary_path("/usr/bin/python3")
     if py_err:
         return f"unsafe system python3: {py_err}"
     env_err = fmgr._check_hostile_env()
@@ -1960,7 +1960,7 @@ def read_worker(run_dir, fd):
     """The detached reader: holds the inherited lock for as long as the runner runs, then writes result.json."""
     run_dir = Path(run_dir)
     fmgr = load_guard_readiness_module()
-    py_err = fmgr._check_root_owned_path("/usr/bin/python3")
+    py_err = fmgr._check_system_binary_path("/usr/bin/python3")
     if py_err:
         write_atomic(run_dir / "result.json", json.dumps({"rc": 2, "served_models": [], "tail": f"unsafe python3: {py_err}", "report": ""}) + "\n")
         return

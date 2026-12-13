@@ -267,7 +267,7 @@ test_scout_report_handoff() {
   scout_report_handoff_case portable none
   scout_report_handoff_case portable open
   if [ "$(uname -s)" != Darwin ]; then
-    printf 'skip: macOS Seatbelt scout handoff requires Darwin\n'
+    pass "macOS Seatbelt scout handoff skipped on $(uname -s) (exercised on macOS lane)"
     return
   fi
   scout_report_handoff_case claude none

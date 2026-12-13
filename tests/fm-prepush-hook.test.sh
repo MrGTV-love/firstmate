@@ -31,6 +31,7 @@ make_repo_and_remote() {
   cp "$ROOT/bin/fm-guard-readiness.py" "$work/bin/fm-guard-readiness.py"
   cp "$ROOT/bin/fm-review-record.py" "$work/bin/fm-review-record.py"
   cp "$ROOT/bin/fm-review-runner.py" "$work/bin/fm-review-runner.py"
+  cp "$ROOT/bin/"fm_*.py "$work/bin/"
   chmod +x "$work/bin/fm-fast-guards.sh" "$work/bin/fm-prepush-hook.sh" "$work/bin/fm-guard-readiness.py" "$work/bin/fm-review-record.py" "$work/bin/fm-review-runner.py"
 
   # Stub fast guard script in the disposable repo so tests run in milliseconds
@@ -213,11 +214,18 @@ YAML
   printf 'ordinary 2\n' >> "$work/file_2.txt"
   GIT_AUTHOR_DATE='1700001010 +0000' GIT_COMMITTER_DATE='1700001010 +0000' \
     git -C "$work" -c user.name=f -c user.email=f@example.invalid commit -qam "ordinary 2"
-  local t0 t1 dur_ms
-  t0=$(/usr/bin/python3 -IB -c 'import time; print(time.time_ns() // 1000000)')
-  git -C "$work" push -q origin ord-1 ord-2 || fail "R2/C5: clean 2-ref ordinary push must succeed"
-  t1=$(/usr/bin/python3 -IB -c 'import time; print(time.time_ns() // 1000000)')
-  dur_ms=$((t1 - t0))
+  local dur_ms
+  dur_ms=$(/usr/bin/python3 -IB - "$work" <<'PY'
+import subprocess, sys, time
+t0 = time.monotonic()
+proc = subprocess.run(["/usr/bin/git", "-C", sys.argv[1], "push", "-q", "origin", "ord-1", "ord-2"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, check=False)
+dur = int((time.monotonic() - t0) * 1000)
+if proc.returncode != 0:
+    sys.stderr.write(proc.stderr)
+    sys.exit(proc.returncode)
+print(dur)
+PY
+  ) || fail "R2/C5: clean 2-ref ordinary push must succeed"
   printf 'HOOK_LATENCY_2REF_MS=%s\n' "$dur_ms"
   [ "$dur_ms" -le 1500 ] || fail "C5: 2-ref push readiness latency ${dur_ms}ms exceeded 1500ms budget"
 
@@ -433,21 +441,34 @@ SH
   # Paused LOCK_SH holder blocks concurrent install (LOCK_EX|LOCK_NB), then SIGKILL releases kernel flock cleanly
   local hold_pid
   /usr/bin/python3 -IB - "$work/.git/hooks/.fm-hook.flock" "$poison/locked" <<'PY' &
-import fcntl, pathlib, sys, time
+import fcntl, os, signal, sys
 f = open(sys.argv[1], "rb")
 fcntl.flock(f.fileno(), fcntl.LOCK_SH)
-pathlib.Path(sys.argv[2]).write_text("locked")
-time.sleep(30)
+tmp = sys.argv[2] + ".tmp"
+with open(tmp, "w", encoding="utf-8") as out:
+    out.write("locked\n")
+os.replace(tmp, sys.argv[2])
+signal.pause()
 PY
   hold_pid=$!
-  local w=0
-  while [ ! -f "$poison/locked" ] && [ "$w" -lt 40 ]; do sleep 0.05; w=$((w + 1)); done
+  fm_test_wait_until --while-alive "$hold_pid" --progress-file "$poison/locked" -- \
+    test -f "$poison/locked" \
+    || { kill -9 "$hold_pid" 2>/dev/null || true; fail "R3: flock holder never signaled LOCK_SH acquisition"; }
+  [ -f "$poison/locked" ] || { kill -9 "$hold_pid" 2>/dev/null || true; fail "R3: flock marker absent before concurrent install"; }
   rc=0; out=$(/bin/bash -p "$work/bin/fm-prepush-hook.sh" install --repo "$work" 2>&1) || rc=$?
-  [ "$rc" -ne 0 ] || fail "R3: install must fail closed while LOCK_SH reader holds .fm-hook.flock: $out"
+  [ "$rc" -ne 0 ] || { kill -9 "$hold_pid" 2>/dev/null || true; fail "R3: install must fail closed while LOCK_SH reader holds .fm-hook.flock: $out"; }
+  case "$out" in
+    *lock*|*in\ progress*|*busy*) ;;
+    *) kill -9 "$hold_pid" 2>/dev/null || true; fail "R3: concurrent install refusal did not name lock contention: $out" ;;
+  esac
   kill -9 "$hold_pid" 2>/dev/null || true
   wait "$hold_pid" 2>/dev/null || true
   /bin/bash -p "$work/bin/fm-prepush-hook.sh" install --repo "$work" >/dev/null \
     || fail "R3: install must recover cleanly after SIGKILL holder death"
+
+  # bin/fm-fast-guards.sh must reject removed --skip-readiness flag with usage exit 2
+  rc=0; out=$(/bin/bash -p "$work/bin/fm-fast-guards.sh" --root "$work" --skip-readiness 2>&1) || rc=$?
+  expect_code 2 "$rc" "R1: removed --skip-readiness must fail closed with exit 2: $out"
 
   # Stale primary HEAD check: advance primary HEAD without reinstalling -> pre-push refuses as stale
   git -C "$work" checkout -q main

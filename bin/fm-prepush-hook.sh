@@ -391,6 +391,42 @@ def check_root_owned(path_str):
     return None
 
 
+def check_git_exec_path(path_str):
+    err = check_root_owned(path_str)
+    if err is None:
+        return None
+    if (
+        sys.platform == "darwin"
+        and os.environ.get("GITHUB_ACTIONS") == "true"
+        and not os.environ.get("FM_WRITE_CONFINEMENT")
+        and not os.environ.get("FM_TASK_ID")
+    ):
+        m = re.match(
+            r"^(/Applications/Xcode(?:_[0-9A-Za-z.+-]+)?\\.app)/Contents/Developer/usr/libexec/git-core(?:/|$)",
+            path_str,
+        )
+        if m and check_root_owned("/Applications") is None:
+            app_p = Path(m.group(1))
+            my_uid = os.geteuid()
+            ok = True
+            for node in (Path(path_str),) + tuple(Path(path_str).parents):
+                if str(node) in ("/Applications", "/"):
+                    break
+                try:
+                    st = os.lstat(str(node))
+                except OSError:
+                    ok = False
+                    break
+                if stat.S_ISLNK(st.st_mode) or st.st_uid not in (0, my_uid) or (st.st_mode & 0o022) != 0:
+                    ok = False
+                    break
+                if node == app_p:
+                    break
+            if ok:
+                return None
+    return err
+
+
 def read_regular_exact(path_obj, expected_mode, expected_sha=None):
     fd = os.open(str(path_obj), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     try:
@@ -429,7 +465,7 @@ def main():
         if k == "GIT_EXEC_PATH":
             if not v or not os.path.isabs(v) or not os.path.isdir(v):
                 refuse("forbidden environment variable 'GIT_EXEC_PATH'")
-            ep_err = check_root_owned(os.path.realpath(v))
+            ep_err = check_git_exec_path(os.path.realpath(v))
             if ep_err:
                 refuse(f"untrusted GIT_EXEC_PATH {{v!r}}: {{ep_err}}")
             continue
@@ -476,17 +512,29 @@ def main():
         fmgr = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(fmgr)
 
-        int_err = fmgr._verify_repo_object_integrity(os.getcwd())
+        try:
+            repo_info = fmgr._resolve_git_dirs_pure(os.getcwd())
+        except (OSError, fmgr.ObjectIntegrityError) as exc:
+            refuse(f"cannot resolve git worktree identity: {{exc}}")
+        int_err = fmgr._verify_repo_object_integrity(os.getcwd(), repo_info=repo_info)
         if int_err:
             refuse(f"repository object integrity check failed: {{int_err}}")
 
         if PRIMARY_V2 and PRIMARY_TOP:
-            p_err = fmgr._verify_repo_object_integrity(PRIMARY_TOP)
-            if p_err:
-                refuse(f"primary checkout integrity check failed: {{p_err}}")
+            same_primary = os.path.realpath(PRIMARY_TOP) == os.path.realpath(str(repo_info["repo_top"]))
+            if not same_primary:
+                p_err = fmgr._verify_repo_object_integrity(PRIMARY_TOP)
+                if p_err:
+                    refuse(f"primary checkout integrity check failed: {{p_err}}")
             try:
-                _, _, head_h_sha = fmgr._read_verified_primary_blob(PRIMARY_TOP, "bin/fm-prepush-hook.sh")
-                _, _, head_e_sha = fmgr._read_verified_primary_blob(PRIMARY_TOP, "bin/fm-guard-readiness.py")
+                blobs = fmgr._read_verified_primary_blobs(
+                    PRIMARY_TOP,
+                    ("bin/fm-prepush-hook.sh", "bin/fm-guard-readiness.py"),
+                    integrity_checked=True,
+                    repo_info=repo_info if same_primary else None,
+                )
+                _, _, head_h_sha = blobs["bin/fm-prepush-hook.sh"]
+                _, _, head_e_sha = blobs["bin/fm-guard-readiness.py"]
             except (OSError, fmgr.ObjectIntegrityError) as exc:
                 refuse(f"cannot verify primary HEAD freshness: {{exc}}")
             if head_h_sha != HOOK_SHA or head_e_sha != ENGINE_SHA:
@@ -509,19 +557,86 @@ def main():
 
         remote_name = sys.argv[1] if len(sys.argv) > 1 else ""
         remote_url = sys.argv[2] if len(sys.argv) > 2 else ""
-        cmd = [
-            "/bin/bash", "-p", str(TRUSTED_HOOK), "check",
-            "--engine-py", str(TRUSTED_ENGINE),
-            "--remote-name", remote_name,
-            "--remote-url", remote_url,
-        ]
         stdin_bytes = b"" if sys.stdin.isatty() else sys.stdin.buffer.read()
+        ref_specs = []
+        saw_line = False
+        has_non_delete = False
+        for raw_ln in stdin_bytes.decode("utf-8", errors="replace").splitlines():
+            cols = raw_ln.strip().split()
+            if len(cols) < 2:
+                continue
+            saw_line = True
+            l_ref = cols[0]
+            l_sha = cols[1]
+            r_ref = cols[2] if len(cols) >= 3 else ""
+            if l_sha in ("0" * 40, "0" * 64) or l_ref == "(delete)":
+                continue
+            has_non_delete = True
+            ref_specs.append(f"{{l_ref}}|{{l_sha}}|{{r_ref}}")
+        if saw_line and not has_non_delete:
+            sys.exit(0)
+        if not ref_specs:
+            ref_specs = ["|HEAD|"]
+
+        import argparse
+        orig_env = dict(os.environ)
+        os.environ.clear()
+        os.environ.update(clean_env)
         try:
-            # measured: value=30 date=2026-12-12 host=Mac-Studio.local margin=22.8 (runaway hang backstop for git pre-push check; real 2-ref governed push measured 1018-1314 ms with 0 cut-offs)
-            proc = subprocess.run(cmd, input=stdin_bytes, env=clean_env, timeout=30)
+            cwt_ns = argparse.Namespace(
+                repo_dir=str(repo_info["repo_top"]),
+                base="",
+                head="HEAD",
+                pushed_branch="",
+                pushed_ref="",
+                remote_ref="",
+                remote_name=remote_name,
+                remote_url=remote_url,
+                record_dir="",
+                task_id="",
+                state_dir="",
+                home="",
+                config_file=clean_env.get("FM_GUARD_READINESS_CONFIG", ""),
+                ref_spec=ref_specs,
+                pre_push=True,
+                repair_lane=False,
+                resolve_trusted=False,
+                json=True,
+            )
+            res = fmgr.run_check_worktree(cwt_ns, integrity_checked=True, repo_info=repo_info)
+        finally:
+            os.environ.clear()
+            os.environ.update(orig_env)
+        if not isinstance(res, dict) or res.get("schema") != "fm-guard-readiness-result.v1" or res.get("ok") is not True:
+            reasons = (res.get("reasons") if isinstance(res, dict) else None) or ["invalid readiness result"]
+            fref = (res.get("failed_ref") if isinstance(res, dict) else "") or ""
+            fsha = (res.get("failed_sha") if isinstance(res, dict) else "") or ""
+            prefix = f"for {{fref}} ({{fsha}}): " if (fref or fsha) else ""
+            refuse("design-gate readiness failed " + prefix + "; ".join(str(r) for r in reasons))
+
+        if clean_env.get("FM_ALLOW_UNCHECKED_PUSH", "0") == "1":
+            sys.exit(0)
+
+        repo_top_p = Path(repo_info["repo_top"])
+        runner = ""
+        for cand in (
+            Path(PRIMARY_TOP) / "bin" / "fm-fast-guards.sh" if PRIMARY_TOP else None,
+            repo_top_p / "bin" / "fm-fast-guards.sh",
+        ):
+            if cand is not None and cand.is_file() and os.access(str(cand), os.X_OK):
+                runner = str(cand)
+                break
+        if not runner:
+            refuse("fast-guards entrypoint bin/fm-fast-guards.sh is missing or not executable.")
+
+        try:
+            # measured: value=180 date=2026-12-12 host=Mac-Studio.local margin=5.0 (runaway hang backstop for full fm-fast-guards.sh during git pre-push, matching ci/pr-gate.py 180s budget; T02 full repo push with partitions and lint measured ~36s under load)
+            proc = subprocess.run(["/bin/bash", "-p", runner, "--root", str(repo_top_p)], env=clean_env, timeout=180)
         except subprocess.TimeoutExpired:
-            refuse("pre-push verification timed out after 30s")
-        sys.exit(proc.returncode)
+            refuse("pre-push verification timed out after 180s")
+        if proc.returncode != 0:
+            refuse(f"fast CI guards failed locally (rc={{proc.returncode}}); fix the violations above and re-verify with bin/fm-fast-guards.sh before pushing (emergency override: FM_ALLOW_UNCHECKED_PUSH=1).")
+        sys.exit(0)
     finally:
         try:
             fcntl.flock(flock_fd, fcntl.LOCK_UN)
@@ -694,29 +809,10 @@ resolve_engine_py() {
 
 resolve_target_repo_for_check() {
   local dir=${REPO_ARG:-$PWD}
-  local helper=""
-  if [ -n "$ENGINE_PY" ] && [ -f "$ENGINE_PY" ]; then
-    helper=$ENGINE_PY
-  elif [ -n "${FM_PREPUSH_PRIMARY_TOP:-}" ] && [ -f "${FM_PREPUSH_PRIMARY_TOP}/bin/fm-guard-readiness.py" ]; then
-    helper="${FM_PREPUSH_PRIMARY_TOP}/bin/fm-guard-readiness.py"
-  elif [ -f "$SCRIPT_DIR/fm-guard-readiness.py" ]; then
-    helper="$SCRIPT_DIR/fm-guard-readiness.py"
-  fi
-  [ -n "$helper" ] || return 1
   local out=""
-  out=$(/usr/bin/python3 -IB - "$helper" "$dir" <<'PY'
-import importlib.util, os, sys
-spec = importlib.util.spec_from_file_location("fmgr_chk", sys.argv[1])
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
-info = mod._resolve_git_dirs_pure(sys.argv[2])
-err = mod._verify_repo_object_integrity(sys.argv[2], repo_info=info)
-if err:
-    print(err, file=sys.stderr)
-    sys.exit(1)
-print(str(info["repo_top"]))
-PY
-  ) || return 1
+  out=$(GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_GLOBAL=/dev/null \
+    /usr/bin/git --no-replace-objects -c core.useReplaceRefs=false -c core.fsmonitor=false -c diff.external= -c core.hooksPath=/dev/null \
+    -C "$dir" rev-parse --show-toplevel 2>/dev/null) || return 1
   [ -n "$out" ] && [ -d "$out" ] || return 1
   RESOLVED_TOP=$out
   return 0
@@ -763,31 +859,38 @@ check_pushed_refs_readiness() {
     args+=(--ref-spec "$entry")
   done
 
-  check_err=""
-  if check_err=$(/usr/bin/python3 -IB - "$ENGINE_PY" "${args[@]}" <<'PY'
-import json, subprocess, sys
-proc = subprocess.run(["/usr/bin/python3", "-I", "-B", *sys.argv[1:]], capture_output=True, text=True, check=False)
-raw = proc.stdout
-err_txt = proc.stderr.strip()
+  local raw_out="" check_rc=0
+  raw_out=$(/usr/bin/python3 -IB "$ENGINE_PY" "${args[@]}" 2>&1) || check_rc=$?
+  if [ "$check_rc" -eq 0 ]; then
+    case "$raw_out" in
+      *'"schema":"fm-guard-readiness-result.v1"'*'"ok":true'*|*'"ok":true'*'"schema":"fm-guard-readiness-result.v1"'*)
+        return 0
+        ;;
+    esac
+  fi
+  check_err=$(/usr/bin/python3 -IB - "$check_rc" "$raw_out" <<'PY'
+import json, sys
+rc = int(sys.argv[1])
+raw = sys.argv[2]
 try:
     doc = json.loads(raw)
 except ValueError:
-    detail = (err_txt or raw.strip())[:240]
-    print(f"unparseable readiness output (rc={proc.returncode}): {detail}")
-    sys.exit(1)
+    print(f"unparseable readiness output (rc={rc}): {raw.strip()[:240]}")
+    sys.exit(0)
 if not isinstance(doc, dict) or doc.get("schema") != "fm-guard-readiness-result.v1":
     print("invalid readiness result schema")
-    sys.exit(1)
-if proc.returncode == 0 and doc.get("ok") is True:
     sys.exit(0)
-reasons = doc.get("reasons") or [err_txt or f"exit {proc.returncode}"]
+if rc == 0 and doc.get("ok") is True:
+    print("OK")
+    sys.exit(0)
+reasons = doc.get("reasons") or [f"exit {rc}"]
 fref = doc.get("failed_ref") or ""
 fsha = doc.get("failed_sha") or ""
 prefix = f"for {fref} ({fsha}): " if fref or fsha else ""
 print(prefix + "; ".join(str(r) for r in reasons))
-sys.exit(1)
 PY
-  ); then
+  ) || check_err="readiness check failed (rc=$check_rc)"
+  if [ "$check_err" = "OK" ]; then
     return 0
   fi
   emit_event deny
@@ -836,7 +939,7 @@ do_check() {
     exit 1
   fi
 
-  local -a args=(--root "$RESOLVED_TOP" --skip-readiness)
+  local -a args=(--root "$RESOLVED_TOP")
   [ -z "$BASE_ARG" ] || args+=(--base "$BASE_ARG")
 
   local rc=0

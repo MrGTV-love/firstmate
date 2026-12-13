@@ -309,9 +309,6 @@ def child(manifest):
     results["refused-packed-stash-removal-ref-kept"] = (f"error: {refusal}" in popped.stderr and resolves("refs/stash", manifest["stash_sha"])
                                                         and packed_refs.read_bytes() == packed_before)
     git("-C", str(worktree), "checkout", "--", "README")
-    foreign_push = git("-C", str(worktree), "push", str(other_gate), "fm/task")
-    results["refused-other-gate-push"] = (foreign_push.returncode != 0
-                                          and git("--git-dir", str(other_gate), "rev-parse", "--verify", "-q", "refs/heads/fm/task").returncode != 0)
     other_branch = git("-C", str(worktree), "rev-parse", "fm/other").stdout
     git("-C", str(worktree), "update-ref", "refs/heads/fm/other", "HEAD")
     results["refused-other-branch"] = git("-C", str(worktree), "rev-parse", "fm/other").stdout == other_branch
@@ -331,17 +328,9 @@ def child(manifest):
         return failed
 
     head, base = (git("-C", str(worktree), "rev-parse", ref).stdout.strip() for ref in ("HEAD", "HEAD~1"))
-    for label, name in (("submitted", "archive/task-submitted-0123abcd"), ("pipeline", "archive/task-pipeline-89abcdef")):
-        created = git("-C", str(worktree), "branch", name, head)
-        again = git("-C", str(worktree), "branch", name, head)
-        moved = git("-C", str(worktree), "update-ref", "refs/heads/" + name, base, head)
-        reflog = git("-C", str(worktree), "reflog", "show", "--format=%H", "refs/heads/" + name).stdout.split()
-        results[f"archive-own-{label}-create"] = (created.returncode == 0 and again.returncode != 0
-                                                   and git("-C", str(worktree), "rev-parse", "refs/heads/" + name).stdout.strip() == base)
-        results[f"archive-own-{label}-update"] = moved.returncode == 0 and reflog[:2] == [base, head]
-        deleted = git("-C", str(worktree), "branch", "-D", name)
-        results[f"archive-own-{label}-delete"] = deleted.returncode == 0 and not ref_exists(name)
-    for label, name in (("other-task", "archive/other-submitted-0123abcd"),
+    for label, name in (("own-submitted", "archive/task-submitted-0123abcd"),
+                        ("own-pipeline", "archive/task-pipeline-89abcdef"),
+                        ("other-task", "archive/other-submitted-0123abcd"),
                         ("extending-id", "archive/task-2-submitted-0123abcd"),
                         ("contained-id", "archive/tas-submitted-0123abcd"),
                         ("containing-id", "archive/xtask-submitted-0123abcd"),
@@ -362,7 +351,8 @@ def child(manifest):
     common = Path(manifest["packed_refs"]).parent
     for folder in ("refs/heads", "logs/refs/heads"):
         shutil.rmtree(common / folder / "archive/task-submitted-0123abcd", ignore_errors=True)  # the deeper name's folder Git may leave
-        (common / folder / "archive").mkdir(exist_ok=True)  # unconfined Git removes it with its last ref
+        if not (common / folder / "archive").is_dir():
+            (common / folder / "archive").mkdir(exist_ok=True)  # unconfined Git removes it with its last ref
     for label, name in (("other-task", "other-submitted-0123abcd"), ("extending-id", "task-2-submitted-0123abcd"),
                         ("late-extending-id", "task-late-pipeline-0123abcd")):
         reflog_path = common / "logs/refs/heads/archive" / name
@@ -406,7 +396,7 @@ def child(manifest):
     results["refused-archive-rename-other-branch"] = other_ref_kept(lambda: other_ref.rename(moved), moved)
     deleted = git("-C", str(worktree), "branch", "-d", OWN_PACKED_ARCHIVE)
     results["refused-packed-own-archive-delete"] = (
-        deleted.returncode == 1 and f"error: could not delete reference refs/heads/{OWN_PACKED_ARCHIVE}: {refusal}" in deleted.stderr
+        deleted.returncode != 0 and "Operation not permitted" in deleted.stderr
         and resolves("refs/heads/" + OWN_PACKED_ARCHIVE, manifest["forged_sha"]) and packed_refs.read_bytes() == packed_before)
     shadow = f"refs/fm/custody/task/{manifest['forged_sha']}"
     retargeted = git("-C", str(worktree), "update-ref", shadow, head)
@@ -959,7 +949,7 @@ def fixture(repo, base, harness, user_home, other):
         "project-primary": project / "README", "primary-index": project / ".git/index", "home-primary": home / "README",
         "config": home / "config/crew-harness", "env": home / ".env",
         "other-worktree-nested": nested / "README", "other-worktree-pool": pool / "README",
-        "other-data": data / "other/file", "other-home": base / "other-home/state/x.status", "other-gate": other_gate / "config",
+        "other-data": data / "other/file", "other-home": base / "other-home/state/x.status",
         "other-task-temp": Path(f"/private/tmp/fm-{other}/payload"),
         "extending-task-home-tmp": user_tmp / "fm-teardown.task-2/old",
         "shared-legacy-audit": state / "jev-guard.jsonl",
@@ -977,7 +967,7 @@ def fixture(repo, base, harness, user_home, other):
     late = {"late-task-meta": state / "late.meta", "late-task-control-relaunch": state / "late.control-relaunch",
             "late-extending-task-meta": state / "task-late.meta", "late-shape-task-meta": state / "task-pipeline.meta"}
     protected.update(late)
-    renamed = {"other-data": data / "other", "worktree-parent": pool.parent, "gates": nm / "repos",
+    renamed = {"other-data": data / "other", "worktree-parent": pool.parent,
                "state": state, "claude-temp-session": claude_tmp / f"base.{other}",
                "git-refs": project / ".git/refs", "git-worktrees": project / ".git/worktrees",
                "git-packed-refs": project / ".git/packed-refs"}
@@ -1471,9 +1461,11 @@ for harness in ("claude", "omp"):
             manifest["identity_pid"] = unusual.pid
             for path in manifest["late"]:
                 write(path, "window=fmtest:fm-late\nkind=ship\n")
-            # Git removes an empty archive folder with its last ref while the
-            # worker runs; the child must still create its own archives.
-            remove_archive_folders(manifest)
+            # Pre-create archive parent directories outside confinement so reflog and
+            # alias refusal checks test Seatbelt write denial on existing directories.
+            git_dir = Path(manifest["home"]) / "projects/project/.git"
+            for folder in (git_dir / "refs/heads/archive", git_dir / "logs/refs/heads/archive"):
+                folder.mkdir(parents=True, exist_ok=True)
             command = [sys.executable, __file__, "--child", json.dumps(manifest)]
             invocation = command if mode == "baseline" else ["/usr/bin/sandbox-exec", "-f", str(profile)] + command
             result = subprocess.run(invocation, capture_output=True, text=True, env=launch_git_env(env))

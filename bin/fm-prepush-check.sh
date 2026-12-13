@@ -113,9 +113,32 @@ if [ -z "$BASE_SHA" ]; then
 fi
 
 HEAD_SHA=$(git_safe rev-parse HEAD)
+AUTH_BASE_REF=$(resolve_base_ref "" || true)
+AUTH_BASE_SHA=""
+if [ -n "$AUTH_BASE_REF" ]; then
+  AUTH_BASE_SHA=$(git_safe merge-base HEAD "$AUTH_BASE_REF" 2>/dev/null || true)
+fi
+
 if [ "$BASE_SHA" = "$HEAD_SHA" ]; then
+  if [ -n "$BASE_REF" ] && [ -n "$AUTH_BASE_SHA" ] && [ "$AUTH_BASE_SHA" != "$HEAD_SHA" ]; then
+    echo "fm-prepush-check: FAIL: explicit --base '$BASE_REF' collapses to HEAD ($HEAD_SHA) while commits exist relative to '$AUTH_BASE_REF' ($AUTH_BASE_SHA)" >&2
+    exit 1
+  fi
   echo "fm-prepush-check: HEAD matches merge-base $BASE_SHA ($RESOLVED_BASE); nothing to check"
   exit 0
+fi
+
+READINESS_BASE=$BASE_SHA
+if [ -n "$BASE_REF" ] && [ -n "$AUTH_BASE_SHA" ] && [ "$AUTH_BASE_SHA" != "$BASE_SHA" ]; then
+  BASE_FULL_REF=$(git_safe rev-parse --symbolic-full-name "$RESOLVED_BASE" 2>/dev/null || true)
+  case "$BASE_FULL_REF" in
+    refs/remotes/*) ;;
+    *)
+      if git_safe merge-base --is-ancestor "$AUTH_BASE_SHA" "$BASE_SHA" 2>/dev/null; then
+        READINESS_BASE=$AUTH_BASE_SHA
+      fi
+      ;;
+  esac
 fi
 
 TAB=$(printf '\t')
@@ -169,7 +192,7 @@ check_diff_design_readiness() {
     return 1
   fi
 
-  check_args=(check-worktree --pre-push --repo-dir "$TOPLEVEL" --base "$BASE_SHA" --head "$HEAD_SHA" --json)
+  check_args=(check-worktree --pre-push --repo-dir "$TOPLEVEL" --base "$READINESS_BASE" --head "$HEAD_SHA" --json)
   [ -z "$RECORD_DIR" ] || check_args+=(--record-dir "$RECORD_DIR")
   [ "$REPAIR_LANE" -eq 0 ] || check_args+=(--repair-lane)
   if [ -n "${FM_GUARD_READINESS_CONFIG:-}" ]; then
@@ -221,7 +244,10 @@ run_ci_guard() {  # <repo-relative script> <args...>
   [ "$rc" -eq 0 ] || GUARD_FAILED=1
 }
 if [ -x "$TOPLEVEL/bin/fm-fast-guards.sh" ]; then
-  run_ci_guard bin/fm-fast-guards.sh --base "$RESOLVED_BASE" --root "$TOPLEVEL" --skip-lint --skip-readiness
+  fast_args=(--base "$RESOLVED_BASE" --root "$TOPLEVEL" --skip-lint)
+  [ -z "$RECORD_DIR" ] || fast_args+=(--record-dir "$RECORD_DIR")
+  [ "$REPAIR_LANE" -eq 0 ] || fast_args+=(--repair-lane)
+  run_ci_guard bin/fm-fast-guards.sh "${fast_args[@]}"
 else
   run_ci_guard bin/fm-pr-guards.sh --base "$BASE_SHA"
   run_ci_guard bin/fm-test-run.sh --check-coverage
