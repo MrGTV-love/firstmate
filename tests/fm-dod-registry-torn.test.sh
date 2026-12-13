@@ -10,8 +10,8 @@
 #   hold that copy's name, or anything else takes the name before the cut. A complete line that is
 #   invalid stops reads and every writer with REGISTRY_CORRUPT and is never moved, torn line or
 #   not, and a registry that ends in a complete line is only appended to. Cleanup removes no
-#   fixture as unnamed while a half-written row, which may name it, is there or saved. The
-#   review-record ledger keeps refusing a torn last line.
+#   fixture while a half-written row, which may name it, is there or saved. The command whose writer
+#   died can simply be run again. The review-record ledger keeps refusing a torn last line.
 # - Authority: registered contract registry-torn-line-r3, cards T1 to T3.
 # - Boundary: bin/fm-dod-registry.py public CLI, the registry bytes, the files beside it, and the
 #   regression fixtures its rows name.
@@ -847,15 +847,17 @@ test_torn_review_ledger_still_stops_its_reader() {
   pass "a torn review-record ledger still stops its reader"
 }
 
-# grade_fail <digit> <command...>: the command, which runs the registry CLI, grades DOD-A FAIL on the
-# commit made of that digit. The fixture it writes is the only record of what failed.
-grade_fail() {
-  local sha40 sha64
-  sha40=$(printf "$1%.0s" {1..40})
-  sha64=$(printf "$1%.0s" {1..64})
-  shift
-  "$@" record-outcome --dod-id DOD-A --verdict FAIL --repo example/repo --commit-sha "$sha40" --surface-tree-sha "$sha40" \
-    --reader-model claude-sonnet-5-5 --author-families openai --skill-receipt-sha256 "$sha64" --json
+# grade <verdict> <digit> <command...>: the command, which runs the registry CLI, grades DOD-A on the
+# commit made of that digit. A FAIL's fixture is the only record of what failed; REUSE names an
+# earlier one for it to refer to instead of writing its own.
+grade() {
+  local verdict=$1 sha40 sha64
+  sha40=$(printf "$2%.0s" {1..40})
+  sha64=$(printf "$2%.0s" {1..64})
+  shift 2
+  "$@" record-outcome --dod-id DOD-A --verdict "$verdict" --repo example/repo --commit-sha "$sha40" --surface-tree-sha "$sha40" \
+    --reader-model claude-sonnet-5-5 --author-families openai --skill-receipt-sha256 "$sha64" --no-isolated \
+    --regression-fixture-path "${REUSE:-}" --json
 }
 
 # A FAIL's fixture is written before the row that names it, and cleanup removes fixtures no row
@@ -878,7 +880,7 @@ test_cleanup_keeps_fixtures_a_half_written_row_may_name() {
       printf '{"no":"row names this"}\n' > "$stray"
       out=$(reg prune-fixtures --json 2>&1) || fail "$label: cleanup failed on a complete registry: $out"
       [ ! -e "$stray" ] || fail "$label: cleanup kept an unnamed fixture although no line was half-written"
-      rc=0; grade_fail 1 run_shim "$HOME_DIR/trace" /dev/null "die-append-$cut" >/dev/null 2>&1 || rc=$?
+      rc=0; grade FAIL 1 run_shim "$HOME_DIR/trace" /dev/null "die-append-$cut" >/dev/null 2>&1 || rc=$?
       assert_equals 9 "$rc" "$label: the writer did not die part-way through its row"
       kept=$(find "$fixtures" -name '*.json')
       [ -f "$kept" ] || fail "$label: expected the one fixture the dead writer left, got: ${kept:-none}"
@@ -893,10 +895,10 @@ PY
       for flag in --json --retire-settled --json; do
         out=$(reg prune-fixtures "$flag" 2>&1) || fail "$label: prune-fixtures $flag failed: $out"
         cmp "$HOME_DIR/fixture" "$kept" || fail "$label: prune-fixtures $flag removed or changed the fixture of a half-written FAIL"
-        [ "$flag" != --json ] || assert_contains "$out" '"orphan_cleanup_paused_by_torn_line":true' "$label: the result does not say why cleanup kept unnamed fixtures"
+        [ "$flag" != --json ] || assert_contains "$out" '"cleanup_paused_by_torn_line":true' "$label: the result does not say that cleanup is paused"
       done
       [ -f "$(torn_files)" ] || fail "$label: the half-written line was not saved beside the registry"
-      out=$(grade_fail 2 reg 2>&1) || fail "$label: the next FAIL was not recorded: $out"
+      out=$(grade FAIL 2 reg 2>&1) || fail "$label: the next FAIL was not recorded: $out"
       cmp "$HOME_DIR/fixture" "$kept" || fail "$label: recording the next FAIL removed the fixture of a half-written one"
       mv "$(torn_files)" "$HOME_DIR/"
       out=$(reg prune-fixtures --json 2>&1) || fail "$label: cleanup failed once the saved line was moved away: $out"
@@ -905,6 +907,71 @@ PY
     done
   done
   pass "cleanup keeps every fixture a half-written row may name, and removes unnamed ones again once that line is moved away"
+}
+
+# A FAIL can refer to the fixture an earlier FAIL wrote. Once a PASS came after that earlier FAIL its
+# fixture may be retired, but a later FAIL that refers to it protects it again, and so must that
+# FAIL's half-written row. Once the saved line is moved away, retiring works as before.
+test_cleanup_keeps_a_settled_fixture_a_half_written_row_may_reuse() {
+  local cut label rc kept out
+  for cut in newline '"event"'; do
+    label="reused fixture, row cut at $cut"
+    new_home "reuse-${cut//[^a-z]/}"
+    cp "$CLEAN" "$LEDGER"
+    grade FAIL 1 reg >/dev/null || fail "$label: the first FAIL was not recorded"
+    grade PASS 1 reg >/dev/null || fail "$label: the PASS after it was not recorded"
+    kept=$(find "$HOME_DIR/data/regression-fixtures" -name '*.json')
+    cp "$kept" "$HOME_DIR/fixture"
+    rc=0; REUSE="$kept" grade FAIL 1 run_shim "$HOME_DIR/trace" /dev/null "die-append-$cut" >/dev/null 2>&1 || rc=$?
+    assert_equals 9 "$rc" "$label: the writer did not die part-way through its row"
+    out=$(reg prune-fixtures --retire-settled --json 2>&1) || fail "$label: prune-fixtures --retire-settled failed: $out"
+    cmp "$HOME_DIR/fixture" "$kept" || fail "$label: retiring removed the fixture a half-written FAIL may refer to"
+    assert_contains "$out" "$LEDGER.torn-" "$label: the refusal to clean up does not name the saved line to look at"
+    mv "$(torn_files)" "$HOME_DIR/"
+    out=$(reg prune-fixtures --retire-settled --json 2>&1) || fail "$label: retiring failed once the saved line was moved away: $out"
+    [ ! -e "$kept" ] || fail "$label: a settled fixture was not retired once the saved line was moved away"
+  done
+  pass "cleanup keeps a settled fixture that a half-written row may refer to, and retires it once that line is moved away"
+}
+
+# write_as <writer> <command...>: the command, which runs the registry CLI, does that writer's write.
+write_as() {
+  local writer=$1
+  shift
+  case $writer in
+    register) "$@" register --dod-id DOD-NEW --contract "${FROM:-$CONTRACT}" --stage implementation --repo example/repo --json ;;
+    settle) "$@" settle --dod-id DOD-A --json ;;
+    record-outcome) grade FAIL 1 "$@" ;;
+  esac
+}
+
+# What a dead writer did before its row must not stop the same command from being run again. A dead
+# register leaves its stored contract: the same contract goes through, another one is still refused.
+test_the_command_whose_writer_died_can_be_run_again() {
+  local cut writer label rc out stored other="$TMP_ROOT/other-contract.md"
+  sed 's/contains greeting/contains another greeting/' "$CONTRACT" > "$other"
+  ! cmp -s "$CONTRACT" "$other" || fail "the other contract is not different"
+  for cut in newline '"event"'; do
+    for writer in register settle record-outcome; do
+      label="$writer, row cut at $cut"
+      new_home "again-$writer-${cut//[^a-z]/}"
+      cp "$CLEAN" "$LEDGER"
+      rc=0; write_as "$writer" run_shim "$HOME_DIR/trace" /dev/null "die-append-$cut" >/dev/null 2>&1 || rc=$?
+      assert_equals 9 "$rc" "$label: the writer did not die part-way through its row"
+      stored="$DOD_DIR/DOD-NEW.md"
+      if [ "$writer" = register ]; then
+        cmp "$CONTRACT" "$stored" || fail "$label: the dead register did not leave its stored contract"
+        FROM="$other" expect_refused DOD_REVISION_IMMUTABLE "$stored" "$label, another contract" write_as register reg
+        cmp "$CONTRACT" "$stored" || fail "$label: registering another contract changed the stored one"
+        chmod 644 "$stored"
+      fi
+      out=$(write_as "$writer" reg 2>&1) || fail "$label: running the same command again failed: $out"
+      [ "$writer" = register ] || continue
+      assert_equals 444 "$(mode_of "$stored")" "$label: the stored contract is not read-only"
+      reg resolve DOD-NEW --json >/dev/null || fail "$label: the registration does not resolve"
+    done
+  done
+  pass "register, settle and record-outcome can be run again after their writer died, and a different contract is still refused"
 }
 
 torn_test_cases=(
@@ -926,5 +993,7 @@ torn_test_cases=(
   test_reads_skip_a_torn_last_line_and_change_nothing
   test_torn_review_ledger_still_stops_its_reader
   test_cleanup_keeps_fixtures_a_half_written_row_may_name
+  test_cleanup_keeps_a_settled_fixture_a_half_written_row_may_reuse
+  test_the_command_whose_writer_died_can_be_run_again
 )
 fm_test_run_cases "${torn_test_cases[@]}" -- "$@"

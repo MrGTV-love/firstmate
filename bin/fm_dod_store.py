@@ -15,6 +15,7 @@ import re
 import secrets
 import stat
 import subprocess
+import sys
 import threading
 import time
 
@@ -300,9 +301,11 @@ def _atomic_link_0444(dest: Path, raw_bytes: bytes, *, staging_path: Path | None
 
 
 def write_immutable_contract(dest: Path, raw_bytes: bytes) -> None:
+    """Store an unregistered DOD-ID's contract, or reuse the identical one left by a registration that died before its row."""
     _atomic_link_0444(dest, raw_bytes, staging_path=None, exists_code="DOD_REVISION_IMMUTABLE",
                       exists_msg=f"contract revision already exists at {dest}; mint a new -r<N> DOD-ID with --supersedes-dod-id",
-                      staging_code="DOD_REVISION_IMMUTABLE", io_code="REGISTRY_UNAVAILABLE", allow_identical=False)
+                      staging_code="DOD_REVISION_IMMUTABLE", io_code="REGISTRY_UNAVAILABLE", allow_identical=True, any_bytes=True)
+    with contextlib.suppress(OSError): _sync_dir(dest.parent)  # the dead registration may not have synced the name
 
 
 def write_regression_fixture(fixtures_dir: Path, dest_name: str, raw_bytes: bytes, staging_path: Path | None = None) -> Path:
@@ -477,7 +480,7 @@ def enforce_fixture_store_capacity(fixtures_dir: Path, limit_count: int | None =
     sizes = [e.lstat().st_size for e in (fixtures_dir.iterdir() if fixtures_dir.exists() else ())
              if not os.path.islink(str(e)) and e.is_file() and e.suffix == ".json" and not e.name.startswith(".")]
     if (limit_count is not None and (len(sizes) + 1) > limit_count) or (limit_bytes is not None and (sum(sizes) + adding_bytes) > limit_bytes):
-        raise RegistryError("REGISTRY_CAPACITY_EXCEEDED", f"fixture store capacity exceeded (count={len(sizes)}, bytes={sum(sizes)}); settle or raise limit", 1)
+        raise RegistryError("REGISTRY_CAPACITY_EXCEEDED", f"fixture store capacity exceeded (count={len(sizes)}, bytes={sum(sizes)}); settle, raise the limit, or move away a saved half-written registry line, which pauses cleanup", 1)
 
 
 def enforce_repo_ledger_gitignore(repo_root: Path | None, ack_tracked_ledger: bool = False) -> None:
@@ -491,12 +494,13 @@ def enforce_repo_ledger_gitignore(repo_root: Path | None, ack_tracked_ledger: bo
 def _prune_under_locks(review_fd, dod_fd: int | None, registry_path: Path, fixtures_dir: Path, state_dir: Path | None, *, limit_count: int | None = None,
                        limit_bytes: int | None = None, retention_days: int | None = None, retire_settled: bool = False, settled_prs: set[str] | None = None) -> dict:
     referenced, protected, settled = collect_protected_fixture_refs(read_review_rows(review_fd), read_all_rows(dod_fd), state_dir=state_dir, extra_settled_prs=settled_prs)
-    # A fixture is written before its row, so a half-written row may be the only one naming it, and may stop short of the name.
-    torn = _has_torn_line(dod_fd, registry_path)
-    orphans = prune_orphan_fixtures(fixtures_dir, referenced, keep_unreferenced=torn)
+    # A half-written row may name a fixture no other row names, or protect one that looks settled, and may stop short of the
+    # name. So it pauses both kinds of cleanup until someone has read it and moved it away.
+    paused = _has_torn_line(dod_fd, registry_path)
+    orphans = prune_orphan_fixtures(fixtures_dir, referenced, keep_unreferenced=paused)
     retired = (retire_settled_fixtures(dod_fd, fixtures_dir, settled, protected, limit_count, limit_bytes, retention_days, retire_all_settled=retire_settled)
-               if dod_fd is not None and (retire_settled or any(v is not None for v in (limit_count, limit_bytes, retention_days))) else [])
-    return {"ok": True, "orphans_removed": orphans, "orphan_cleanup_paused_by_torn_line": torn, "retired_fixtures": retired, "protected_count": len(protected)}
+               if dod_fd is not None and not paused and (retire_settled or any(v is not None for v in (limit_count, limit_bytes, retention_days))) else [])
+    return {"ok": True, "orphans_removed": orphans, "cleanup_paused_by_torn_line": paused, "retired_fixtures": retired, "protected_count": len(protected)}
 
 
 def prune_regression_fixtures(scope: str = "home", repo_root: str | None = None, registry_override: str | None = None, home: Path | str | None = None,
@@ -504,8 +508,12 @@ def prune_regression_fixtures(scope: str = "home", repo_root: str | None = None,
                               retire_settled: bool = False, settled_prs: set[str] | None = None, ack_tracked_ledger: bool = False) -> dict:
     hdir, _, _, reg_path, fx_dir = _prepare_store_ctx(scope, repo_root, registry_override, home, write_repo=True, ack_tracked_ledger=ack_tracked_ledger)
     with _acquire_custody_locks(hdir, reg_path, exclusive=True, create_registry=bool(retire_settled or any(v is not None for v in (max_fixtures, max_bytes, retention_days))), use_state_lock=(scope != "repo")) as (rfd, dfd):
-        return _prune_under_locks(rfd, dfd, reg_path, fx_dir, resolve_state_dir(hdir) if scope != "repo" else None,
-                                  limit_count=max_fixtures, limit_bytes=max_bytes, retention_days=retention_days, retire_settled=retire_settled, settled_prs=settled_prs)
+        result = _prune_under_locks(rfd, dfd, reg_path, fx_dir, resolve_state_dir(hdir) if scope != "repo" else None,
+                                    limit_count=max_fixtures, limit_bytes=max_bytes, retention_days=retention_days, retire_settled=retire_settled, settled_prs=settled_prs)
+    if result["cleanup_paused_by_torn_line"]:
+        print(f"note: no fixture was removed: a half-written line at the end of {reg_path}, or saved as {reg_path.parent / _torn_prefix(reg_path)}*, "
+              "may name one; read the saved line, then move it away to let cleanup resume", file=sys.stderr)
+    return result
 
 
 maintain_regression_store = prune_regression_fixtures
@@ -534,8 +542,9 @@ def register_contract(*, dod_id: str, contract_path: Path, raw_bytes: bytes, sta
             raise RegistryError("DOD_ALREADY_REGISTERED", f"DOD-ID '{dod_id}' is already registered; mint a new -r<N> revision with --supersedes-dod-id {dod_id}", 2)
         if supersedes_dod_id and not any(r.get("event") == "registered" and r.get("dod_id") == supersedes_dod_id for r in rows):
             raise RegistryError("SUPERSEDED_DOD_NOT_FOUND", f"--supersedes-dod-id '{supersedes_dod_id}' is not registered", 2)
-        created = contract_path.resolve() != dest_path
-        write_immutable_contract(dest_path, raw_bytes) if created else os.chmod(str(dest_path), 0o444)
+        created = contract_path.resolve() != dest_path and not os.path.lexists(dest_path)  # only then is it this call's to remove
+        if contract_path.resolve() != dest_path: write_immutable_contract(dest_path, raw_bytes)
+        os.chmod(str(dest_path), 0o444)
         stored_path = str(dest_path)
         if scope == "repo" and repo_root_path is not None:
             with contextlib.suppress(ValueError): stored_path = dest_path.relative_to(repo_root_path).as_posix()
