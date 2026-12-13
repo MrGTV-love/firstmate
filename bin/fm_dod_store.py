@@ -274,19 +274,19 @@ def append_row(fd: int, row: dict) -> None:
 
 
 def _atomic_link_0444(dest: Path, raw_bytes: bytes, *, staging_path: Path | None, exists_code: str,
-                      exists_msg: str, staging_code: str, io_code: str, allow_identical: bool, any_bytes: bool = False, replace: bool = False) -> Path:
+                      exists_msg: str, staging_code: str, io_code: str, allow_identical: bool, any_bytes: bool = False) -> Path:
     dest.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     def _existing() -> Path:
         if allow_identical and read_regular_file_bytes(dest, "existing file", allow_nul=any_bytes) == raw_bytes: return dest
         raise RegistryError(exists_code, exists_msg, 1 if exists_code == "FIXTURE_COLLISION" else 2)
-    if not replace and os.path.lexists(str(dest)): return _existing()
+    if os.path.lexists(str(dest)): return _existing()
     tmp = Path(staging_path) if staging_path is not None else dest.parent / f".{dest.name}.{os.getpid()}.{secrets.token_hex(6)}.tmp"
     fd, created = -1, False
     try:
         fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL | O_NOFOLLOW, 0o444); created = True
         with os.fdopen(fd, "wb", closefd=True) as fh:
             fd = -1; fh.write(raw_bytes); fh.flush(); os.fchmod(fh.fileno(), 0o444); os.fsync(fh.fileno())
-        try: (os.replace if replace else os.link)(str(tmp), str(dest))
+        try: os.link(str(tmp), str(dest))
         except FileExistsError: return _existing()
         with contextlib.suppress(OSError): _sync_dir(dest.parent)
         return dest
@@ -300,18 +300,18 @@ def _atomic_link_0444(dest: Path, raw_bytes: bytes, *, staging_path: Path | None
             with contextlib.suppress(OSError): os.unlink(str(tmp))
 
 
-def _left_by_dead_registration(path: Path, raw_bytes: bytes) -> bool:
-    """Whether an unregistered DOD-ID's contract name holds a regular file, not a link, with exactly these bytes."""
-    try:
-        return read_regular_file_bytes(path, "leftover contract", allow_nul=True) == raw_bytes
-    except RegistryError:
-        return False
-
-
-def write_immutable_contract(dest: Path, raw_bytes: bytes, *, replace: bool = False) -> None:
+def write_immutable_contract(dest: Path, raw_bytes: bytes) -> None:
     _atomic_link_0444(dest, raw_bytes, staging_path=None, exists_code="DOD_REVISION_IMMUTABLE",
                       exists_msg=f"contract revision already exists at {dest}; mint a new -r<N> DOD-ID with --supersedes-dod-id",
-                      staging_code="DOD_REVISION_IMMUTABLE", io_code="REGISTRY_UNAVAILABLE", allow_identical=False, replace=replace)
+                      staging_code="DOD_REVISION_IMMUTABLE", io_code="REGISTRY_UNAVAILABLE", allow_identical=False)
+
+
+def _holds_exactly(path: Path, raw_bytes: bytes) -> bool:
+    """Whether path is a regular file, not a link, with exactly these bytes."""
+    try:
+        return read_regular_file_bytes(path, "stored contract", allow_nul=True) == raw_bytes
+    except RegistryError:
+        return False
 
 
 def write_regression_fixture(fixtures_dir: Path, dest_name: str, raw_bytes: bytes, staging_path: Path | None = None) -> Path:
@@ -549,10 +549,12 @@ def register_contract(*, dod_id: str, contract_path: Path, raw_bytes: bytes, sta
         if supersedes_dod_id and not any(r.get("event") == "registered" and r.get("dod_id") == supersedes_dod_id for r in rows):
             raise RegistryError("SUPERSEDED_DOD_NOT_FOUND", f"--supersedes-dod-id '{supersedes_dod_id}' is not registered", 2)
         created = contract_path.resolve() != dest_path
-        # A registration that died before its row left its contract. Never adopt a file found here: write this call's own over it.
-        name = dod_dir.resolve() / f"{dod_id}.md"
-        if leftover := created and _left_by_dead_registration(name, raw_bytes): dest_path = name
-        write_immutable_contract(dest_path, raw_bytes, replace=leftover) if created else os.chmod(str(dest_path), 0o444)
+        # A registration that died before its row left its contract at this ID's name. That file is only ever read, since
+        # anyone may have put another there by now: this call's copy goes beside it. Any other file there is refused, as always.
+        name = dod_dir / f"{dod_id}.md"
+        beside = created and _holds_exactly(name, raw_bytes)
+        if beside: dest_path = dod_dir.resolve() / f"{dod_id}.{secrets.token_hex(6)}.md"
+        write_immutable_contract(dest_path, raw_bytes) if created else os.chmod(str(dest_path), 0o444)
         stored_path = str(dest_path)
         if scope == "repo" and repo_root_path is not None:
             with contextlib.suppress(ValueError): stored_path = dest_path.relative_to(repo_root_path).as_posix()
@@ -563,9 +565,12 @@ def register_contract(*, dod_id: str, contract_path: Path, raw_bytes: bytes, sta
                "adoption": {"contract_review_exit": review_exit, "reviewer_model": reviewer_model or doc_reviewer or ("tier0-fast-path" if tier0 else ""),
                             "approved_by": approved_by, "supersedes_dod_id": supersedes_dod_id},
                "registered_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
-        try: append_row(dfd, row)
+        try:
+            if beside and not _holds_exactly(name, raw_bytes):
+                raise RegistryError("DOD_REVISION_IMMUTABLE", f"contract revision at {name} changed while registering; mint a new -r<N> DOD-ID with --supersedes-dod-id", 2)
+            append_row(dfd, row)
         except Exception:
-            if created and not leftover:
+            if created:
                 with contextlib.suppress(OSError): os.chmod(str(dest_path), 0o644); os.unlink(str(dest_path))
             raise
     return {"ok": True, "record": row, "registry_path": str(reg_path)}

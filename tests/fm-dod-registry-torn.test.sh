@@ -948,7 +948,7 @@ write_as() {
 # What a dead writer did before its row must not stop the same command from being run again. A dead
 # register leaves its stored contract: the same contract goes through, another one is still refused.
 test_the_command_whose_writer_died_can_be_run_again() {
-  local cut writer label rc out stored other="$TMP_ROOT/other-contract.md"
+  local cut writer label rc out id stored other="$TMP_ROOT/other-contract.md"
   sed 's/contains greeting/contains another greeting/' "$CONTRACT" > "$other"
   ! cmp -s "$CONTRACT" "$other" || fail "the other contract is not different"
   for cut in newline '"event"'; do
@@ -964,11 +964,12 @@ test_the_command_whose_writer_died_can_be_run_again() {
         FROM="$other" expect_refused DOD_REVISION_IMMUTABLE "$stored" "$label, another contract" write_as register reg
         cmp "$CONTRACT" "$stored" || fail "$label: registering another contract changed the stored one"
         chmod 644 "$stored"
+        id=$(identity_of "$stored")
       fi
       out=$(write_as "$writer" reg 2>&1) || fail "$label: running the same command again failed: $out"
       [ "$writer" = register ] || continue
-      assert_equals 444 "$(mode_of "$stored")" "$label: the stored contract is not read-only"
       reg resolve DOD-NEW --json >/dev/null || fail "$label: the registration does not resolve"
+      assert_equals "$id 644" "$(identity_of "$stored") $(mode_of "$stored")" "$label: the dead register's file was replaced or changed"
     done
   done
   pass "register, settle and record-outcome can be run again after their writer died, and a different contract is still refused"
