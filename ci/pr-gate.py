@@ -262,6 +262,7 @@ def resolve_git_identity(repo: Path, base_ref: Optional[str]) -> Dict[str, str]:
     parents = parts[1:] if len(parts) > 1 else []
 
     env_head = validate_expected_head(head_commit)
+    base_ref = _SMOKE.resolve_workflow_dispatch_base(repo, base_ref, parents, run_git)
     if len(parents) >= 2:
         is_merge_commit = "true"
         default_base = parents[0]

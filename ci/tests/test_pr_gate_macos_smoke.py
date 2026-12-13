@@ -164,7 +164,7 @@ class TestPrGateMacosSmoke(unittest.TestCase):
             (repo / "docs/n.md").write_text("hi\n", encoding="utf-8")
             hints_p = repo / "tests/manifests/weight-hints.tsv"
             hints_p.write_text("parallel\ttests/fm-a.test.sh\t20000\n", encoding="utf-8")
-            for args in (["init", "-q"], ["config", "user.email", "t@e"], ["config", "user.name", "t"], ["add", "."], ["commit", "-qm", "b"]):
+            for args in (["init", "-q", "-b", "main"], ["config", "user.email", "t@e"], ["config", "user.name", "t"], ["add", "."], ["commit", "-qm", "b"]):
                 subprocess.run(["git", "-C", str(repo), *args], check=True)
             base_sha = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
             (repo / "docs/n.md").write_text("doc only\n", encoding="utf-8")
@@ -173,12 +173,21 @@ class TestPrGateMacosSmoke(unittest.TestCase):
             self.assertEqual(subprocess.run([sys.executable, str(PR_GATE_PATH), "plan", "--base", base_sha, "--github-output", str(gh_doc)], cwd=repo, capture_output=True).returncode, 0)
             self.assertIn("macos_shards=\n", gh_doc.read_text(encoding="utf-8"))
 
+            subprocess.run(["git", "-C", str(repo), "checkout", "-qb", "fm/feat", base_sha], check=True)
             (repo / "tests/fm-a.test.sh").write_text("#!/usr/bin/env bash\necho ch\n", encoding="utf-8")
             subprocess.run(["git", "-C", str(repo), "commit", "-qam", "h"], check=True)
+            (repo / "docs/n.md").write_text("trailing docs commit\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "commit", "-qam", "docs-tail"], check=True)
             head_sha = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
             gh_sh = tmp / "gh_sh.txt"
             self.assertEqual(subprocess.run([sys.executable, str(PR_GATE_PATH), "plan", "--base", base_sha, "--github-output", str(gh_sh)], cwd=repo, capture_output=True).returncode, 0)
             self.assertIn('"lane_id":"1of1"', gh_sh.read_text(encoding="utf-8"))
+            sh_wd = tmp / "shallow_wd"
+            subprocess.run(["git", "clone", "-q", "--depth", "2", "--branch", "fm/feat", f"file://{repo}", str(sh_wd)], check=True)
+            wd_env = dict(os.environ, GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/fm/feat")
+            self.assertEqual(subprocess.run([sys.executable, str(PR_GATE_PATH), "plan", "--base", "HEAD^1", "--out", str(tmp / "wd.json")], cwd=sh_wd, env=wd_env, capture_output=True).returncode, 0)
+            wd_pl = json.loads((tmp / "wd.json").read_text(encoding="utf-8"))
+            self.assertEqual((wd_pl["macos_mode"], wd_pl["git"]["merge_base"], wd_pl["macos_shards"][0]["units"]), ("full", base_sha, ["changed:tests/fm-a.test.sh"]))
 
             hints_p.unlink()
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -227,27 +236,15 @@ class TestPrGateMacosSmoke(unittest.TestCase):
             self.assertEqual(pr_gate.verify_plan_completeness(plan, [mac_u["script"], p1["script"], p2["script"]]), (True, "ok"))
             bad_mac = json.loads(json.dumps(plan))
             bad_mac["macos_shards"][0]["units"] = [p1["id"]]
-            ok, msg = pr_gate.verify_plan_completeness(bad_mac, [])
-            self.assertFalse(ok)
-            self.assertIn("UNASSIGNED_MACOS_ONLY_UNIT", msg)
-
+            self.assertIn("UNASSIGNED_MACOS_ONLY_UNIT", pr_gate.verify_plan_completeness(bad_mac, [])[1])
             no_shards = json.loads(json.dumps(plan))
-            no_shards["changed_files"], no_shards["changed_units"] = ["bin/x.sh"], [p1, p2]
-            no_shards["macos_shards"] = []
+            no_shards["changed_files"], no_shards["changed_units"], no_shards["macos_shards"] = ["bin/x.sh"], [p1, p2], []
             no_shards["required_lanes"].remove("changed-macos-1of1")
-            ok2, msg2 = pr_gate.verify_plan_completeness(no_shards, [])
-            self.assertFalse(ok2)
-            self.assertIn("MISSING_MACOS_SMOKE_UNIT", msg2)
-
+            self.assertIn("MISSING_MACOS_SMOKE_UNIT", pr_gate.verify_plan_completeness(no_shards, [])[1])
             too_many = json.loads(json.dumps(plan))
-            too_many["macos_shards"] = [
-                {"lane_id": "1of2", "units": [mac_u["id"]]},
-                {"lane_id": "2of2", "units": [p1["id"]]},
-            ]
+            too_many["macos_shards"] = [{"lane_id": "1of2", "units": [mac_u["id"]]}, {"lane_id": "2of2", "units": [p1["id"]]}]
             too_many["required_lanes"] = ["changed-linux-1of1", "changed-macos-1of2", "changed-macos-2of2"]
-            ok3, msg3 = pr_gate.verify_plan_completeness(too_many, [])
-            self.assertFalse(ok3)
-            self.assertIn("MACOS_SMOKE_SHARD_LIMIT", msg3)
+            self.assertIn("MACOS_SMOKE_SHARD_LIMIT", pr_gate.verify_plan_completeness(too_many, [])[1])
 
             bad_touched = json.loads(json.dumps(plan))
             bad_touched["macos_shards"][0]["units"] = [mac_u["id"]]
@@ -286,12 +283,13 @@ class TestPrGateMacosSmoke(unittest.TestCase):
                 p.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
                 p.chmod(0o755)
             fg = root / "bin/fm-fast-guards.sh"
-            fg.write_text("#!/usr/bin/env bash\nsleep 1.2\nexit 0\n", encoding="utf-8")
+            fg.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
             fg.chmod(0o755)
             (root / "ci/tests/test_pr_gate.py").write_text("import unittest\nclass T(unittest.TestCase):\n def test_ok(self): pass\n", encoding="utf-8")
             with mock.patch.object(pr_gate, "resolve_pinned_tool", return_value=("/bin/true", "1", None)):
                 live_chks = {c["id"]: c for c in pr_gate.run_plan_policy_checks(root, {"git": {"merge_base": "HEAD"}, "changed_files": [], "flags": {}})}
             self.assertEqual(live_chks["policy:fast-guards"]["class"], "PASS")
+            fg.write_text("#!/usr/bin/env bash\nmkfifo \"$0.fifo\" && exec 3<>\"$0.fifo\" && read -r _ <&3\n", encoding="utf-8")
             (root / "pr_gate_macos_smoke.py").write_text(SMOKE_PATH.read_text(encoding="utf-8"), encoding="utf-8")
             mut_p = root / "pg_1s.py"
             mut_p.write_text(src.replace("timeout_s=1800,", "timeout_s=1,", 1), encoding="utf-8")

@@ -10,7 +10,8 @@ touched test scripts under a bounded smoke estimate budget.
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, Iterable, List, Sequence, Tuple
+import os
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 PR_MAX_MACOS_SHARDS = 1
 PR_MACOS_SMOKE_BUDGET_S = 180.0
@@ -206,3 +207,32 @@ def verify_macos_smoke_plan(
         return False, f"MACOS_SMOKE_SELECTION_MISMATCH: missing={missing} extra={extra}"
 
     return True, "ok"
+
+
+def resolve_workflow_dispatch_base(
+    repo: Any,
+    base_ref: Optional[str],
+    parents: Sequence[str],
+    run_git_fn: Callable[[Any, List[str]], Tuple[int, str, str]],
+) -> Optional[str]:
+    """Resolve full PR merge-base against main on non-main workflow_dispatch runs."""
+    if os.environ.get("GITHUB_EVENT_NAME", "").strip() != "workflow_dispatch":
+        return base_ref
+    if len(parents) >= 2 or os.environ.get("GITHUB_REF", "").strip() == "refs/heads/main":
+        return base_ref
+    if base_ref is not None and base_ref.strip() != "HEAD^1":
+        return base_ref
+    src, sout, _ = run_git_fn(repo, ["rev-parse", "--is-shallow-repository"])
+    has_origin = run_git_fn(repo, ["remote", "get-url", "origin"])[0] == 0
+    if has_origin and src == 0 and sout.strip() == "true":
+        if run_git_fn(repo, ["fetch", "--no-tags", "--unshallow", "origin", "+refs/heads/main:refs/remotes/origin/main"])[0] != 0:
+            run_git_fn(repo, ["fetch", "--no-tags", "--deepen=200", "origin", "+refs/heads/main:refs/remotes/origin/main"])
+    elif has_origin and run_git_fn(repo, ["rev-parse", "--verify", "refs/remotes/origin/main^{commit}"])[0] != 0:
+        run_git_fn(repo, ["fetch", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main"])
+    for cand in ("refs/remotes/origin/main", "origin/main", "refs/heads/main", "main"):
+        crc, cout, _ = run_git_fn(repo, ["rev-parse", "--verify", f"{cand}^{{commit}}"])
+        if crc == 0 and cout.strip():
+            mrc, mout, _ = run_git_fn(repo, ["merge-base", cout.strip(), "HEAD"])
+            if mrc == 0 and mout.strip():
+                return mout.strip()
+    return base_ref
