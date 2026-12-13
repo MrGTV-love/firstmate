@@ -258,6 +258,9 @@ snapshot_run_progress() {  # <no-progress-seconds> <command...>
 . "$SCRIPT_DIR/fm-merge-authority-lib.sh"
 # shellcheck source=bin/fm-hold-reason-lib.sh
 . "$SCRIPT_DIR/fm-hold-reason-lib.sh"
+# shellcheck source=bin/fm-fleet-snapshot-state-lib.sh
+# shellcheck disable=SC1091
+. "$SCRIPT_DIR/fm-fleet-snapshot-state-lib.sh"
 
 usage() {
   cat <<'EOF'
@@ -271,6 +274,8 @@ finished-run read cache under state/.nm-read-cache-<id>/ as observational side e
 
 --contribution-input emits the canonical local backlog/tasks ownership pair only,
 without worker observations or cross-home collection.
+--backlog-only emits only the local structured backlog under fm-fleet-backlog.v1,
+without reading state/ metadata or probing endpoints.
 --home-input emits uncapped local backlog and direct reports with worker observations,
 without contribution polling or cross-home summaries (fm-fleet-home-input.v1).
 
@@ -332,7 +337,7 @@ OUTPUT_MODE=
 EMIT_HOME_INPUT_PATH=
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --json|--secondmate-home-summary|--contribution-input|--home-input)
+    --json|--secondmate-home-summary|--contribution-input|--home-input|--backlog-only)
       if [ -n "$OUTPUT_MODE" ]; then
         usage >&2
         exit 2
@@ -520,10 +525,11 @@ current_pr_url_in_file_to() {  # <file> <out-var>
 }
 
 backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
-  local backlog=${1:-$BACKLOG}
-  if [ ! -f "$backlog" ]; then
-    jq -n --arg path "$backlog" '{path:$path,present:false,records:[]}'
-    return 0
+  local backlog=${1:-$BACKLOG} tmp_backlog='' rc=0
+  snapshot_confined_backlog_tmp "$backlog" tmp_backlog || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    [ "$rc" -eq 3 ] && { jq -n --arg path "$backlog" '{path:$path,present:false,records:[]}'; return 0; }
+    return 1
   fi
 
   set -o pipefail
@@ -713,16 +719,21 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
           | .captain_actionable = (.hold_bucket == "live")
         else . end)
     | del(.section,.order)
-  ' < "$backlog" | fm_hold_reason_decode_stream json
+  ' < "$tmp_backlog" | fm_hold_reason_decode_stream json
+  rc=$?
+  rm -f -- "$tmp_backlog"
+  return "$rc"
 )
 
 SNAPSHOT_TASK_DIR=
+SNAPSHOT_STATE_IDENTITY=
 SNAPSHOT_TASK_METAS=()
 SNAPSHOT_TASK_META_COUNT=0
 
 snapshot_task_cleanup() {
   [ -z "$SNAPSHOT_TASK_DIR" ] || rm -rf -- "$SNAPSHOT_TASK_DIR"
   SNAPSHOT_TASK_DIR=
+  SNAPSHOT_STATE_IDENTITY=
   SNAPSHOT_TASK_METAS=()
   SNAPSHOT_TASK_META_COUNT=0
 }
@@ -751,20 +762,7 @@ snapshot_mark_optional_present() {  # <source> <destination>
 }
 
 snapshot_task_generation_is_current() {  # <captured-meta> <id>
-  local captured_meta=$1 id=$2 current_meta captured_gen current_gen captured_contents current_contents
-  current_meta="$STATE/$id.meta"
-  [ -f "$current_meta" ] || return 1
-  meta_value_to "$captured_meta" spawn_gen captured_gen
-  if [ -n "$captured_gen" ]; then
-    meta_value_to "$current_meta" spawn_gen current_gen
-    [ "$current_gen" = "$captured_gen" ]
-  else
-    # Legacy metadata has no generation token. Exact equality is the strongest
-    # available identity check and still detects ordinary teardown/relaunches.
-    captured_contents=$(<"$captured_meta") || return 1
-    current_contents=$(<"$current_meta") || return 1
-    [ "$current_contents" = "$captured_contents" ]
-  fi
+  snapshot_validate_meta_current "$1" "$2"
 }
 
 # Copy a task's status log into the snapshot. A log past the read limit
@@ -822,7 +820,7 @@ snapshot_capture_status() {  # <source> <destination> [<identity-out-var>]
 }
 
 prefetch_task_observations() {  # <meta> <id>
-  local meta=$1 id=$2 remote_host current_file endpoint_file current_pid='' current_rc=0
+  local meta=$1 id=$2 remote_host current_file endpoint_file current_pid='' current_rc=0 gen_rc=0
   local status_log status_capture status_ident report_path report_capture
   local backend target endpoint_exists=null agent_alive=not_checked generation_current=1
   meta_value_to "$meta" remote_host remote_host
@@ -833,7 +831,17 @@ prefetch_task_observations() {  # <meta> <id>
   report_path="$DATA/$id/report.md"
   report_capture="$SNAPSHOT_TASK_DIR/$id.report"
 
-  snapshot_task_generation_is_current "$meta" "$id" || generation_current=0
+  if snapshot_task_generation_is_current "$meta" "$id"; then
+    gen_rc=0
+  else
+    gen_rc=$?
+  fi
+  if [ "$gen_rc" -eq 2 ]; then
+    : > "$SNAPSHOT_TASK_DIR/$id.invalid-meta"
+    return 0
+  elif [ "$gen_rc" -ne 0 ]; then
+    generation_current=0
+  fi
   if [ "$generation_current" = 1 ]; then
     snapshot_capture_status "$status_log" "$status_capture" status_ident || current_rc=1
     status_open_decisions_checkpoint_carry "$status_log" "$status_capture" "$status_ident"
@@ -870,7 +878,16 @@ prefetch_task_observations() {  # <meta> <id>
   [ -z "$current_pid" ] || wait "$current_pid" || current_rc=1
   # All mutable observations must belong to the metadata generation captured in
   # the manifest. If teardown/relaunch raced any read, discard the whole sample.
-  if ! snapshot_task_generation_is_current "$meta" "$id"; then
+  if snapshot_task_generation_is_current "$meta" "$id"; then
+    gen_rc=0
+  else
+    gen_rc=$?
+  fi
+  if [ "$gen_rc" -eq 2 ]; then
+    rm -f -- "$status_capture" "$report_capture" "$current_file" "$endpoint_file"
+    : > "$SNAPSHOT_TASK_DIR/$id.invalid-meta"
+    return 0
+  elif [ "$gen_rc" -ne 0 ]; then
     rm -f -- "$status_capture" "$report_capture"
     jq -n '{state:"unknown",source:"none",detail:"task generation changed during snapshot",raw:""}' \
       > "$current_file" || current_rc=1
@@ -886,34 +903,11 @@ prefetch_task_observations() {  # <meta> <id>
 # window rather than five in series, while every command bound remains owned by
 # fm-timeout-lib.sh.
 prefetch_task_current_states() {
-  local meta captured_meta id index=0 rc=0 read_slot=0 pid
+  local meta id index=0 rc=0 read_slot=0 pid
   local -a pids=()
   snapshot_task_cleanup
   SNAPSHOT_TASK_DIR=$(umask 077; mktemp -d "${TMPDIR:-/tmp}/fm-fleet-tasks.$SNAPSHOT_OWNER_TOKEN.XXXXXX") || return 1
-  # Keep the metadata generation that selected each task beside its observations.
-  # Publishers replace metadata atomically, so copying before workers start gives
-  # composition one coherent task manifest even if publication or teardown races it.
-  for meta in "$STATE"/*.meta; do
-    [ -e "$meta" ] || continue
-    id=${meta##*/}
-    id=${id%.meta}
-    captured_meta="$SNAPSHOT_TASK_DIR/$id.meta"
-    if ! cp -- "$meta" "$captured_meta" 2>"$captured_meta.copy-error"; then
-      # Teardown may unlink a task after the glob selected it but before cp opens
-      # it. That task is no longer in the inventory; other copy failures remain
-      # fatal rather than silently producing a partial snapshot.
-      if [ ! -e "$meta" ]; then
-        rm -f -- "$captured_meta" "$captured_meta.copy-error"
-        continue
-      fi
-      cat "$captured_meta.copy-error" >&2
-      snapshot_task_cleanup
-      return 1
-    fi
-    rm -f -- "$captured_meta.copy-error"
-    SNAPSHOT_TASK_METAS[SNAPSHOT_TASK_META_COUNT]=$captured_meta
-    SNAPSHOT_TASK_META_COUNT=$((SNAPSHOT_TASK_META_COUNT + 1))
-  done
+  snapshot_prefetch_stage_metas || { snapshot_task_cleanup; return 1; }
   while [ "$index" -lt "$SNAPSHOT_TASK_META_COUNT" ]; do
     if [ "$index" -ge "$FM_SNAPSHOT_LOCAL_READ_CONCURRENCY" ]; then
       snapshot_wait_current_read_slot read_slot "${pids[@]}" || rc=1
@@ -1156,27 +1150,33 @@ task_json_one() {  # <captured-meta> - prints one task record
 # observations: a record starts as soon as a slot frees, and the finished files are
 # merged in id order.
 task_json_lines() {
-  local meta id index=0 read_slot=0 pid rc=0 _FM_STATUS_STAT_BATCH=''
-  local -a pids=() files=()
+  local meta id index=0 read_slot=0 pid rc=0 valid_count=0 _FM_STATUS_STAT_BATCH=''
+  local -a pids=() files=() valid_files=()
   # Captures are immutable after observation joins. Share one stat scan across
   # their read-only folds, never with live-log or checkpoint carry validation.
   _fm_status_stat_batch_into "$SNAPSHOT_TASK_DIR" _FM_STATUS_STAT_BATCH
   while [ "$index" -lt "$SNAPSHOT_TASK_META_COUNT" ]; do
-    if [ "$index" -ge "$FM_SNAPSHOT_LOCAL_READ_CONCURRENCY" ]; then
-      snapshot_wait_current_read_slot read_slot "${pids[@]}" || rc=1
-    else
-      read_slot=$index
-    fi
     meta=${SNAPSHOT_TASK_METAS[index]}
     id=${meta##*/}
     id=${id%.meta}
-    files[index]="$SNAPSHOT_TASK_DIR/$id.task.json"
-    task_json_one "$meta" > "${files[index]}" &
+    if [ -e "$SNAPSHOT_TASK_DIR/$id.invalid-meta" ]; then
+      index=$((index + 1))
+      continue
+    fi
+    if [ "$valid_count" -ge "$FM_SNAPSHOT_LOCAL_READ_CONCURRENCY" ]; then
+      snapshot_wait_current_read_slot read_slot ${pids[@]+"${pids[@]}"} || rc=1
+    else
+      read_slot=$valid_count
+    fi
+    files[valid_count]="$SNAPSHOT_TASK_DIR/$id.task.json"
+    task_json_one "$meta" > "${files[valid_count]}" &
     pids[read_slot]=$!
+    valid_files[valid_count]=${files[valid_count]}
+    valid_count=$((valid_count + 1))
     index=$((index + 1))
   done
-  if [ "$index" -gt 0 ]; then
-    for pid in "${pids[@]}"; do
+  if [ "$valid_count" -gt 0 ]; then
+    for pid in ${pids[@]+"${pids[@]}"}; do
       wait "$pid" || rc=1
     done
   fi
@@ -1184,11 +1184,11 @@ task_json_lines() {
     snapshot_task_cleanup
     return 1
   fi
-  if [ "$index" -eq 0 ]; then
+  if [ "$valid_count" -eq 0 ]; then
     printf '[]\n'
     return 0
   fi
-  jq -s 'sort_by(.id)' ${files[@]+"${files[@]}"}
+  jq -s 'sort_by(.id)' ${valid_files[@]+"${valid_files[@]}"}
 }
 
 # Main-home current-inventory validity: same orphan / unstructured-current checks
@@ -2299,15 +2299,16 @@ scout_report_lines() {
 }
 
 BACKLOG_JSON=$(backlog_json) || { echo "fm-fleet-snapshot: backlog read failed" >&2; exit 1; }
+[ "$OUTPUT_MODE" != backlog-only ] || { snapshot_emit_backlog_only "$BACKLOG_JSON"; exit $?; }
+
 contribution_tasks_json() {
-  local meta id task_kind url head merge_authority=unknown authority_resolved=0
+  local meta id task_kind url head merge_authority=unknown authority_resolved=0 contrib_stage
   local -a rows=()
-  for meta in "$STATE"/*.meta; do
-    [ -f "$meta" ] && [ ! -L "$meta" ] || continue
+  snapshot_stage_contrib_dir contrib_stage || return 1
+  for meta in "$contrib_stage"/*.meta; do
+    [ -e "$meta" ] || continue
     id=${meta##*/}
     id=${id%.meta}
-    # Merge authority is a property of this home's away record, not of one task,
-    # so it is resolved once for the whole snapshot.
     if [ "$authority_resolved" = 0 ]; then
       authority_resolved=1
       if fm_merge_authority_resolve "$FM_HOME" "$STATE" "$meta" "$id"; then
@@ -2319,6 +2320,7 @@ contribution_tasks_json() {
     meta_value_to "$meta" pr_head head
     rows+=("$id" "$task_kind" "$url" "$head")
   done
+  rm -rf -- "$contrib_stage"
   # One jq for the entire task inventory; four positional arguments per task.
   jq -n --arg merge_authority "$merge_authority" \
     '[ $ARGS.positional as $rows
