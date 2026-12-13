@@ -168,36 +168,47 @@ test_env_and_midsession_overrides_isolate_sibling_sessions() {
   assert_equals "repair-slot" "$FM_RESOLVED_POSTURE" "mismatched lstart PID override must be rejected"
   assert_absent "$pid_file" "mismatched lstart PID override file must be unlinked lazily"
 
-  # 5. Nested independent harness boundary: Claude(supervisor) -> Pi(FM_POSTURE=direct-dev) and Pi(supervisor) -> Claude(FM_POSTURE=direct-dev).
-  cat > "$TMP_ROOT/pi/nested-check.mjs" <<'JS'
+  # 5. Nested independent harness boundary via pinned npm package path (@earendil-works/pi-coding-agent/dist/cli.mjs, no /pi/ segment):
+  local pi_pkg_cli="$TMP_ROOT/pkg/node_modules/@earendil-works/pi-coding-agent/dist/cli.mjs"
+  mkdir -p "$(dirname "$pi_pkg_cli")"
+  cat > "$pi_pkg_cli" <<'JS'
+import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-const [root, home] = process.argv.slice(2);
+const [mode, root, home, cli, claudeBin] = process.argv.slice(2);
 const mod = await import(pathToFileURL(`${root}/.pi/extensions/lib/fm-operational-input.ts`).href);
-process.stdout.write(mod.resolveFirstmatePosture(home, home).posture);
+if (mode === "child-under-claude") {
+  const ts1 = mod.resolveFirstmatePosture(home, home).posture;
+  const sh1 = spawnSync("/bin/bash", ["-c", '"$1" get --root "$2"', "_", cli, home], { encoding: "utf8" }).stdout.trim();
+  spawnSync("/bin/bash", ["-c", '"$1" session repair-slot --root "$2" >/dev/null', "_", cli, home], { encoding: "utf8" });
+  const shSet = spawnSync("/bin/bash", ["-c", '("$1" get --root "$2")', "_", cli, home], { encoding: "utf8" }).stdout.trim();
+  const tsSet = mod.resolveFirstmatePosture(home, home).posture;
+  spawnSync("/bin/bash", ["-c", '"$1" session clear --root "$2" >/dev/null', "_", cli, home], { encoding: "utf8" });
+  const shClr = spawnSync("/bin/bash", ["-c", '"$1" get --root "$2"', "_", cli, home], { encoding: "utf8" }).stdout.trim();
+  process.stdout.write(`ts=${ts1},${tsSet} sh=${sh1},${shSet},${shClr}`);
+} else {
+  process.env.PI_TERMINAL_OWNER_PID = String(process.pid);
+  process.env.PI_SESSION_ID = "pi-pkg-outer";
+  delete process.env.FM_POSTURE;
+  spawnSync("/bin/bash", ["-c", '"$1" session supervisor --root "$2" >/dev/null', "_", cli, home], { encoding: "utf8" });
+  const child = spawnSync(claudeBin, ["-c", 'export FM_POSTURE=direct-dev; a=$("$1" get --root "$2"); b=$( ("$1" get --root "$2") ); "$1" session clear --root "$2" >/dev/null; c=$("$1" get --root "$2"); printf "%s,%s,%s" "$a" "$b" "$c"; :', "_", cli, home], { encoding: "utf8" }).stdout.trim();
+  const parentAfter = mod.resolveFirstmatePosture(home, home).posture;
+  spawnSync("/bin/bash", ["-c", '"$1" session clear --root "$2" >/dev/null', "_", cli, home], { encoding: "utf8" });
+  process.stdout.write(`claude=${child} parent=${parentAfter}`);
+}
 JS
   # shellcheck disable=SC2016
   out_a=$(clean_posture_env "$fake_bin/claude" -c '
     export CLAUDE_PID="$$" CLAUDE_CODE_SESSION_ID="claude-outer"
     "$1" session supervisor --root "$2" >/dev/null || exit 1
-    sh_child=$(FM_POSTURE=direct-dev "$3/pi" -c "\"\$1\" get --root \"\$2\" && \"\$1\" session clear --root \"\$2\" >/dev/null && \"\$1\" get --root \"\$2\"; :" _ "$1" "$2")
-    ts_child=$(FM_POSTURE=direct-dev node "$4" "$5" "$2")
+    pkg_out=$(FM_POSTURE=direct-dev node "$3" child-under-claude "$4" "$2" "$1" "$5")
     parent_after=$("$1" get --root "$2")
     "$1" session clear --root "$2" >/dev/null || exit 1
-    printf "sh=%s ts=%s parent=%s\n" "${sh_child//$'\''\n'\''/,}" "$ts_child" "$parent_after"
+    printf "%s parent=%s\n" "$pkg_out" "$parent_after"
     :
-  ' _ "$POSTURE_CLI" "$home" "$fake_bin" "$TMP_ROOT/pi/nested-check.mjs" "$ROOT")
-  assert_equals "sh=direct-dev,direct-dev ts=direct-dev parent=supervisor" "$out_a" "nested Pi under Claude neither inherits nor clears parent Claude supervisor override"
-  # shellcheck disable=SC2016
-  out_b=$(clean_posture_env "$fake_bin/pi" -c '
-    export PI_TERMINAL_OWNER_PID="$$" PI_SESSION_ID="pi-outer"
-    "$1" session supervisor --root "$2" >/dev/null || exit 1
-    sh_child=$(FM_POSTURE=direct-dev "$3/claude" -c "\"\$1\" get --root \"\$2\" && \"\$1\" session clear --root \"\$2\" >/dev/null && \"\$1\" get --root \"\$2\"; :" _ "$1" "$2")
-    parent_after=$("$1" get --root "$2")
-    "$1" session clear --root "$2" >/dev/null || exit 1
-    printf "sh=%s parent=%s\n" "${sh_child//$'\''\n'\''/,}" "$parent_after"
-    :
-  ' _ "$POSTURE_CLI" "$home" "$fake_bin")
-  assert_equals "sh=direct-dev,direct-dev parent=supervisor" "$out_b" "nested Claude under Pi neither inherits nor clears parent Pi supervisor override"
+  ' _ "$POSTURE_CLI" "$home" "$pi_pkg_cli" "$ROOT" "$fake_bin/claude")
+  assert_equals "ts=direct-dev,repair-slot sh=direct-dev,repair-slot,direct-dev parent=supervisor" "$out_a" "npm-package Pi under Claude isolates overrides, honors same-session descendants, and preserves parent Claude on clear"
+  out_b=$(clean_posture_env node "$pi_pkg_cli" parent-over-claude "$ROOT" "$home" "$POSTURE_CLI" "$fake_bin/claude")
+  assert_equals "claude=direct-dev,direct-dev,direct-dev parent=supervisor" "$out_b" "nested Claude under npm-package Pi neither inherits nor clears parent Pi supervisor override"
   pass "fm-posture: env overrides, conversation overrides, and PID+lstart overrides isolate sibling sessions"
 }
 test_claude_agy_cursor_hooks_across_modes_and_session_bypasses() {
@@ -206,103 +217,45 @@ test_claude_agy_cursor_hooks_across_modes_and_session_bypasses() {
   make_checkout "$home" 1; : > "$home/state/task1.meta"; : > "$home/config/supervision-host-off"
   mkdir -p "$fake_bin"; ln -s /bin/bash "$fake_bin/claude"; ln -s /bin/bash "$fake_bin/agy"
 
-  # 1. Non-supervisor modes (repair-slot and direct-dev) even with leaked foreign FM_HOME:
   for mode in repair-slot direct-dev; do
     clean_posture_env "$POSTURE_CLI" set "$mode" --root "$home" >/dev/null
-
-    local expected_hdr
-    expected_hdr=$(clean_posture_env "$POSTURE_CLI" header --root "$home")
-
-    # Claude SessionStart (startup and resume) emits exact 3-line header, never lock-refused digest or nudge.
-    out=$(printf '{"source":"startup","session_id":"c-1"}' \
-      | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$main_home" FM_CONFIG_OVERRIDE="$main_home/config" \
-        "$ROOT/bin/fm-sessionstart-run.sh")
+    local expected_hdr; expected_hdr=$(clean_posture_env "$POSTURE_CLI" header --root "$home")
+    out=$(printf '{"source":"startup","session_id":"c-1"}' | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$main_home" FM_CONFIG_OVERRIDE="$main_home/config" "$ROOT/bin/fm-sessionstart-run.sh")
     expect_code 0 $? "Claude SessionStart startup in $mode"
     assert_equals "$expected_hdr" "$out" "Claude SessionStart in $mode matches exact 3-line header"
     assert_absent "$home/state/.lock" "SessionStart in $mode must not acquire state/.lock"
     assert_absent "$home/state/.session-start-complete" "SessionStart in $mode must not mark startup complete"
-
-    out=$(printf '{"source":"resume","session_id":"c-1"}' \
-      | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$main_home" \
-        "$ROOT/bin/fm-sessionstart-run.sh")
+    out=$(printf '{"source":"resume","session_id":"c-1"}' | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$main_home" "$ROOT/bin/fm-sessionstart-run.sh")
     assert_equals "$expected_hdr" "$out" "Claude SessionStart resume in $mode matches exact 3-line header"
-
-    # Cursor duplicate payload on Claude SessionStart still stands down silently.
-    out=$(printf '{"source":"startup","cursor_version":"2026.08.11","session_id":"cur-dup"}' \
-      | clean_posture_env FM_ROOT_OVERRIDE="$home" "$ROOT/bin/fm-sessionstart-run.sh")
+    out=$(printf '{"source":"startup","cursor_version":"2026.08.11","session_id":"cur-dup"}' | clean_posture_env FM_ROOT_OVERRIDE="$home" "$ROOT/bin/fm-sessionstart-run.sh")
     [ -z "$out" ] || fail "Cursor duplicate payload on Claude SessionStart must stay silent, got: $out"
-
-    # Cursor SessionStart wraps exact 3-line header in additional_context JSON.
-    out=$(printf '{"session_id":"cur-1"}' \
-      | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$main_home" \
-        "$ROOT/bin/fm-sessionstart-cursor.sh" --source startup)
+    out=$(printf '{"session_id":"cur-1"}' | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$main_home" "$ROOT/bin/fm-sessionstart-cursor.sh" --source startup)
     msg=$(printf '%s' "$out" | jq -r '.additional_context')
     assert_equals "$expected_hdr" "$msg" "Cursor SessionStart additional_context matches exact 3-line header in $mode"
-
-    # agy SessionStart wraps exact 3-line header in injectSteps systemMessage JSON.
-    out=$(printf '{"source":"startup"}' \
-      | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$main_home" \
-        "$ROOT/bin/fm-sessionstart-agy.sh")
+    out=$(printf '{"source":"startup"}' | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$main_home" "$ROOT/bin/fm-sessionstart-agy.sh")
     msg=$(printf '%s' "$out" | jq -r '.injectSteps[0].systemMessage.systemMessage')
     assert_equals "$expected_hdr" "$msg" "agy SessionStart injectSteps matches exact 3-line header in $mode"
-
-    # Claude Stop guard, auto-arm, PreToolUse watcher-arm check, and direct fm-watch-arm.sh stand down.
-    rc=0
-    out=$(printf '{"stop_hook_active":false,"session_id":"c-1"}' \
-      | clean_posture_env CLAUDECODE=1 FM_ROOT_OVERRIDE="$home" FM_HOME="$main_home" \
-        "$ROOT/bin/fm-turnend-guard.sh" --claude 2>&1) || rc=$?
-    expect_code 0 "$rc" "Claude Stop guard stands down in $mode"
-    [ -z "$out" ] || fail "Claude Stop guard in $mode must be silent, got: $out"
-
-    rc=0
-    out=$(printf '{"stop_hook_active":false,"session_id":"c-1"}' \
-      | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$main_home" \
-        "$ROOT/bin/fm-claude-stop-autoarm.sh" 2>&1) || rc=$?
-    expect_code 0 "$rc" "Claude Stop autoarm stands down in $mode"
-    [ -z "$out" ] || fail "Claude Stop autoarm in $mode must be silent, got: $out"
-
-    # PreToolUse watcher-arm check denies watcher arming with explicit non-supervisor diagnostic while allowing ordinary commands.
-    rc=0
-    out=$(printf '{"tool_name":"Bash","tool_input":{"command":"bin/fm-watch-arm.sh"},"session_id":"c-1"}' \
-      | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$home" \
-        "$ROOT/bin/fm-arm-pretool-check.sh" --claude 2>&1) || rc=$?
+    rc=0; out=$(printf '{"stop_hook_active":false,"session_id":"c-1"}' | clean_posture_env CLAUDECODE=1 FM_ROOT_OVERRIDE="$home" FM_HOME="$main_home" "$ROOT/bin/fm-turnend-guard.sh" --claude 2>&1) || rc=$?
+    expect_code 0 "$rc" "Claude Stop guard stands down in $mode"; [ -z "$out" ] || fail "Claude Stop guard in $mode must be silent, got: $out"
+    rc=0; out=$(printf '{"stop_hook_active":false,"session_id":"c-1"}' | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$main_home" "$ROOT/bin/fm-claude-stop-autoarm.sh" 2>&1) || rc=$?
+    expect_code 0 "$rc" "Claude Stop autoarm stands down in $mode"; [ -z "$out" ] || fail "Claude Stop autoarm in $mode must be silent, got: $out"
+    rc=0; out=$(printf '{"tool_name":"Bash","tool_input":{"command":"bin/fm-watch-arm.sh"},"session_id":"c-1"}' | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$home" "$ROOT/bin/fm-arm-pretool-check.sh" --claude 2>&1) || rc=$?
     expect_code 2 "$rc" "Claude PreToolUse arm check denies watcher arming in $mode"
     assert_contains "$out" "watcher-non-supervisor" "Claude PreToolUse arm check emits non-supervisor diagnostic in $mode"
-
-    rc=0
-    out=$(printf '{"tool_name":"Bash","tool_input":{"command":"printf '\''%%s\\n'\'' fm-watch"},"session_id":"c-1"}' \
-      | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$home" \
-        "$ROOT/bin/fm-arm-pretool-check.sh" --claude 2>&1) || rc=$?
+    rc=0; out=$(printf '{"tool_name":"Bash","tool_input":{"command":"printf '\''%%s\\n'\'' fm-watch"},"session_id":"c-1"}' | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$home" "$ROOT/bin/fm-arm-pretool-check.sh" --claude 2>&1) || rc=$?
     expect_code 0 "$rc" "Claude PreToolUse arm check allows ordinary commands mentioning fm-watch text in $mode"
     [ -z "$out" ] || fail "Claude PreToolUse arm check must stay silent on ordinary commands mentioning fm-watch in $mode, got: $out"
-
-    rc=0
-    out=$(clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$home" \
-      "$ROOT/bin/fm-watch-arm.sh" 2>&1) || rc=$?
+    rc=0; out=$(clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$home" "$ROOT/bin/fm-watch-arm.sh" 2>&1) || rc=$?
     expect_code 0 "$rc" "fm-watch-arm.sh stands down cleanly in $mode"
     assert_contains "$out" "stood down" "fm-watch-arm.sh reports posture stand-down in $mode"
     assert_absent "$home/state/.watch.lock" "fm-watch-arm.sh must not touch .watch.lock in $mode"
-
-    # agy Stop stands down cleanly with {} and PreToolUse denies watcher arming with non-supervisor diagnostic.
-    rc=0
-    out=$(printf '{"terminationReason":"NO_TOOL_CALL","executionNum":1}' \
-      | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$main_home" \
-        "$ROOT/bin/fm-turnend-guard-agy.sh" 2>&1) || rc=$?
-    expect_code 0 "$rc" "agy Stop hook stands down in $mode"
-    assert_equals "{}" "$out" "agy Stop hook returns {} in $mode"
-
-    rc=0
-    out=$(printf '{"toolCall":{"args":{"command":"bin/fm-watch-arm.sh"}}}' \
-      | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$home" \
-        "$ROOT/bin/fm-arm-pretool-check.sh" --agy 2>&1) || rc=$?
+    rc=0; out=$(printf '{"terminationReason":"NO_TOOL_CALL","executionNum":1}' | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$main_home" "$ROOT/bin/fm-turnend-guard-agy.sh" 2>&1) || rc=$?
+    expect_code 0 "$rc" "agy Stop hook stands down in $mode"; assert_equals "{}" "$out" "agy Stop hook returns {} in $mode"
+    rc=0; out=$(printf '{"toolCall":{"args":{"command":"bin/fm-watch-arm.sh"}}}' | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$home" "$ROOT/bin/fm-arm-pretool-check.sh" --agy 2>&1) || rc=$?
     expect_code 0 "$rc" "agy PreToolUse arm check exits 0 with JSON deny in $mode"
     assert_contains "$out" '"decision":"deny"' "agy PreToolUse arm check denies watcher arming in $mode"
     assert_contains "$out" "watcher-non-supervisor" "agy PreToolUse arm check names watcher-non-supervisor in $mode"
-
-    rc=0
-    out=$(printf '{"tool_input":{"command":"bin/fm-watch-arm.sh"},"session_id":"cur-1"}' \
-      | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$home" \
-        "$ROOT/bin/fm-arm-pretool-check.sh" --cursor 2>&1) || rc=$?
+    rc=0; out=$(printf '{"tool_input":{"command":"bin/fm-watch-arm.sh"},"session_id":"cur-1"}' | clean_posture_env FM_ROOT_OVERRIDE="$home" FM_HOME="$home" "$ROOT/bin/fm-arm-pretool-check.sh" --cursor 2>&1) || rc=$?
     expect_code 0 "$rc" "Cursor PreToolUse arm check exits 0 with JSON deny in $mode"
     assert_contains "$out" '"permission":"deny"' "Cursor PreToolUse arm check denies watcher arming in $mode"
     assert_contains "$out" "watcher-non-supervisor" "Cursor PreToolUse arm check names watcher-non-supervisor in $mode"
@@ -912,13 +865,8 @@ JS
   cp -RL "$ROOT/.pi" "$omp_recovery_repo/.pi"
   setup_mock_pi_node_modules "$omp_recovery_repo"
 
-  rc=0
-  out=$(clean_posture_env \
-    NODE_NO_WARNINGS=1 \
-    FM_NON_SUPERVISOR=1 \
-    FM_POSTURE=repair-slot \
-    REPO="$omp_recovery_repo" \
-    node --input-type=module 2>&1 <<'JS'
+  cat > "$TMP_ROOT/omp/recover-and-pending.mjs" <<'JS'
+import { existsSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 const repo = process.env.REPO;
@@ -983,10 +931,42 @@ for (const kind of ["omp", "pi"]) {
     }
   }
 }
+// Pending-header ordering: session_start produces unclaimed non-supervisor header, then session switches to supervisor BEFORE first before_agent_start:
+delete process.env.FM_NON_SUPERVISOR;
+spawnSync(`${repo}/bin/fm-posture.sh`, ["set", "repair-slot", "--root", repo], { encoding: "utf8" });
+for (const kind of ["omp", "pi"]) {
+  rmSync(`${repo}/state/.lock`, { force: true });
+  rmSync(`${repo}/state/.session-start-complete`, { force: true });
+  const handlers = new Map();
+  const pi = {
+    on(event, h) { handlers.set(event, [...(handlers.get(event) ?? []), h]); },
+    registerCommand() {}, registerTool() {}, sendMessage() {}, sendUserMessage: async () => {},
+    events: { on() {}, emit() {} },
+  };
+  const guardPath = kind === "omp" ? `${repo}/.omp/extensions/fm-primary-turnend-guard.ts` : `${repo}/.pi/extensions/fm-primary-turnend-guard.ts`;
+  const gMod = await import(pathToFileURL(guardPath).href + `?case=pend_${kind}`);
+  gMod.default(pi);
+  const sid = `pend-${kind}`;
+  const ctx = { sessionManager: { getSessionId: () => sid, getSessionFile: () => `${repo}/s.jsonl` } };
+  for (const h of handlers.get("session_start") ?? []) await h({ type: "session_start", reason: "startup" }, ctx);
+  // fixed-wait: pacing - allow non-supervisor session_start child to finish producing its unclaimed header before posture switch
+  await new Promise((r) => setTimeout(r, 150));
+  spawnSync(`${repo}/bin/fm-posture.sh`, ["session", "supervisor", "--root", repo, "--session-id", sid], { encoding: "utf8" });
+  let firstMsg = "";
+  for (const h of handlers.get("before_agent_start") ?? []) {
+    const res = await h({ type: "before_agent_start", prompt: "first turn after switch" }, ctx);
+    if (res?.message?.content) firstMsg = String(res.message.content);
+  }
+  if (!firstMsg.includes("FIRSTMATE_OP: v1 session-start:") || !firstMsg.includes("SESSION START") || !existsSync(`${repo}/state/.lock`)) {
+    throw new Error(`${kind} reused stale unclaimed non-supervisor header instead of bootstrapping supervisor: lock=${existsSync(`${repo}/state/.lock`)} msg=${firstMsg}`);
+  }
+}
 process.exit(0);
 JS
-  ) || rc=$?
-  expect_code 0 "$rc" "omp and Pi recover live from FM_NON_SUPERVISOR=1 launch markers: $out"
+  ln -sf "$(command -v node)" "$TMP_ROOT/omp/omp"
+  rc=0
+  out=$(clean_posture_env NODE_NO_WARNINGS=1 FM_NON_SUPERVISOR=1 FM_POSTURE=repair-slot REPO="$omp_recovery_repo" "$TMP_ROOT/omp/omp" "$TMP_ROOT/omp/recover-and-pending.mjs" 2>&1) || rc=$?
+  expect_code 0 "$rc" "omp and Pi recover live from FM_NON_SUPERVISOR=1 and replace unclaimed non-supervisor headers on pre-turn supervisor switch: $out"
 
   pass "malformed inputs, symlinks, TZ changes, colliding IDs, inert-launch recovery, and shell-vs-TS resolver parity hold"
 }

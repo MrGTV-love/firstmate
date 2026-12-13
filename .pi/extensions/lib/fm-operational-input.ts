@@ -206,26 +206,45 @@ export function resolveFirstmateEffectivePaths(
 const HARNESS_NAMES = ["claude", "codex", "opencode", "grok", "kimi", "pi-signed", "pi", "omp", "dsh", "dsh-tui", "agy", "antigravity", "cursor", "cursor-agent"] as const;
 
 function classifyProcessHarness(comm: string, args: string): string {
-  if (/__omp_worker_/.test(args)) return "__worker__";
+  if (/(?:^|\s)\S+\s+__omp_worker_/.test(args)) return "__worker__";
   const normalizeFam = (n: string): string => (n === "pi-signed" ? "pi" : n === "dsh-tui" ? "dsh" : n === "antigravity" ? "agy" : n === "cursor-agent" ? "cursor" : n);
-  const base = (comm.trim().split("/").pop() ?? "").toLowerCase();
-  for (const name of HARNESS_NAMES) {
-    if (base === name) return normalizeFam(name);
+  const words = args.trim().split(/\s+/).filter(Boolean);
+  const argv0 = (words[0] ?? "").toLowerCase();
+  const base = ((argv0 || comm.trim()).split("/").pop() ?? "").toLowerCase();
+  const commBase = (comm.trim().split("/").pop() ?? "").toLowerCase();
+  if (/^(?:node|nodejs|bun|python|python3(?:\.\d+)?)$/.test(base) || /^(?:node|nodejs|bun|python|python3(?:\.\d+)?)$/.test(commBase)) {
+    const scriptWord = words.slice(1).find((w) => !w.startsWith("-"))?.toLowerCase() ?? "";
+    if (scriptWord) {
+      const wrapped = `/${scriptWord}/`;
+      if (wrapped.includes("/@oh-my-pi/pi-coding-agent/") || wrapped.endsWith("/omp/")) return "omp";
+      if (wrapped.includes("/@earendil-works/pi-coding-agent/") || wrapped.includes("/pi-coding-agent/") || wrapped.endsWith("/pi/") || wrapped.endsWith("/pi-signed/")) return "pi";
+      if (wrapped.includes("/@deepseek-ai/dsh/") || wrapped.endsWith("/dsh/") || wrapped.endsWith("/dsh-tui/")) return "dsh";
+      if (wrapped.includes("/cursor-agent/")) return "cursor";
+      const segs = scriptWord.split("/");
+      for (const name of HARNESS_NAMES) {
+        if (segs.includes(name)) return normalizeFam(name);
+      }
+    }
   }
-  const argv0 = (args.trim().split(/\s+/)[0] ?? "").toLowerCase();
-  for (const candidate of [comm.toLowerCase(), argv0]) {
+  for (const name of HARNESS_NAMES) {
+    if (base === name || commBase === name) return normalizeFam(name);
+  }
+  for (const candidate of [argv0, comm.trim().toLowerCase()]) {
     const segs = candidate.split("/");
     for (const name of HARNESS_NAMES) {
       if (segs.includes(name)) return normalizeFam(name);
     }
   }
-  if (/node|python|bun/.test(base)) {
-    const lowerArgs = args.toLowerCase();
-    for (const name of HARNESS_NAMES) {
-      if (new RegExp(`(?:^|[/\\s])${name}(?:[/\\s]|$)`).test(lowerArgs)) return normalizeFam(name);
-    }
-  }
   return "";
+}
+
+function readPsField(field: "ppid" | "comm" | "args", pid: number): string {
+  try {
+    const res = spawnSync("ps", ["-o", `${field}=`, "-p", String(pid)], { encoding: "utf8" });
+    return res.status === 0 ? (res.stdout ?? "").trim() : "";
+  } catch {
+    return "";
+  }
 }
 
 function collectSessionLineage(maxHops = 16): { pids: number[]; harness: string } {
@@ -234,26 +253,15 @@ function collectSessionLineage(maxHops = 16): { pids: number[]; harness: string 
   let walkPid = process.pid;
   for (let hop = 0; hop < maxHops && Number.isInteger(walkPid) && walkPid > 1; hop += 1) {
     if (pids.includes(walkPid)) break;
-    let nextPid = NaN;
-    let fam = "";
-    try {
-      const info = spawnSync("ps", ["-o", "ppid=,comm=,args=", "-p", String(walkPid)], { encoding: "utf8" });
-      if (info.status !== 0) {
-        if (hop === 0) pids.push(walkPid);
-        break;
-      }
-      const line = (info.stdout ?? "").trim();
-      const m = line.match(/^(\d+)\s+(\S+)\s*(.*)$/);
-      if (!m) {
-        if (hop === 0) pids.push(walkPid);
-        break;
-      }
-      nextPid = Number.parseInt(m[1], 10);
-      fam = classifyProcessHarness(m[2], m[3] ?? "");
-    } catch {
+    const ppidRaw = readPsField("ppid", walkPid);
+    const commRaw = readPsField("comm", walkPid);
+    const argsRaw = readPsField("args", walkPid);
+    if (!ppidRaw && !commRaw && !argsRaw) {
       if (hop === 0) pids.push(walkPid);
       break;
     }
+    const nextPid = Number.parseInt(ppidRaw, 10);
+    const fam = classifyProcessHarness(commRaw, argsRaw);
     if (fam === "__worker__") break;
     if (fam) {
       if (!firstHarness) {

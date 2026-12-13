@@ -165,6 +165,7 @@ type SessionstartGeneration = {
   id: number;
   sessionId: string;
   source: SessionstartSource;
+  forSupervisor: boolean;
   stopping: boolean;
   delivered: boolean;
   child: ChildProcess | null;
@@ -424,12 +425,14 @@ function runSessionstartHook(generation: SessionstartGeneration): Promise<Sessio
 function createSessionstartGeneration(
   source: SessionstartSource,
   sessionId: string,
+  forSupervisor = isSupervisorPosture(root, fmHome, state, sessionId),
 ): SessionstartGeneration {
   const previous = activeSessionstartGeneration;
   const generation: SessionstartGeneration = {
     id: ++nextSessionstartGenerationId,
     sessionId,
     source,
+    forSupervisor,
     stopping: false,
     delivered: false,
     child: null,
@@ -594,7 +597,7 @@ export default function (pi: ExtensionAPI) {
       : { new: "clear", resume: "resume", fork: "fork" }[reason];
     markLoaded();
     const startIsSupervisor = isSupervisorPosture(root, fmHome, state, latestSessionId);
-    supervisorBootstrapped = startIsSupervisor;
+    supervisorBootstrapped = false;
     const startPosture = resolveFirstmatePosture(root, fmHome, state, latestSessionId);
     if (!source || Boolean(process.env.FM_TASK_ID) || (startPosture.posture === "inert" && !startIsSupervisor)) {
       sessionstartGeneration = null;
@@ -604,6 +607,7 @@ export default function (pi: ExtensionAPI) {
     sessionstartGeneration = createSessionstartGeneration(
       source as SessionstartSource,
       sid,
+      startIsSupervisor,
     );
   });
 
@@ -615,14 +619,25 @@ export default function (pi: ExtensionAPI) {
       supervisorBootstrapped = false;
     }
     let generation = sessionstartGeneration;
-    if (nowSupervisor && !supervisorBootstrapped && (!generation || generation.delivered)) {
+    if (nowSupervisor && !supervisorBootstrapped && (!generation || generation.delivered || !generation.forSupervisor)) {
       registerSessionstartExitListener();
-      generation = createSessionstartGeneration("startup", latestSessionId);
+      generation = createSessionstartGeneration("startup", latestSessionId, true);
       sessionstartGeneration = generation;
+    } else if (!nowSupervisor && generation && !generation.delivered && generation.forSupervisor) {
+      const nowPosture = resolveFirstmatePosture(root, fmHome, state, latestSessionId).posture;
+      if (nowPosture === "repair-slot" || nowPosture === "direct-dev") {
+        registerSessionstartExitListener();
+        generation = createSessionstartGeneration("startup", latestSessionId, false);
+        sessionstartGeneration = generation;
+      } else {
+        await stopSessionstartGeneration(generation);
+        sessionstartGeneration = null;
+        return;
+      }
     }
     if (!generation) return;
     const message = await claimSessionstartMessage(generation, ctx);
-    if (nowSupervisor && message) {
+    if (nowSupervisor && generation.forSupervisor && message) {
       supervisorBootstrapped = true;
     }
     markLoaded();

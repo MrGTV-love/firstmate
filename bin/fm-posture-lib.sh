@@ -190,24 +190,49 @@ fm_posture_pid_birth() {  # <pid>
   printf '%s\n' "$raw"
 }
 
-# Identify normalized harness family from untruncated argv0 + comm (macOS ps truncates comm= to 16 chars).
-_fm_posture_harness_family_to() {  # <out-var> <comm> <args>
-  local _out=$1 _comm=$2 _args=$3 _argv0 _cand _name=''
+# Classify <comm> + <args> into normalized harness family ("" when non-harness,
+# "__worker__" for omp daemon workers), recognizing untruncated argv0 and
+# npm/bun package script entrypoints (@earendil-works/pi-coding-agent,
+# @oh-my-pi/pi-coding-agent, @deepseek-ai/dsh, cursor-agent).
+_fm_posture_proc_harness_to() {  # <out-var> <comm> <args>
+  local _out=$1 _comm=$2 _args=$3 _argv0 _base _cand _name='' _w _skip_first=1 _largs
+  printf -v "$_out" '%s' ""
+  if fm_omp_daemon_worker "$_args"; then
+    printf -v "$_out" '%s' "__worker__"
+    return 0
+  fi
   _argv0=${_args%% *}
-  if [ "$FM_HARNESS_IS_CLAUDE" -eq 1 ]; then
-    _name="claude"
-  elif _cand=$(fm_harness_path_name "$_argv0" 2>/dev/null) || _cand=$(fm_harness_path_name "$_comm" 2>/dev/null); then
-    _name=$_cand
-  else
-    _cand=$(basename -- "${_argv0:-$_comm}" | tr '[:upper:]' '[:lower:]')
-    case "$_cand" in
-      *node*|*python*|*bun*)
-        for _h in claude codex opencode grok kimi pi-signed pi omp dsh agy cursor; do
-          case " $_args " in *"/$_h "*|*"/$_h/"*|*" $_h "*) _name=$_h; break ;; esac
-        done
-        ;;
-      *) _name=$_cand ;;
-    esac
+  _base=$(basename -- "${_argv0:-$_comm}" | tr '[:upper:]' '[:lower:]')
+  case "$_base" in
+    node|nodejs|bun|python|python3|python3.*)
+      for _w in $_args; do
+        if [ "$_skip_first" -eq 1 ]; then _skip_first=0; continue; fi
+        case "$_w" in -*) continue ;; esac
+        _largs=$(printf '%s' "$_w" | tr '[:upper:]' '[:lower:]')
+        case "/$_largs/" in
+          */@oh-my-pi/pi-coding-agent/*|*/omp/) _name=omp ;;
+          */@earendil-works/pi-coding-agent/*|*/pi-coding-agent/*|*/pi/|*/pi-signed/) _name=pi ;;
+          */@deepseek-ai/dsh/*|*/dsh/|*/dsh-tui/) _name=dsh ;;
+          */cursor-agent/*) _name=cursor ;;
+          */claude/*) _name=claude ;;
+          */codex/*) _name=codex ;;
+          */opencode/*) _name=opencode ;;
+          */grok/*) _name=grok ;;
+          */kimi/*) _name=kimi ;;
+          */agy/*|*/antigravity/*) _name=agy ;;
+        esac
+        break
+      done
+      ;;
+  esac
+  if [ -z "$_name" ] && fm_harness_process_matches "$_comm" "$_args"; then
+    if [ "$FM_HARNESS_IS_CLAUDE" -eq 1 ]; then
+      _name=claude
+    elif _cand=$(fm_harness_path_name "$_argv0" 2>/dev/null) || _cand=$(fm_harness_path_name "$_comm" 2>/dev/null); then
+      _name=$_cand
+    else
+      _name=$_base
+    fi
   fi
   case "$_name" in
     pi-signed) _name=pi ;;
@@ -219,17 +244,17 @@ _fm_posture_harness_family_to() {  # <out-var> <comm> <args>
 }
 
 # Walk up to 16 hops to collect this session's contiguous same-harness ancestry,
-# stopping immediately at any different harness binary so nested independent
-# harnesses never inherit or clear an enclosing parent harness's override.
+# stopping immediately at any different harness binary or package entrypoint so
+# nested independent harnesses never inherit or clear a parent's override.
 _fm_posture_harness_pids() {
   _fm_posture_ensure_lock_lib
   local pid=$$ comm args fam='' first_fam='' printed=0
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
     comm=$(fm_session_lock_proc comm "$pid") || break
     args=$(fm_session_lock_proc args "$pid")
-    fm_omp_daemon_worker "$args" && break
-    if fm_harness_process_matches "$comm" "$args"; then
-      _fm_posture_harness_family_to fam "$comm" "$args"
+    _fm_posture_proc_harness_to fam "$comm" "$args"
+    [ "$fam" = "__worker__" ] && break
+    if [ -n "$fam" ]; then
       if [ -z "$first_fam" ]; then
         first_fam=$fam
       elif [ "$fam" != "$first_fam" ]; then
@@ -313,8 +338,7 @@ _fm_posture_trusted_env_session_id() {  # <ancestry-pids>
         inner_pid=${ancestry%%$'\n'*}
         comm=$(fm_session_lock_proc comm "$inner_pid" 2>/dev/null || true)
         args=$(fm_session_lock_proc args "$inner_pid" 2>/dev/null || true)
-        fm_harness_process_matches "$comm" "$args" >/dev/null 2>&1 || true
-        _fm_posture_harness_family_to fam "$comm" "$args"
+        _fm_posture_proc_harness_to fam "$comm" "$args"
         case "$fam" in
           ''|pi|omp) ;;
           *) return 1 ;;
