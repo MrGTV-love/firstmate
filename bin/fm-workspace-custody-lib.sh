@@ -119,21 +119,40 @@ fm_custody_cow_root() {  # [<config-dir>]
   printf '%s' "$out"
 }
 
-fm_custody_repo_id() {  # <project-dir>
-  local proj=$1
-  python3 - "$proj" <<'PY'
-import hashlib, os, re, subprocess, sys
+# The address of a repository's origin, without sign-in details. An http(s) address
+# can carry a token; it identifies no repository and every copy of it is a leak, so
+# neither a store's name nor its own origin ever contains one. The name in an ssh or
+# scp address is part of the route, so those forms are returned as they are.
+fm_custody_origin_url() {  # <project-dir>
+  local url rest authority
+  url=$(GIT_TERMINAL_PROMPT=0 git -C "$1" remote get-url origin </dev/null 2>/dev/null) || return 0
+  case "$url" in
+    http://*|https://*)
+      rest=${url#*://}
+      authority=${rest%%/*}
+      url="${url%%://*}://${authority##*@}${rest#"$authority"}"
+      ;;
+  esac
+  printf '%s' "$url"
+}
+
+# The readable part of a store name: the project folder's own name.
+fm_custody_repo_slug() {  # <project-dir>
+  python3 - "$1" <<'PY'
+import os, re, sys
 p = os.path.realpath(sys.argv[1])
-slug = re.sub(r"[^A-Za-z0-9._-]+", "-", os.path.basename(p) or "repo").strip("-.") or "repo"
-res = subprocess.run(["git", "-C", p, "remote", "get-url", "origin"], stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
-ident = res.stdout.strip() if res.returncode == 0 and res.stdout.strip() else p
-digest = hashlib.sha256(ident.encode("utf-8")).hexdigest()[:8]
-print(f"{slug[:48]}-{digest}")
+print((re.sub(r"[^A-Za-z0-9._-]+", "-", os.path.basename(p) or "repo").strip("-.") or "repo")[:48])
 PY
 }
 
-fm_custody_origin_url() {  # <project-dir>
-  GIT_TERMINAL_PROMPT=0 git -C "$1" remote get-url origin </dev/null 2>/dev/null || true
+fm_custody_repo_id() {  # <project-dir>
+  local slug
+  slug=$(fm_custody_repo_slug "$1") || return 1
+  python3 - "$1" "$slug" "$(fm_custody_origin_url "$1")" <<'PY'
+import hashlib, os, sys
+ident = sys.argv[3] or os.path.realpath(sys.argv[1])
+print(f"{sys.argv[2]}-{hashlib.sha256(ident.encode('utf-8')).hexdigest()[:8]}")
+PY
 }
 
 fm_custody_default_branch() {  # <project-dir> [<explicit-base>]
@@ -145,15 +164,26 @@ fm_custody_default_branch() {  # <project-dir> [<explicit-base>]
   fm_task_copy_default_branch "$proj" 2>/dev/null || printf 'main'
 }
 
+# True when <slot-dir> is checked out of <project-dir>'s store. A store named while
+# the project's address still carried sign-in details keeps that name, so a store is
+# also the project's when it sits in the same custody root, is named for the same
+# project folder, and fetches from the same address.
 fm_custody_slot_repo_matches() {  # <project-dir> <slot-dir>
-  local proj=$1 copy=$2 slot_common root bare_expected
+  local proj=$1 copy=$2 slot_common root repos slug store url
   slot_common=$(git -C "$copy" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
   slot_common=$(CDPATH='' cd -- "$slot_common" 2>/dev/null && pwd -P) || return 1
   root=$(fm_custody_cow_root 2>/dev/null) || return 1
-  local repo_id
-  repo_id=$(fm_custody_repo_id "$proj" 2>/dev/null) || return 1
-  bare_expected=$(CDPATH='' cd -- "$root/repos/$repo_id.git" 2>/dev/null && pwd -P) || return 1
-  [ "$slot_common" = "$bare_expected" ]
+  repos=$(CDPATH='' cd -- "$root/repos" 2>/dev/null && pwd -P) || return 1
+  [ "${slot_common%/*}" = "$repos" ] || return 1
+  store=${slot_common##*/}
+  [ "$store" != "$(fm_custody_repo_id "$proj" 2>/dev/null).git" ] || return 0
+  slug=$(fm_custody_repo_slug "$proj" 2>/dev/null) || return 1
+  case "${store#"$slug"}" in
+    -[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f].git) ;;
+    *) return 1 ;;
+  esac
+  url=$(fm_custody_origin_url "$proj")
+  [ -n "$url" ] && [ "$(fm_custody_origin_url "$slot_common")" = "$url" ]
 }
 
 fm_custody_spawn_acquire() {
