@@ -55,19 +55,21 @@ exists it is kept as <review-dir>/session-record.jsonl, so the receipt can be ch
 goes to stderr, never stdout, so it cannot print a served-model or skill-receipt-sha256 line.
 """
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 BIN = Path(__file__).resolve().parent
 if str(BIN) not in sys.path:
     sys.path.insert(0, str(BIN))
 import fm_review_policy as review_policy
+import fm_review_runner_omp_pool as omp_pool
 import fm_review_staging as review_staging
 
 REPO = BIN.parent
@@ -123,6 +125,217 @@ def task_from_review_dir(review_dir):
     return review_staging.task_from_review_dir(review_dir)
 
 
+
+def is_antigravity_or_gemini_model(model):
+    """Return True when normalized selector routes to Antigravity or Gemini."""
+    return omp_pool.is_antigravity_or_gemini_model(model)
+
+
+def refuse_omp_antigravity_model(harness_name, model):
+    """Refuse Antigravity/Gemini models under omp before staging or launching."""
+    if harness_name == "omp" and is_antigravity_or_gemini_model(model):
+        raise Refused(
+            f"error: omp cannot run Antigravity/Gemini model '{model}'; "
+            "select --harness agy (or invoke agy -p) instead"
+        )
+
+
+def _should_use_codex_pool(harness_name, model):
+    """Enable pooled credential isolation strictly for omp + openai-codex/* models."""
+    if harness_name != "omp":
+        return False
+    norm = str(model or "").strip()
+    if "/" not in norm:
+        return False
+    return norm.split("/", 1)[0].strip().lower() == "openai-codex"
+
+
+def _cleanup_stale_runner_dirs(root):
+    return omp_pool._cleanup_stale_runner_dirs(root)
+
+
+def validate_omp_profile_name(profile):
+    return omp_pool.validate_omp_profile_name(profile)
+
+
+def resolve_omp_codex_pool_store(env=None):
+    return omp_pool.resolve_omp_codex_pool_store(env)
+
+
+def snapshot_file_readonly(src_path, dest_path):
+    return omp_pool.snapshot_file_readonly(src_path, dest_path)
+
+
+def snapshot_wal_store_pair(db_path, snap_dir):
+    return omp_pool.snapshot_wal_store_pair(db_path, snap_dir, snapshot_fn=snapshot_file_readonly)
+
+
+def query_active_codex_rows(snap_db_path):
+    return omp_pool.query_active_codex_rows(snap_db_path)
+
+
+def read_codex_pool_credentials(db_path, snap_dir):
+    return omp_pool.read_codex_pool_credentials(
+        db_path, snap_dir, snapshot_pair_fn=snapshot_wal_store_pair, query_fn=query_active_codex_rows
+    )
+
+
+def stage_isolated_codex_agent_dir(attempt_dir, cred):
+    return omp_pool.stage_isolated_codex_agent_dir(attempt_dir, cred)
+
+
+def _extract_structured_error_meta(output, entries):
+    return omp_pool._extract_structured_error_meta(output, entries)
+
+
+def is_codex_model_not_found_error(rc, output, entries):
+    return omp_pool.is_codex_model_not_found_error(rc, output, entries)
+
+
+def _execute_review_once(review_dir, url, head, diff_name, repo_root, model, harness_name, effort, home, worktree="", attempt_dir=None, env_override=None):
+    """Run one isolated harness attempt inside attempt_dir and inspect gates before classification."""
+    scratch = Path(attempt_dir) / "review"
+    scratch.mkdir(mode=0o700)
+    harness = HARNESSES[harness_name](home, Path(attempt_dir))
+    closure, staged, extras = stage(
+        review_dir, diff_name, head, scratch, repo_root=repo_root, home=home,
+        worktree=worktree, skill_root=harness.skill_root,
+    )
+    command, env = harness.command(
+        scratch, model, str(effort or ""),
+        prompt(harness, url, head, staged["contract.md"], closure,
+               has_source="source" in extras, has_records="records.md" in extras,
+               has_report="report.md" in extras, has_evidence="evidence" in extras),
+    )
+    if env_override is not None:
+        env.pop("OMP_PROFILE", None)
+        env.pop("PI_PROFILE", None)
+        env.update(env_override)
+    rc, output = launch(command, env, scratch)
+    sys.stderr.write(output[-3000:])
+    if (altered := changed(scratch, staged)):
+        return {"status": "gate_fail", "rc": 3, "error": f"fm-review-runner: no skill receipt: the read changed staged {', '.join(altered)}"}
+    record = harness.record(output)
+    entries, complete = read_jsonl(record) if record else (None, False)
+    receipt_dest = review_dir / "session-record.jsonl"
+    if entries is not None:
+        shutil.copyfile(record, receipt_dest)
+    if rc == 124:
+        return {
+            "status": "gate_fail",
+            "rc": 3 if entries is None else 124,
+            "error": (f"fm-review-runner: no skill receipt: no session record for the read by {model}"
+                      if entries is None else f"fm-review-runner: timed out (rc=124) for {model}"),
+        }
+    if entries is not None and (shell_used := harness.shell_calls(entries)):
+        return {
+            "status": "gate_fail",
+            "rc": 3,
+            "error": f"fm-review-runner: no skill receipt: read-only reviewer invoked shell tool(s) ({', '.join(shell_used[:5])}); "
+                     f"Stage 2 review must grade diff and CI evidence read-only without running test suites ({record})",
+        }
+    if rc != 0 and is_codex_model_not_found_error(rc, output, entries):
+        return {"status": "model_not_found", "rc": rc, "error": ""}
+    if entries is None:
+        return {"status": "gate_fail", "rc": 3, "error": f"fm-review-runner: no skill receipt: no session record for the read by {model}"}
+    paths = harness.loads(entries)
+    skill_dir = scratch / harness.skill_root / SKILL
+    wanted = skill_dir / "SKILL.md" if harness.loads_file else skill_dir
+    foreign = [p for p in paths if not same_path(p, wanted, scratch)]
+    if not paths or foreign:
+        why = f"the record shows {SKILL} loaded from {foreign[0]}, not the staged copy" if foreign else f"the record shows no {SKILL} load through the harness skill mechanism"
+        return {"status": "gate_fail", "rc": 3, "error": f"fm-review-runner: no skill receipt: {why} ({record})"}
+    receipt_sha = hashlib.sha256(receipt_dest.read_bytes()).hexdigest()
+    served = harness.served(entries) if complete else None
+    report_dest = None
+    if (scratch / "review.md").is_file():
+        report_dest = review_dir / "review.md"
+        shutil.copyfile(scratch / "review.md", report_dest)
+    return {
+        "status": "done",
+        "rc": rc,
+        "record": str(record),
+        "receipt_sha": receipt_sha,
+        "receipt_path": str(receipt_dest),
+        "served_models": sorted(served) if served else [],
+        "report_path": str(report_dest) if report_dest else "",
+    }
+
+
+def run_omp_with_codex_pool(pool_creds, review_dir, url, head, diff_name, repo_root, model, harness_name, effort, home, worktree="", run_dir=None):
+    """Bounded retry loop over distinct active openai-codex credentials inside isolated PI_CODING_AGENT_DIR attempts."""
+    last_rc = 1
+    total = len(pool_creds)
+    for attempt_idx, cred in enumerate(pool_creds, start=1):
+        for stale_name in ("review.md", "session-record.jsonl"):
+            if os.path.lexists(stale_path := review_dir / stale_name):
+                stale_path.unlink()
+        attempt_dir = Path(run_dir) / f"attempt-{attempt_idx}"
+        attempt_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        os.chmod(attempt_dir, 0o700)
+        _, env_override = stage_isolated_codex_agent_dir(attempt_dir, cred)
+        res = _execute_review_once(
+            review_dir, url, head, diff_name, repo_root, model, harness_name, effort, home,
+            worktree=worktree, attempt_dir=attempt_dir, env_override=env_override,
+        )
+        if res.get("status") == "model_not_found":
+            last_rc = res.get("rc") or 1
+            print(
+                f"fm-review-runner: pooled openai-codex credential {attempt_idx}/{total} "
+                f"returned 400 model_not_found for {model}; trying next credential",
+                file=sys.stderr,
+            )
+            continue
+        return res
+    (review_dir / "review.md").unlink(missing_ok=True)
+    return {
+        "rc": last_rc,
+        "error": f"fm-review-runner: all {total} distinct active openai-codex pooled credential(s) "
+                 f"returned 400 model_not_found for {model}; source store left untouched",
+    }
+
+
+def _run_staged_review(review_dir, url, head, diff_name, repo_root, model, harness_name, effort, home, worktree="", criteria_manifest=None):
+    """Shared isolated review entrypoint for PR review() and --dod standalone_review()."""
+    if harness_name not in HARNESSES:
+        raise Refused(
+            f"harness {harness_name or '(none)'} for {model} has no skill-receipt reader here; "
+            f"supported: {', '.join(sorted(HARNESSES))}"
+        )
+    refuse_omp_antigravity_model(harness_name, model)
+    _cleanup_stale_runner_dirs(scratch_root())
+    if not _should_use_codex_pool(harness_name, model):
+        return review_staging.stage_and_run_isolated_review(
+            review_dir, url, head, diff_name, repo_root, model, harness_name, effort, home,
+            worktree=worktree, criteria_manifest=criteria_manifest,
+        )
+    store_path = resolve_omp_codex_pool_store()
+    if store_path is None:
+        return review_staging.stage_and_run_isolated_review(
+            review_dir, url, head, diff_name, repo_root, model, harness_name, effort, home,
+            worktree=worktree, criteria_manifest=criteria_manifest,
+        )
+    review_dir = Path(review_dir)
+    for stale_name in ("review.md", "session-record.jsonl"):
+        if os.path.lexists(stale_path := review_dir / stale_name):
+            stale_path.unlink()
+    if criteria_manifest is not None:
+        (review_dir / "dod-items.txt").write_text(
+            "".join(review_staging.dod_items_lines(criteria_manifest)), encoding="utf-8",
+        )
+    prefix = f"fm-review-dod-p{os.getpid()}-" if criteria_manifest is not None else f"fm-review-p{os.getpid()}-"
+    run_dir = Path(tempfile.mkdtemp(prefix=prefix, dir=scratch_root()))
+    os.chmod(run_dir, 0o700)
+    try:
+        pool_creds = read_codex_pool_credentials(store_path, run_dir / "source_snap")
+        return run_omp_with_codex_pool(
+            pool_creds, review_dir, url, head, diff_name, repo_root, model,
+            harness_name, effort, home, worktree=worktree, run_dir=run_dir,
+        )
+    finally:
+        remove(run_dir)
+
+
 def review(argv):
     review_dir, url, head, diff, repo_root, model = argv
     review_dir = Path(review_dir)
@@ -131,7 +344,7 @@ def review(argv):
     entry = reader_entry(lane, home, model)
     task = task_from_review_dir(review_dir)
     worktree = (lane.read_meta(home, task) or {}).get("worktree", "") if task else ""
-    res = review_staging.stage_and_run_isolated_review(
+    res = _run_staged_review(
         review_dir, url, head, diff, repo_root, model, str(entry.get("harness", "")),
         str(entry.get("effort") or ""), home, worktree=worktree,
     )
@@ -315,7 +528,7 @@ def standalone_review(argv):
             shutil.rmtree(ev_dst)
         shutil.copytree(ev_src, ev_dst)
 
-    res = review_staging.stage_and_run_isolated_review(
+    res = _run_staged_review(
         review_dir, f"standalone:{args.dod}", head_token, "pr.diff", str(repo_root),
         model_id, harness_name, str(entry.get("effort") or ""), home,
         criteria_manifest=criteria_manifest,

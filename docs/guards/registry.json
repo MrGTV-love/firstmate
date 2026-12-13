@@ -196,7 +196,8 @@
     "merge-attended-override-context",
     "pr-gate-merge-group-cumulative-identity",
     "captain-ask-check",
-    "mechanical-file-size-ratchet"
+    "mechanical-file-size-ratchet",
+    "omp-antigravity-model-refusal"
   ],
   "guards": [
     {
@@ -9316,6 +9317,36 @@
           "file": "bin/fm-pr-guards.sh",
           "match": "SIZE_RATCHET REFUSED:",
           "count": 2
+        }
+      ]
+    },
+    {
+      "id": "omp-antigravity-model-refusal",
+      "version": "1",
+      "owner": "bin/fm-api-key-guard-lib.sh, bin/fm-spawn.sh, bin/fm-spawn-harness-launch-lib.sh, bin/fm-review-runner.py",
+      "invariant": "Any attempt to run an Antigravity or Gemini model selector through omp across dispatch, spawn, relaunch, raw launch commands, modelRoles.default, or isolated review exits fail-closed before launching omp and names agy / agy -p as the sole authorized runner.",
+      "layer": "runtime-block",
+      "source": "fm_omp_antigravity_gemini_check, fm_omp_api_billing_route_check, omp_model_validate, omp_default_role_validate, spawn_enforce_omp_model_route, and bin/fm-review-runner.py::refuse_omp_antigravity_model",
+      "trigger": "caller or configuration targets omp with a google/*, google-antigravity/*, google-gemini-cli/*, google-vertex/*, google-ai-studio/*, antigravity/*, gemini/*, openrouter/google/gemini-*, or bare gemini*/antigravity* selector",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Select --harness agy (or invoke `agy -p`) for Antigravity and Gemini models, or choose a permitted non-Antigravity omp model in `bin/fm-spawn.sh` or `bin/fm-review-runner.py`.",
+      "budget": 1,
+      "budget_reason": "Single deterministic pre-launch refusal per spawn, relaunch, fallback, or isolated review invocation.",
+      "telemetry": "Not instrumented under a separate telemetry family id; emits deterministic refusal messages naming agy on stderr.",
+      "test": "tests/fm-omp-pool-retry-and-antigravity-guard.test.sh, tests/fm-api-key-guard-lib.test.sh",
+      "tier": "A",
+      "harm": "irreversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-review-runner.py",
+          "match": "refuse_omp_antigravity_model(harness_name, model)"
         }
       ]
     }

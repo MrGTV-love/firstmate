@@ -20,6 +20,72 @@
 #
 # See docs/configuration.md "Claude API key guard" for semantics.
 
+# fm_omp_antigravity_gemini_check <model>
+# Antigravity and Gemini models must execute via agy / agy -p, never omp.
+# Matches normalized prefixed providers (google*, google-antigravity*,
+# google-gemini-cli*, google-vertex*, google-ai-studio*, antigravity*, gemini*),
+# slash-separated tail segments starting with gemini/antigravity, and bare
+# gemini*/antigravity* selectors (including gemini3* and :effort tags) using
+# pure Bash 3.2 case patterns with zero subshells.
+fm_omp_antigravity_gemini_check() {
+  local raw=$1 norm provider tail rest seg
+  norm=$raw
+  norm=${norm#"${norm%%[![:space:]]*}"}
+  norm=${norm%"${norm##*[![:space:]]}"}
+  case "$norm" in
+    *:[Oo][Ff][Ff] | *:[Mm][Ii][Nn][Ii][Mm][Aa][Ll] | *:[Ll][Oo][Ww] | *:[Mm][Ee][Dd][Ii][Uu][Mm] | *:[Hh][Ii][Gg][Hh] | *:[Xx][Hh][Ii][Gg][Hh] | *:[Mm][Aa][Xx] | *:[Aa][Uu][Tt][Oo])
+      norm=${norm%:*}
+      norm=${norm#"${norm%%[![:space:]]*}"}
+      norm=${norm%"${norm##*[![:space:]]}"}
+      ;;
+  esac
+  [ -n "$norm" ] || return 0
+  case "$norm" in
+    [Dd][Ee][Ff][Aa][Uu][Ll][Tt]) return 0 ;;
+  esac
+  case "$norm" in
+    */*)
+      provider=${norm%%/*}
+      tail=${norm#*/}
+      provider=${provider#"${provider%%[![:space:]]*}"}
+      provider=${provider%"${provider##*[![:space:]]}"}
+      tail=${tail#"${tail%%[![:space:]]*}"}
+      tail=${tail%"${tail##*[![:space:]]}"}
+      case "$provider" in
+        [Gg][Oo][Oo][Gg][Ll][Ee] | [Gg][Oo][Oo][Gg][Ll][Ee]-* | [Aa][Nn][Tt][Ii][Gg][Rr][Aa][Vv][Ii][Tt][Yy] | [Aa][Nn][Tt][Ii][Gg][Rr][Aa][Vv][Ii][Tt][Yy]-* | [Gg][Ee][Mm][Ii][Nn][Ii] | [Gg][Ee][Mm][Ii][Nn][Ii]-*)
+          echo "error: omp cannot run Antigravity/Gemini model '$raw'; select --harness agy (or invoke agy -p) instead" >&2
+          return 1
+          ;;
+      esac
+      rest=$tail
+      while [ -n "$rest" ]; do
+        seg=${rest%%/*}
+        case "$rest" in
+          */*) rest=${rest#*/} ;;
+          *) rest= ;;
+        esac
+        seg=${seg#"${seg%%[![:space:]]*}"}
+        seg=${seg%"${seg##*[![:space:]]}"}
+        case "$seg" in
+          [Gg][Ee][Mm][Ii][Nn][Ii] | [Gg][Ee][Mm][Ii][Nn][Ii][0-9._-]* | [Aa][Nn][Tt][Ii][Gg][Rr][Aa][Vv][Ii][Tt][Yy] | [Aa][Nn][Tt][Ii][Gg][Rr][Aa][Vv][Ii][Tt][Yy][0-9._-]*)
+            echo "error: omp cannot run Antigravity/Gemini model '$raw'; select --harness agy (or invoke agy -p) instead" >&2
+            return 1
+            ;;
+        esac
+      done
+      ;;
+    *)
+      case "$norm" in
+        [Gg][Ee][Mm][Ii][Nn][Ii] | [Gg][Ee][Mm][Ii][Nn][Ii][0-9._-]* | [Aa][Nn][Tt][Ii][Gg][Rr][Aa][Vv][Ii][Tt][Yy] | [Aa][Nn][Tt][Ii][Gg][Rr][Aa][Vv][Ii][Tt][Yy][0-9._-]*)
+          echo "error: omp cannot run Antigravity/Gemini model '$raw'; select --harness agy (or invoke agy -p) instead" >&2
+          return 1
+          ;;
+      esac
+      ;;
+  esac
+  return 0
+}
+
 # fm_omp_api_billing_route_check <model>
 # Explicit openai/* and openrouter/* routes bill APIs, regardless of catalog
 # availability or model-index membership. Never resolve or call those models.
@@ -27,6 +93,7 @@
 # here too so raw omp model arguments and fallback capability checks cannot
 # retain the former adapter.
 fm_omp_api_billing_route_check() {
+  fm_omp_antigravity_gemini_check "$1" || return 1
   local provider=${1%%/*}
   [ "${1#*/}" != "$1" ] || return 0
   # omp trims both the whole selector and the provider before resolving it.
