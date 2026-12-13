@@ -2101,6 +2101,15 @@ BIN_FALLBACK_DEPTH=0
 families_for_unmapped_bin() {
   local path=$1 needle consumer out found=0 inv_helper="$ROOT/bin/fm_repo_inventory.py" kind val
   needle=$(basename "$path")
+  case "$path" in
+    bin/*/*)
+      case "$needle" in
+        __init__.py) needle=$path ;;
+        fm-*|fm_*) ;;
+        *) needle=$path ;;
+      esac
+      ;;
+  esac
   if out=$(scripts_for_test_reference "$needle"); then
     printf '%s\n' "$out"
     found=1

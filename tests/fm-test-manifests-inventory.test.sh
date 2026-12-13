@@ -249,6 +249,31 @@ test_python_import_forms_and_deleted_module_selection() {
     || fail "a deleted package module must stay mapped under --changed-mapped-only: $out"
   assert_contains "$out" "tests/fm-from-mod.test.sh" "mapped-only deletion must select its importer's suite"
   assert_not_contains "$out" "tests/fm-fresh-import.test.sh" "mapped-only deletion must stay exact"
+  git -C "$repo" commit -q -m delete-m3
+
+  # Nested subpackage initializer with both a competing direct consumer and a
+  # relative-import CLI inside bin/fm_pkg/sub/ (whose text never names fm_pkg.sub).
+  mkdir -p "$repo/bin/fm_pkg/sub"
+  : >"$repo/bin/fm_pkg/sub/__init__.py"
+  printf 'LEAF = 9\n' >"$repo/bin/fm_pkg/sub/leaf.py"
+  printf 'from .leaf import LEAF\nprint(LEAF)\n' >"$repo/bin/fm_pkg/sub/cli.py"
+  printf '#!/usr/bin/env bash\necho bin/fm_pkg/sub/__init__.py\nexit 0\n' >"$repo/tests/fm-sub-init-direct.test.sh"
+  printf '#!/usr/bin/env bash\necho bin/fm_pkg/sub/cli.py\nexit 0\n' >"$repo/tests/fm-sub-cli.test.sh"
+  chmod +x "$repo/tests/fm-sub-init-direct.test.sh" "$repo/tests/fm-sub-cli.test.sh"
+  git -C "$repo" add -A
+  git -C "$repo" commit -q -m nested-subpkg
+  printf '\n# nested init change\n' >>"$repo/bin/fm_pkg/sub/__init__.py"
+  out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --base HEAD --list) \
+    || fail "a nested subpackage __init__.py edit must select cleanly: $out"
+  assert_contains "$out" "tests/fm-sub-init-direct.test.sh" "nested __init__.py must keep its direct competing consumer"
+  assert_contains "$out" "tests/fm-sub-cli.test.sh" "nested __init__.py must select its relative-import subpackage CLI"
+  assert_not_contains "$out" "tests/fm-fresh-import.test.sh" "nested __init__.py must not widen to sibling top-level package importers"
+  assert_not_contains "$out" "tests/fm-unrelated.test.sh" "nested __init__.py must not fall back to the complete suite"
+  out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --changed-mapped-only --base HEAD --list) \
+    || fail "nested __init__.py edit must succeed under --changed-mapped-only: $out"
+  assert_contains "$out" "tests/fm-sub-init-direct.test.sh" "mapped-only must keep direct nested __init__.py consumer"
+  assert_contains "$out" "tests/fm-sub-cli.test.sh" "mapped-only must select relative-import subpackage CLI"
+  git -C "$repo" checkout -q -- bin/fm_pkg/sub/__init__.py
 
   pass "every isolated Python import form, __init__ edit, and module deletion selects exactly its importing CLI's suite"
 }
@@ -531,6 +556,47 @@ SH
   assert_contains "$out" "tests/fm-dispatch-resolve.test.sh" \
     "mapped-only must keep the .ts to shell consumer chain"
   assert_contains "$out" "tests/fm-skill-pick.test.sh" "mapped-only must keep the independent .mjs consumer"
+  git -C "$repo" checkout -q -- bin/fm-jev-attempt-journal.mjs
+
+  # Extensionless TypeScript relative import (./fm-ts-extless) and TypeScript
+  # .js-specifier resolution (./fm-ts-via-js.js -> bin/fm-ts-via-js.ts), each
+  # paired with a competing direct consumer alongside the explicit-extension control.
+  printf 'export const extlessVal = 1;\n' >"$repo/bin/fm-ts-extless.ts"
+  printf 'export const viaJsVal = 2;\n' >"$repo/bin/fm-ts-via-js.ts"
+  printf 'import { extlessVal } from "./fm-ts-extless";\nconsole.log(extlessVal);\n' >"$repo/bin/fm-extless-consumer.ts"
+  printf 'import { viaJsVal } from "./fm-ts-via-js.js";\nconsole.log(viaJsVal);\n' >"$repo/bin/fm-via-js-consumer.ts"
+  printf '#!/usr/bin/env bash\necho bin/fm-ts-extless.ts\nexit 0\n' >"$repo/tests/fm-extless-direct.test.sh"
+  printf '#!/usr/bin/env bash\necho bin/fm-extless-consumer.ts\nexit 0\n' >"$repo/tests/fm-extless-consumer.test.sh"
+  printf '#!/usr/bin/env bash\necho bin/fm-ts-via-js.ts\nexit 0\n' >"$repo/tests/fm-via-js-direct.test.sh"
+  printf '#!/usr/bin/env bash\necho bin/fm-via-js-consumer.ts\nexit 0\n' >"$repo/tests/fm-via-js-consumer.test.sh"
+  chmod +x "$repo/tests/fm-extless-direct.test.sh" "$repo/tests/fm-extless-consumer.test.sh" \
+    "$repo/tests/fm-via-js-direct.test.sh" "$repo/tests/fm-via-js-consumer.test.sh"
+  git -C "$repo" add -A
+  git -C "$repo" commit -q -m ts-specifier-fixtures
+
+  printf 'export const extlessVal2 = 3;\n' >>"$repo/bin/fm-ts-extless.ts"
+  out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --base HEAD --list) \
+    || fail "extensionless TS specifier must select cleanly: $out"
+  assert_contains "$out" "tests/fm-extless-direct.test.sh" "extensionless TS target must keep its direct consumer"
+  assert_contains "$out" "tests/fm-extless-consumer.test.sh" "extensionless TS target must select its ./fm-ts-extless importer"
+  assert_not_contains "$out" "tests/fm-unrelated.test.sh" "extensionless TS target must stay exact"
+  out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --changed-mapped-only --base HEAD --list) \
+    || fail "extensionless TS specifier must succeed under --changed-mapped-only: $out"
+  assert_contains "$out" "tests/fm-extless-direct.test.sh" "mapped-only must keep direct consumer for extensionless TS target"
+  assert_contains "$out" "tests/fm-extless-consumer.test.sh" "mapped-only must select ./fm-ts-extless importer"
+  git -C "$repo" checkout -q -- bin/fm-ts-extless.ts
+
+  printf 'export const viaJsVal2 = 4;\n' >>"$repo/bin/fm-ts-via-js.ts"
+  out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --base HEAD --list) \
+    || fail "TypeScript .js-specifier import must resolve to .ts source: $out"
+  assert_contains "$out" "tests/fm-via-js-direct.test.sh" ".js-specifier TS target must keep its direct consumer"
+  assert_contains "$out" "tests/fm-via-js-consumer.test.sh" ".js-specifier TS target must select its ./fm-ts-via-js.js importer"
+  assert_not_contains "$out" "tests/fm-unrelated.test.sh" ".js-specifier TS target must stay exact"
+  out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --changed-mapped-only --base HEAD --list) \
+    || fail ".js-specifier TS target must succeed under --changed-mapped-only: $out"
+  assert_contains "$out" "tests/fm-via-js-direct.test.sh" "mapped-only must keep direct consumer for .js-specifier TS target"
+  assert_contains "$out" "tests/fm-via-js-consumer.test.sh" "mapped-only must select ./fm-ts-via-js.js importer"
+  git -C "$repo" checkout -q -- bin/fm-ts-via-js.ts
 
   pass "a .mjs to .ts to .sh chain selects the shell caller's suite alongside the competing .mjs consumer"
 }

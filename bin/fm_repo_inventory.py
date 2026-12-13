@@ -15,9 +15,45 @@ from __future__ import annotations
 import argparse
 import ast
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import posixpath
 import re
 import sys
+
+
+_ESM_SPEC_RE = re.compile(
+    r"""(?:(?:\bimport|\bexport)\s+(?:[^'";]*?\s+from\s+)?|\b(?:import|require)\s*\()\s*['"](\.\.?/[^'"]+)['"]"""
+)
+
+
+def _add_dotted_prefixes(refs: set[str], dotted: str) -> None:
+    parts = [p for p in dotted.split(".") if p]
+    for idx in range(1, len(parts) + 1):
+        refs.add(".".join(parts[:idx]))
+
+
+def _extract_esm_targets(body: str, rel_path: str) -> set[str]:
+    parent_posix = PurePosixPath(rel_path).parent.as_posix()
+    targets: set[str] = set()
+    for match in _ESM_SPEC_RE.finditer(body):
+        raw_spec = match.group(1).split("?", 1)[0].split("#", 1)[0]
+        if not raw_spec:
+            continue
+        norm = posixpath.normpath(f"{parent_posix}/{raw_spec}")
+        targets.add(norm)
+        stem, ext = posixpath.splitext(norm)
+        if not ext:
+            for cand_ext in (".ts", ".js", ".mjs"):
+                targets.add(f"{norm}{cand_ext}")
+                targets.add(f"{norm}/index{cand_ext}")
+        elif ext == ".js":
+            targets.add(f"{stem}.ts")
+        elif ext == ".mjs":
+            targets.add(f"{stem}.mts")
+            targets.add(f"{stem}.ts")
+        elif ext == ".cjs":
+            targets.add(f"{stem}.cts")
+    return targets
 
 
 def _python_module_names(rel_path: str) -> set[str]:
@@ -59,12 +95,17 @@ def _extract_python_imports(py_file: Path, rel_path: str) -> tuple[set[str], boo
         sub = rel_path[len("bin/") :]
         if "/" in sub:
             pkg_prefix = sub.rsplit("/", 1)[0].replace("/", ".")
+            if rel_path.endswith("/__init__.py"):
+                parent_pkg = ".".join(pkg_prefix.split(".")[:-1])
+                if parent_pkg:
+                    _add_dotted_prefixes(refs, parent_pkg)
+            else:
+                _add_dotted_prefixes(refs, pkg_prefix)
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                refs.add(alias.name)
-                refs.add(alias.name.split(".", 1)[0])
+                _add_dotted_prefixes(refs, alias.name)
         elif isinstance(node, ast.ImportFrom):
             base_mod = node.module or ""
             if node.level and pkg_prefix:
@@ -73,11 +114,10 @@ def _extract_python_imports(py_file: Path, rel_path: str) -> tuple[set[str], boo
                 kept = anc[: max(0, len(anc) - up)]
                 base_mod = ".".join([*kept, base_mod]) if base_mod else ".".join(kept)
             if base_mod:
-                refs.add(base_mod)
-                refs.add(base_mod.split(".", 1)[0])
+                _add_dotted_prefixes(refs, base_mod)
                 for alias in node.names:
                     if alias.name != "*":
-                        refs.add(f"{base_mod}.{alias.name}")
+                        _add_dotted_prefixes(refs, f"{base_mod}.{alias.name}")
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
             val = node.value
             if val.endswith((".py", ".sh", ".mjs", ".pl", ".ts", ".js")) and ("fm-" in val or "fm_" in val):
@@ -85,8 +125,7 @@ def _extract_python_imports(py_file: Path, rel_path: str) -> tuple[set[str], boo
             elif (val.startswith("fm_") or ".fm_" in val) and all(
                 p.isidentifier() for p in val.split(".") if p
             ):
-                refs.add(val)
-                refs.add(val.split(".", 1)[0])
+                _add_dotted_prefixes(refs, val)
     return refs, True
 
 
@@ -131,6 +170,7 @@ def find_consumers(root: Path, target_rel: str) -> tuple[list[str], list[str], b
     bin_files, walk_ok = _iter_bin_files(root)
     bin_texts: dict[str, str] = {}
     py_imports: dict[str, set[str]] = {}
+    esm_targets: dict[str, set[str]] = {}
     complete = walk_ok
     for rel in bin_files:
         fp = root / rel
@@ -146,10 +186,24 @@ def find_consumers(root: Path, target_rel: str) -> tuple[list[str], list[str], b
             py_imports[rel] = imp_set
             if not py_ok:
                 complete = False
+        elif ext in (".mjs", ".ts", ".js"):
+            esm_targets[rel] = _extract_esm_targets(bin_texts[rel], rel)
+
+    needle_re_cache: dict[str, re.Pattern[str]] = {}
+
+    def _needle_rx(token: str) -> re.Pattern[str]:
+        rx = needle_re_cache.get(token)
+        if rx is None:
+            rx = re.compile(rf"(?<![A-Za-z0-9_.-]){re.escape(token)}(?![A-Za-z0-9_.-])")
+            needle_re_cache[token] = rx
+        return rx
 
     def _needles_for(rel_p: str) -> tuple[set[str], set[str]]:
         """Return (text_needles, py_module_needles) for rel_p."""
-        t_needles = {rel_p, os.path.basename(rel_p)}
+        base = os.path.basename(rel_p)
+        t_needles = {rel_p}
+        if base != "__init__.py" and (rel_p.count("/") == 1 or base.startswith(("fm-", "fm_"))):
+            t_needles.add(base)
         m_needles: set[str] = set()
         if rel_p.startswith("bin/") and rel_p.endswith(".py"):
             inner = rel_p[len("bin/") : -len(".py")]
@@ -159,7 +213,7 @@ def find_consumers(root: Path, target_rel: str) -> tuple[list[str], list[str], b
                     dotted = ".".join(parts[:-1])
                     m_needles.add(dotted)
                     t_needles.add(dotted)
-                else:
+                elif parts[-1] != "__init__":
                     dotted = ".".join(parts)
                     m_needles.add(dotted)
                     t_needles.add(dotted)
@@ -167,14 +221,14 @@ def find_consumers(root: Path, target_rel: str) -> tuple[list[str], list[str], b
 
     def _matches(cand: str, cur: str) -> bool:
         """True when cand consumes cur by Python import or by naming its path."""
-        # Package __init__.py consumers include importers of the package name;
-        # submodule bin/pkg/mod.py also reaches bin/pkg/__init__.py if __init__ re-exports it.
         t_needles, m_needles = _needles_for(cur)
         if cand.endswith(".py") and m_needles:
             if py_imports.get(cand, set()) & m_needles:
                 return True
+        if cur in esm_targets.get(cand, ()):
+            return True
         body = bin_texts.get(cand, "")
-        return any(needle and needle in body for needle in t_needles)
+        return any(needle and _needle_rx(needle).search(body) for needle in t_needles)
 
     visited_bin: set[str] = {target_rel}
     frontier: list[str] = [target_rel]
@@ -232,12 +286,17 @@ def find_consumers(root: Path, target_rel: str) -> tuple[list[str], list[str], b
             else:
                 helper_files.append(entry)
 
+        path_tokens = [
+            tok for tok in sorted(search_tokens)
+            if "/" in tok or tok.endswith((".py", ".sh", ".mjs", ".pl", ".ts", ".js"))
+        ]
+
         def _file_mentions(fp: Path) -> bool:
             try:
                 txt = _strip_comments(fp.read_text(encoding="utf-8", errors="replace"), ".sh")
             except OSError:
                 return False
-            if any(tok in txt for tok in search_tokens if "/" in tok or tok.endswith((".py", ".sh", ".mjs", ".pl", ".ts", ".js"))):
+            if any(_needle_rx(tok).search(txt) for tok in path_tokens):
                 return True
             return any(rx.search(txt) for rx in py_re_tokens)
 
