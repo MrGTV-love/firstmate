@@ -330,6 +330,18 @@ PY
   case "$out" in *"review-integrity"*"cannot be verified"*) ;; *) fail "c03-direct-tamper: expected review-integrity refusal: $out" ;; esac
   expect_code 0 "$(grep -c '^pr merge ' "$case_dir/gh.log" || true)" "c03-direct-tamper: forge merge must not run"
 
+  # Recorded PASS report with matching SHA-256 digest but conflicting trailing VERDICT: FAIL is refused on direct merge
+  case_dir=$(make_case c03-direct-verdict-conflict)
+  : > "$case_dir/explicit-review"
+  sha=$(git -C "$case_dir/wt" rev-parse HEAD)
+  add_gh_mocks "$case_dir" "$sha"
+  printf 'VERDICT: PASS head=%s\nBody text.\nProtected class: no - routine\nVERDICT: FAIL\n' "$sha" > "$case_dir/conflict.md"
+  auto_record_external "$case_dir" "$case_dir/conflict.md" PASS "$AUTO_SONNET" '{"all":["gpt-5.1-codex"]}' '["all"]' "$MP_URL" "$sha"
+  rc=0; out=$(run_pr_merge "$case_dir" task-x1 "$MP_URL" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "c03-direct-verdict-conflict: conflicting trailing VERDICT: FAIL must refuse direct merge"
+  case "$out" in *"review-integrity"*"names another verdict"*) ;; *) fail "c03-direct-verdict-conflict: unexpected output: $out" ;; esac
+  expect_code 0 "$(grep -c '^pr merge ' "$case_dir/gh.log" || true)" "c03-direct-verdict-conflict: forge merge must not run"
+
   # Unreadable ledger holds auto-review with review-integrity
   case_dir=$(auto_case c03-ar-corrupt-ledger)
   auto_step "$case_dir"; auto_wait "$case_dir"
