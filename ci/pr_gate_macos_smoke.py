@@ -55,12 +55,12 @@ def select_pr_macos_smoke_units(
 
     1. Validate every input unit and budget; deduplicate by id and keep
        portable_macos units.
-    2. Unconditionally include all macOS-only units ordered by (est_s, id).
-    3. Greedily pack remaining portable units — directly touched scripts first,
-       then untouched scripts — ordered by (est_s, id) while cumulative
-       est_s <= budget_s.
-    4. When no macOS-only or <= budget_s unit fits, fall back to the single
-       lightest portable unit (never packing extra monoliths).
+    2. Unconditionally include all macOS-only units and all directly touched
+       portable test scripts ordered by (est_s, id).
+    3. Greedily pack remaining untouched transitive portable units ordered by
+       (est_s, id) while cumulative est_s <= budget_s.
+    4. When no macOS-only, directly touched, or <= budget_s unit fits, fall
+       back to the single lightest portable unit (never packing extra monoliths).
     """
     if (
         isinstance(budget_s, bool)
@@ -106,7 +106,10 @@ def select_pr_macos_smoke_units(
         key=lambda u: (_unit_est_s(u), u["id"]),
     )
 
-    for unit in touched + untouched:
+    selected.extend(touched)
+    cum_s = round(sum(_unit_est_s(u) for u in selected), 6)
+
+    for unit in untouched:
         est = _unit_est_s(unit)
         if round(cum_s + est, 6) <= round(budget, 6):
             selected.append(unit)
@@ -174,10 +177,15 @@ def verify_macos_smoke_plan(
     eligible = [u for u in units if bool(u.get("portable_macos", True))]
     if not eligible and shards:
         return False, "UNEXPECTED_MACOS_SMOKE_SHARDS: no eligible portable macOS units"
+    changed_set = {
+        _norm_rel(p) for p in plan.get("changed_files", []) if isinstance(p, str) and p.strip()
+    }
     for unit in eligible:
         uid = str(unit.get("id", ""))
         if is_macos_only_unit(unit) and uid not in assigned_set:
             return False, f"UNASSIGNED_MACOS_ONLY_UNIT: {uid}"
+        if _norm_rel(str(unit.get("script", ""))) in changed_set and uid not in assigned_set:
+            return False, f"UNASSIGNED_TOUCHED_MACOS_UNIT: {uid}"
 
     if eligible and not shards:
         return False, "MISSING_MACOS_SMOKE_UNIT: missing 1of1 shard for portable macOS units"

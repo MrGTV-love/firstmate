@@ -825,6 +825,7 @@ def build_plan(
     repo: Path, base_ref: Optional[str], include_worktree: bool
 ) -> Dict[str, Any]:
     merge_group = is_merge_group_event()
+    full_macos = merge_group or os.environ.get("GITHUB_EVENT_NAME", "").strip() == "workflow_dispatch"
     git_id = resolve_git_identity(repo, base_ref)
     changed_files = list_changed_files(repo, git_id["merge_base"], include_worktree)
     flags = compute_flags(changed_files)
@@ -841,7 +842,7 @@ def build_plan(
         macos_units = [u for u in changed_units if u.get("portable_macos", True)]
         macos_shards = (
             lpt_pack_shards(macos_units, MAX_MACOS_SHARDS, MACOS_TARGET_WORKER_S)
-            if merge_group
+            if full_macos
             else pack_pr_macos_smoke_shards(macos_units, changed_files, max_shards=PR_MAX_MACOS_SHARDS)
         )
     else:
@@ -861,7 +862,7 @@ def build_plan(
         "changed_units": changed_units,
         "linux_shards": linux_shards,
         "macos_shards": macos_shards,
-        "macos_mode": "full" if merge_group else "smoke",
+        "macos_mode": "full" if full_macos else "smoke",
         "required_lanes": required_lanes,
     }
     check_merge_group_budget(repo, plan)
@@ -1203,8 +1204,8 @@ def run_plan_policy_checks(repo: Path, plan: Dict[str, Any]) -> List[Dict[str, A
                     ["bash", str(fg_helper), "--root", str(repo), "--base", merge_base, "--ci"],
                     repo,
                     "POLICY_REFUSAL",
-                    # measured: value=900 date=2026-12-12 host=github-ubuntu-latest margin=3 samples=21 max=79.25 stopped=0 runaway=hung_plan_policy_fast_guards_subprocess
-                    timeout_s=900,
+                    # measured: value=1800 date=2026-12-12 host=mac-studio-and-ci margin=3 samples=22 max=587.87 stopped=0 runaway=hung_plan_policy_fast_guards_subprocess
+                    timeout_s=1800,
                     fail_on_skip=True,
                     remediation="Fix fast-guards, partition, coverage, defaults, correct, sweep, or guard-lint failures",
                 )
@@ -2843,7 +2844,7 @@ def verify_plan_completeness(
         if (plan.get("macos_mode") or "full") != "smoke" and plan.get("flags", {}).get("has_shell_or_py") and unit.get("portable_macos", True) and uid not in assigned_mac:
             return False, f"UNASSIGNED_MACOS_UNIT: {uid}"
     if (plan.get("macos_mode") or "full") == "smoke":
-        return verify_macos_smoke_plan(plan, units, assigned_mac, max_shards=PR_MAX_MACOS_SHARDS, merge_group=is_merge_group_event())
+        return verify_macos_smoke_plan(plan, units, assigned_mac, max_shards=PR_MAX_MACOS_SHARDS, merge_group=is_merge_group_event() or os.environ.get("GITHUB_EVENT_NAME", "").strip() == "workflow_dispatch")
     return True, "ok"
 
 

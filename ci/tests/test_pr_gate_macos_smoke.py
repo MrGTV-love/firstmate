@@ -59,38 +59,32 @@ def _fake_git():
 
 class TestPrGateMacosSmoke(unittest.TestCase):
     def test_c01_smoke_selection_priority_and_budget(self):
+        self.assertEqual(smoke.PR_MACOS_SMOKE_BUDGET_S, 180.0)
         self.assertEqual(smoke.select_pr_macos_smoke_units([], []), [])
         self.assertEqual(smoke.pack_pr_macos_smoke_shards([], []), [])
-        # WINDOWS_ONLY dropped before smoke selection; empty eligible -> []
         win_only = [_u("win", 15.0, linux=False, macos=False, script="tests/fm-pi-windows-shell-invocation.test.sh")]
         self.assertEqual(smoke.pack_pr_macos_smoke_shards(win_only, []), [])
 
-        # Unconditional macOS-only inclusion even above 180s; stops extra portable additions once >= 180s
+        # Unconditional macOS-only + directly touched inclusion even >180s; untouched portable skipped past 180s
         mac_heavy = _u("mac", 240.0, linux=False, macos=True, script="tests/fm-write-confinement.test.sh")
-        port_tiny = _u("tiny", 15.0)
-        sel_heavy = smoke.select_pr_macos_smoke_units([port_tiny, mac_heavy], [port_tiny["script"]])
-        self.assertEqual([u["id"] for u in sel_heavy], [mac_heavy["id"]])
+        port_tiny, port_untouched = _u("tiny", 15.0), _u("extra", 10.0)
+        sel_heavy = smoke.select_pr_macos_smoke_units([port_untouched, port_tiny, mac_heavy], [port_tiny["script"]])
+        self.assertEqual([u["id"] for u in sel_heavy], [mac_heavy["id"], port_tiny["id"]])
 
-        # Touched-first + ./ normalization + (est_s, id) deterministic packing at exact 180.0 vs 180.01 boundary
-        u_a = _u("a", 60.0)
-        u_b = _u("b", 120.0)
-        u_c = _u("c", 120.01)
-        u_t = _u("touched", 120.0)
-        u_dup = _u("touched", 99.0)
-        picked_exact = smoke.select_pr_macos_smoke_units([u_c, u_b, u_a], [])
-        self.assertEqual([u["id"] for u in picked_exact], [u_a["id"], u_b["id"]])
-        self.assertEqual(smoke.pack_pr_macos_smoke_shards([u_c, u_b, u_a], [])[0]["est_s"], 180.0)
+        # Exact 180.0 pass ([60.0, 120.0]) vs 180.01 two-unit split ([60.0, 120.01] -> [60.0] only)
+        u_a, u_b, u_c = _u("a", 60.0), _u("b", 120.0), _u("c", 120.01)
+        u_t, u_dup = _u("touched", 120.0), _u("touched", 99.0)
+        self.assertEqual([u["id"] for u in smoke.select_pr_macos_smoke_units([u_b, u_a], ["bin/x.sh"])], [u_a["id"], u_b["id"]])
+        self.assertEqual(smoke.pack_pr_macos_smoke_shards([u_b, u_a], ["bin/x.sh"])[0]["est_s"], 180.0)
+        self.assertEqual([u["id"] for u in smoke.select_pr_macos_smoke_units([u_a, u_c], ["bin/x.sh"])], [u_a["id"]])
         picked_touched = smoke.select_pr_macos_smoke_units([u_a, u_b, u_t, u_dup], ["./tests/touched.test.sh"])
         self.assertEqual([u["id"] for u in picked_touched], [u_t["id"], u_a["id"]])
 
-        # Lightest portable unit fallback when all portable units > 180.0s (no 600s monolith packed)
-        p220 = _u("p220", 220.0)
-        p600 = _u("p600", 600.0)
-        fallback = smoke.pack_pr_macos_smoke_shards([p600, p220], [p600["script"]])
-        self.assertEqual(len(fallback), 1)
-        self.assertEqual(fallback[0]["lane_id"], "1of1")
-        self.assertEqual(fallback[0]["units"], [p220["id"]])
-        self.assertEqual(fallback[0]["est_s"], 220.0)
+        # Untouched heavy transitive fallback picks single lightest portable unit (no 600s monolith); touched p220 picks p220
+        p220, p600 = _u("p220", 220.0), _u("p600", 600.0)
+        fallback = smoke.pack_pr_macos_smoke_shards([p600, p220], ["bin/x.sh"])
+        self.assertEqual((len(fallback), fallback[0]["lane_id"], fallback[0]["units"], fallback[0]["est_s"]), (1, "1of1", [p220["id"]], 220.0))
+        self.assertEqual(smoke.pack_pr_macos_smoke_shards([p600, p220], [p220["script"]])[0]["units"], [p220["id"]])
 
     def test_c02_pr_1shard_vs_merge_group_and_cli_faults(self):
         fg = _fake_git()
@@ -130,26 +124,19 @@ class TestPrGateMacosSmoke(unittest.TestCase):
                  mock.patch.object(pr_gate, "load_weight_hints", return_value={}), \
                  mock.patch.object(pr_gate, "select_changed_tests", return_value=[u["script"] for u in heavy_44]), \
                  mock.patch.object(pr_gate, "build_changed_units", return_value=heavy_44):
-                with mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "  merge_group  "}, clear=False):
-                    mg_ws = pr_gate.build_plan(REPO_ROOT, None, False)
-                self.assertEqual(len(mg_ws["macos_shards"]), 8)
-                self.assertEqual(mg_ws["macos_mode"], "full")
-                for ev in ("pull_request_target", "workflow_dispatch", "MERGE_GROUP", "", None):
+                for full_ev in ("  merge_group  ", "workflow_dispatch"):
+                    with mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": full_ev}, clear=False):
+                        mg_ws = pr_gate.build_plan(REPO_ROOT, None, False)
+                    self.assertEqual((len(mg_ws["macos_shards"]), mg_ws["macos_mode"]), (8, "full"))
+                for ev in ("pull_request_target", "MERGE_GROUP", "", None):
                     saved = os.environ.get("GITHUB_EVENT_NAME")
                     try:
-                        if ev is None:
-                            os.environ.pop("GITHUB_EVENT_NAME", None)
-                        else:
-                            os.environ["GITHUB_EVENT_NAME"] = ev
+                        os.environ.pop("GITHUB_EVENT_NAME", None) if ev is None else os.environ.__setitem__("GITHUB_EVENT_NAME", ev)
                         self.assertFalse(pr_gate.is_merge_group_event())
                         pr_ev = pr_gate.build_plan(REPO_ROOT, None, False)
                     finally:
-                        if saved is None:
-                            os.environ.pop("GITHUB_EVENT_NAME", None)
-                        else:
-                            os.environ["GITHUB_EVENT_NAME"] = saved
-                    self.assertEqual(len(pr_ev["macos_shards"]), 1)
-                    self.assertEqual(pr_ev["macos_mode"], "smoke")
+                        os.environ.pop("GITHUB_EVENT_NAME", None) if saved is None else os.environ.__setitem__("GITHUB_EVENT_NAME", saved)
+                    self.assertEqual((len(pr_ev["macos_shards"]), pr_ev["macos_mode"]), (1, "smoke"))
                     self.assertLessEqual(4 + len(pr_ev["linux_shards"]) + len(pr_ev["macos_shards"]), 16)
 
             # Synthetic 44/4/2 conservation + light PR + WINDOWS_ONLY filtering
@@ -195,6 +182,16 @@ class TestPrGateMacosSmoke(unittest.TestCase):
 
             hints_p.unlink()
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                hints_p.write_text("parallel\ttests/fm-a.test.sh\t90000\n", encoding="utf-8")
+                hints_p.chmod(0o000)
+                try:
+                    with mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request"}):
+                        self.assertEqual(pr_gate.main(["plan", "--repo", str(repo), "--base", base_sha, "--out", str(tmp / "ppr0.json")]), 0)
+                    if os.geteuid() != 0:
+                        self.assertEqual(json.loads((tmp / "ppr0.json").read_text())["macos_shards"][0]["est_s"], 15.0)
+                finally:
+                    hints_p.chmod(0o644)
+                hints_p.unlink()
                 with mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "merge_group", "FM_CI_EXPECTED_HEAD": head_sha}):
                     self.assertEqual(pr_gate.main(["plan", "--repo", str(repo), "--base", base_sha]), 20)
                 with mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request"}):
@@ -235,7 +232,7 @@ class TestPrGateMacosSmoke(unittest.TestCase):
             self.assertIn("UNASSIGNED_MACOS_ONLY_UNIT", msg)
 
             no_shards = json.loads(json.dumps(plan))
-            no_shards["changed_units"] = [p1, p2]
+            no_shards["changed_files"], no_shards["changed_units"] = ["bin/x.sh"], [p1, p2]
             no_shards["macos_shards"] = []
             no_shards["required_lanes"].remove("changed-macos-1of1")
             ok2, msg2 = pr_gate.verify_plan_completeness(no_shards, [])
@@ -252,55 +249,57 @@ class TestPrGateMacosSmoke(unittest.TestCase):
             self.assertFalse(ok3)
             self.assertIn("MACOS_SMOKE_SHARD_LIMIT", msg3)
 
+            bad_touched = json.loads(json.dumps(plan))
+            bad_touched["macos_shards"][0]["units"] = [mac_u["id"]]
+            self.assertIn("UNASSIGNED_TOUCHED_MACOS_UNIT", pr_gate.verify_plan_completeness(bad_touched, [])[1])
             swapped = json.loads(json.dumps(plan))
-            swapped["changed_units"] = [p1, p2]
-            swapped["macos_shards"] = [{"lane_id": "1of1", "units": [p2["id"]]}]
-            ok4, msg4 = pr_gate.verify_plan_completeness(swapped, [])
-            self.assertFalse(ok4)
-            self.assertIn("MACOS_SMOKE_SELECTION_MISMATCH", msg4)
+            swapped["changed_files"], swapped["changed_units"] = ["bin/x.sh"], [_u("s1", 100.0), _u("s2", 120.0)]
+            swapped["linux_shards"] = [{"lane_id": "1of1", "units": ["changed:tests/s1.test.sh", "changed:tests/s2.test.sh"]}]
+            swapped["macos_shards"] = [{"lane_id": "1of1", "units": ["changed:tests/s2.test.sh"]}]
+            self.assertIn("MACOS_SMOKE_SELECTION_MISMATCH", pr_gate.verify_plan_completeness(swapped, [])[1])
+        for full_ev in ("merge_group", "workflow_dispatch"):
+            with mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": full_ev}):
+                self.assertIn("MERGE_GROUP_SMOKE_FORBIDDEN", pr_gate.verify_plan_completeness(plan, [])[1])
 
-        with mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "merge_group"}):
-            ok_mg, msg_mg = pr_gate.verify_plan_completeness(plan, [])
-            self.assertFalse(ok_mg)
-            self.assertIn("MERGE_GROUP_SMOKE_FORBIDDEN", msg_mg)
-
-    def test_c04_fast_guards_timeout_900_and_defaults_lint(self):
+    def test_c04_fast_guards_timeout_1800_and_slow_subprocess(self):
         src = PR_GATE_PATH.read_text(encoding="utf-8")
         m = re.search(r'"policy:fast-guards".*?\n(.*?\n)?\s*timeout_s=(\d+),', src, re.S)
-        self.assertIsNotNone(m)
-        self.assertEqual(int(m.group(2)), 900)
+        self.assertEqual(int(m.group(2)), 1800)
         lines = src.splitlines()
-        idx = next(i for i, ln in enumerate(lines) if "timeout_s=900" in ln)
+        idx = next(i for i, ln in enumerate(lines) if "timeout_s=1800" in ln)
         prev_line = lines[idx - 1] if idx > 0 else ""
         self.assertIn("measured:", prev_line)
         if (REPO_ROOT / "bin/fm-defaults-lint.py").is_file() and (REPO_ROOT / "bin/fm-duration.py").is_file():
             dl = _load("fm_defaults_lint_ut", REPO_ROOT / "bin/fm-defaults-lint.py")
-            self.assertEqual(dl.measurement_error(lines[idx], prev_line, "900", "2026-12-12"), "")
+            self.assertEqual(dl.measurement_error(lines[idx], prev_line, "1800", "2026-12-12"), "")
 
-        seen = []
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             (root / "CLAUDE.md").write_text(pr_gate.CLAUDE_MD_EXPECTED, encoding="utf-8")
             (root / ".agents/skills").mkdir(parents=True)
             (root / ".claude").mkdir()
             (root / ".claude/skills").symlink_to("../.agents/skills")
-            (root / "bin").mkdir()
-            (root / "tests").mkdir()
-            (root / "ci/tests").mkdir(parents=True)
-            for rel in ("bin/fm-lint-workflows.sh", "bin/fm-fast-guards.sh", *pr_gate.REQUIRED_FAST_GUARD_DEPS):
+            for sub in ("bin", "tests", "ci/tests"):
+                (root / sub).mkdir(parents=True)
+            for rel in ("bin/fm-lint-workflows.sh", *pr_gate.REQUIRED_FAST_GUARD_DEPS):
                 p = root / rel
                 p.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
                 p.chmod(0o755)
-            (root / "ci/tests/test_pr_gate.py").write_text("import unittest\n", encoding="utf-8")
-
-            def fake_sub(cid, contract, cmd, cwd, dcls, timeout_s, **kwargs):
-                seen.append((cid, timeout_s))
-                return pr_gate.make_check(cid, contract, "PASS", 1, "ok", "ok")
-
-            with mock.patch.object(pr_gate, "resolve_pinned_tool", return_value=("/bin/true", "1", None)), \
-                 mock.patch.object(pr_gate, "run_subprocess_check", side_effect=fake_sub):
-                pr_gate.run_plan_policy_checks(root, {"git": {"merge_base": "HEAD"}, "changed_files": [], "flags": {}})
-        self.assertIn(("policy:fast-guards", 900), seen)
+            fg = root / "bin/fm-fast-guards.sh"
+            fg.write_text("#!/usr/bin/env bash\nsleep 1.2\nexit 0\n", encoding="utf-8")
+            fg.chmod(0o755)
+            (root / "ci/tests/test_pr_gate.py").write_text("import unittest\nclass T(unittest.TestCase):\n def test_ok(self): pass\n", encoding="utf-8")
+            with mock.patch.object(pr_gate, "resolve_pinned_tool", return_value=("/bin/true", "1", None)):
+                live_chks = {c["id"]: c for c in pr_gate.run_plan_policy_checks(root, {"git": {"merge_base": "HEAD"}, "changed_files": [], "flags": {}})}
+            self.assertEqual(live_chks["policy:fast-guards"]["class"], "PASS")
+            (root / "pr_gate_macos_smoke.py").write_text(SMOKE_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+            mut_p = root / "pg_1s.py"
+            mut_p.write_text(src.replace("timeout_s=1800,", "timeout_s=1,", 1), encoding="utf-8")
+            pg_1s = _load("pg_1s_ut", mut_p)
+            with mock.patch.object(pg_1s, "resolve_pinned_tool", return_value=("/bin/true", "1", None)):
+                to_chks = {c["id"]: c for c in pg_1s.run_plan_policy_checks(root, {"git": {"merge_base": "HEAD"}, "changed_files": [], "flags": {}})}
+            self.assertEqual(to_chks["policy:fast-guards"]["class"], "CI_OUTAGE")
+            self.assertIn("timed out", to_chks["policy:fast-guards"]["message"])
 
     def test_c08_invalid_metadata_and_concurrent_determinism(self):
         for bad in ("not-a-dict", {"id": "", "est_s": 1.0}, {"id": "a", "est_s": True}, {"id": "a", "est_s": -1.0}, {"id": "a", "est_s": float("nan")}, {"id": "a", "est_s": float("inf")}, {"id": "a", "est_s": "1.0"}):
@@ -373,10 +372,12 @@ class TestPrGateMacosSmoke(unittest.TestCase):
             sm1, _ = load_pair(tmp, "d1", sm_sub=(r"^    return \(not bool\(unit\.get\(\"portable_linux\", True\)\)\) and bool\(unit\.get\(\"portable_macos\", True\)\)$", "    return False"))
             self.assertNotIn(mac_u["id"], [u["id"] for u in sm1.select_pr_macos_smoke_units([mac_u, p1], [])])
 
-            # D2: ignoring smoke budget includes 600s monolith RED
+            # D2: ignoring smoke budget or loosening PR_MACOS_SMOKE_BUDGET_S to 250.0 admits over-budget unit RED
             self.assertNotIn(p600["id"], [u["id"] for u in smoke.select_pr_macos_smoke_units([p1, p2, p600], [])])
             sm2, _ = load_pair(tmp, "d2", sm_sub=(r"^        if round\(cum_s \+ est, 6\) <= round\(budget, 6\):$", "        if True:"))
             self.assertIn(p600["id"], [u["id"] for u in sm2.select_pr_macos_smoke_units([p1, p2, p600], [])])
+            sm2b, _ = load_pair(tmp, "d2b", sm_sub=(r"^PR_MACOS_SMOKE_BUDGET_S = 180\.0$", "PR_MACOS_SMOKE_BUDGET_S = 250.0"))
+            self.assertEqual(len(sm2b.select_pr_macos_smoke_units([_u("x60", 60.0), _u("x120", 120.01)], ["bin/x.sh"])), 2)
 
             # D3: loosening max_shards != 1 fails fail-closed cap assertion RED
             with self.assertRaises(ValueError):
@@ -392,7 +393,7 @@ class TestPrGateMacosSmoke(unittest.TestCase):
             # D5: PR bypasses smoke or merge_group routes to smoke RED + event-gate + math.ceil controls
             heavy_44 = [_u(f"h{i:02d}", 90.18) for i in range(44)]
             _, pg5a = load_pair(tmp, "d5a", pg_sub=(r"else pack_pr_macos_smoke_shards\(macos_units, changed_files, max_shards=PR_MAX_MACOS_SHARDS\)", "else lpt_pack_shards(macos_units, MAX_MACOS_SHARDS, MACOS_TARGET_WORKER_S)"))
-            _, pg5b = load_pair(tmp, "d5b", pg_sub=(r"lpt_pack_shards\(macos_units, MAX_MACOS_SHARDS, MACOS_TARGET_WORKER_S\)\n\s+if merge_group", "pack_pr_macos_smoke_shards(macos_units, changed_files, max_shards=PR_MAX_MACOS_SHARDS)\n            if merge_group"))
+            _, pg5b = load_pair(tmp, "d5b", pg_sub=(r"lpt_pack_shards\(macos_units, MAX_MACOS_SHARDS, MACOS_TARGET_WORKER_S\)\n\s+if full_macos", "pack_pr_macos_smoke_shards(macos_units, changed_files, max_shards=PR_MAX_MACOS_SHARDS)\n            if full_macos"))
             _, pg_evt = load_pair(tmp, "ev_t", pg_sub=(r'^def is_merge_group_event\(\) -> bool:\n    return os\.environ\.get\("GITHUB_EVENT_NAME", ""\)\.strip\(\) == "merge_group"$', "def is_merge_group_event() -> bool:\n    return True"))
             _, pg_evf = load_pair(tmp, "ev_f", pg_sub=(r'^def is_merge_group_event\(\) -> bool:\n    return os\.environ\.get\("GITHUB_EVENT_NAME", ""\)\.strip\(\) == "merge_group"$', "def is_merge_group_event() -> bool:\n    return False"))
             for mod, ev, want_shards, want_jobs in ((pr_gate, "pull_request", 1, 13), (pg5a, "pull_request", 8, 20), (pg5b, "merge_group", 1, 13), (pg_evt, "pull_request_target", 8, 20), (pg_evf, "merge_group", 1, 13)):
@@ -419,9 +420,9 @@ class TestPrGateMacosSmoke(unittest.TestCase):
             _, pg6b = load_pair(tmp, "d6b", pg_sub=(r'return False, f"UNASSIGNED_MACOS_UNIT: \{uid\}"', 'return True, "ok"'))
             self.assertTrue(pg6b.verify_plan_completeness(full_bad, [])[0])
 
-            # D7: reverting timeout_s=900 to 180 fails runtime policy:fast-guards timeout check RED
-            self.assertEqual(check_d7(pr_gate), 900)
-            _, pg7 = load_pair(tmp, "d7", pg_sub=(r"timeout_s=900,", "timeout_s=180,"))
+            # D7: reverting timeout_s=1800 to 180 fails runtime policy:fast-guards timeout check RED
+            self.assertEqual(check_d7(pr_gate), 1800)
+            _, pg7 = load_pair(tmp, "d7", pg_sub=(r"timeout_s=1800,", "timeout_s=180,"))
             self.assertEqual(check_d7(pg7), 180)
 
             # D8: omitting ci/pr_gate_macos_smoke.py from FM_PROTECTED_FILES unprotects module RED
