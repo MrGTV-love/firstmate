@@ -67,6 +67,9 @@ _fm_posture_path_proven_absent() {  # <path>
 # A reader proves its verdict with a leading "FMREAD OK" or "FMREAD NO" line and
 # its exit status is never read as a verdict, so an interpreter that fails to
 # start (a broken shim) is skipped instead of being taken for an absent file.
+# Both readers decode UTF-8 with replacement before the shell sees the text, so a
+# stray byte that a UTF-8 locale counts as whitespace (0xA0) cannot be trimmed
+# away to leave a valid token.
 _fm_posture_read_regular_nofollow_to() {  # <out-var> <file>
   local _fmp_out=$1 _fmp_file=$2 _fmp_buf='' _fmp_reader
   printf -v "$_fmp_out" '%s' ""
@@ -84,8 +87,9 @@ unless (@st && S_ISREG($st[2])) { print "FMREAD NO\n"; exit 0 }
 binmode $f;
 my $buf = "";
 defined sysread($f, $buf, 65536) or do { print "FMREAD NO\n"; exit 0 };
-print "FMREAD OK\n", $buf;
-' "$_fmp_file" 2>/dev/null) || continue ;;
+require Encode;
+print "FMREAD OK\n", Encode::encode("UTF-8", Encode::decode("UTF-8", $buf, Encode::FB_DEFAULT()));
+' -- "$_fmp_file" 2>/dev/null) || continue ;;
       python3) _fmp_buf=$(python3 -c '
 import os, stat, sys
 flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)

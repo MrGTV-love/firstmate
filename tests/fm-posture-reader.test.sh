@@ -55,12 +55,13 @@ reader_path() {
 
 # resolve <route> <root> [get args...]: sets RESOLVED to the posture JSON, waiting for
 # the outcome rather than a duration so a read that blocks (a FIFO) fails instead of hanging.
+# READER_LOCALE, when set, runs the resolver under that LC_ALL.
 RESOLVED=''
 resolve() {
   local route=$1 root=$2 out="$TMP_ROOT/resolve.$$.$RANDOM" pid path fifo
   shift 2
   path=$(reader_path "$route")
-  clean_posture_env PATH="$path" "$POSTURE_CLI" get --json --root "$root" "$@" > "$out" 2>/dev/null &
+  clean_posture_env ${READER_LOCALE:+LC_ALL="$READER_LOCALE"} PATH="$path" "$POSTURE_CLI" get --json --root "$root" "$@" > "$out" 2>/dev/null &
   pid=$!
   # fixed-wait: product-timeout - FM_POSTURE_READER_STALL shortens the no-progress stall only for the blocked-FIFO fault control
   if ! fm_test_wait_until --while-alive "$pid" --progress-file "$out" ${FM_POSTURE_READER_STALL:+--inactivity "$FM_POSTURE_READER_STALL"} -- test -s "$out"; then
@@ -136,6 +137,7 @@ session_case() {
   case "$1" in
     valid) printf 'posture=direct-dev\nconv_id=s1\n' > "$sessions/conv-s1.env" ;;
     bad-byte) printf 'posture=direct-d\377ev\nconv_id=s1\n' > "$sessions/conv-s1.env" ;;
+    nbsp-byte) printf 'posture=\240direct-dev\240\nconv_id=s1\n' > "$sessions/conv-s1.env" ;;
     symlink-conv)
       printf 'posture=direct-dev\nconv_id=s1\n' > "$TMP_ROOT/forged-conv.env"
       ln -s "$TMP_ROOT/forged-conv.env" "$sessions/conv-s1.env" ;;
@@ -231,6 +233,47 @@ test_inaccessible_config_fails_closed() {
   pass "a config behind an unsearchable directory fails closed on every route and the hook gate stays down, while an absent config or config directory keeps the default"
 }
 
+# utf8_locale: print an installed UTF-8 locale, or nothing.
+utf8_locale() {
+  local loc
+  for loc in en_US.UTF-8 C.UTF-8 C.utf8 en_US.utf8; do
+    if [ "$(LC_ALL=$loc locale charmap 2>/dev/null)" = UTF-8 ]; then printf '%s\n' "$loc"; return; fi
+  done
+  locale -a 2>/dev/null | grep -i -m1 'utf-\{0,1\}8$'
+}
+
+test_reader_routes_agree_under_utf8_locale() {
+  local dir case_name spec expect perl_json py_json repo rc
+  READER_LOCALE=$(utf8_locale)
+  # A UTF-8 locale is where bash treats a stray 0xA0 byte as whitespace; without one this case proves nothing.
+  [ -n "$READER_LOCALE" ] || fail "no UTF-8 locale is installed, so the 0xA0 cases cannot run"
+  while IFS='|' read -r case_name spec expect; do
+    dir="$TMP_ROOT/utf8-$case_name"
+    make_checkout "$dir" "$spec"
+    resolve perl "$dir"; perl_json=$RESOLVED
+    resolve python3 "$dir"; py_json=$RESOLVED
+    assert_equals "$py_json" "$perl_json" "perl and python3 readers agree on $case_name under $READER_LOCALE"
+    assert_contains "$perl_json" "$expect" "$case_name resolves $expect under $READER_LOCALE"
+  done <<'CASES'
+plain|repair-slot\n|"posture":"repair-slot"
+nbsp-before-supervisor|\240supervisor\n|"source":"invalid-config"
+nbsp-after-token|repair-slot\240\n|"source":"invalid-config"
+CASES
+  repo="$TMP_ROOT/utf8-records"
+  make_checkout "$repo" 'repair-slot\n'
+  session_case nbsp-byte perl "$repo"; perl_json=$RESOLVED
+  session_case nbsp-byte python3 "$repo"; py_json=$RESOLVED
+  assert_equals "$py_json" "$perl_json" "perl and python3 readers agree on a session record with 0xA0 bytes under $READER_LOCALE"
+  assert_contains "$perl_json" '"posture":"repair-slot","source":"root-config"' "a session record with 0xA0 bytes is ignored under $READER_LOCALE"
+  # The harm a stray byte would cause: a malformed config switching a checkout's hook gate on.
+  rc=0
+  clean_posture_env LC_ALL="$READER_LOCALE" PATH="$(reader_path perl):/usr/bin:/bin" bash -c '. "$1/bin/fm-primary-scope-lib.sh"; fm_supervisor_hook_active "$2" "$2" "$2/state"' _ "$ROOT" "$TMP_ROOT/utf8-nbsp-before-supervisor" || rc=$?
+  expect_code 1 "$rc" "hook gate stays down for a 0xA0-prefixed supervisor config under $READER_LOCALE"
+  READER_LOCALE=''
+  pass "under $(utf8_locale) both readers refuse configs and session records whose token carries a stray 0xA0 byte, and the hook gate stays down"
+}
+
 fm_test_run_cases test_hook_gate_starts_no_python3 test_reader_routes_agree_on_every_input \
+  test_reader_routes_agree_under_utf8_locale \
   test_reader_routes_refuse_forged_session_records test_broken_reader_falls_through_or_fails_closed \
   test_inaccessible_config_fails_closed -- "$@"
