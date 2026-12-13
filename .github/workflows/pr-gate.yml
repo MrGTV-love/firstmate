@@ -340,7 +340,7 @@ jobs:
       - name: Install pinned tasks-axi and Pi
         run: |
           set -eu
-          bin/fm-ci-install-tools.sh --prefix "$RUNNER_TEMP/fm-npm" --github-env tasks-axi pi
+          bin/fm-ci-install-tools.sh --prefix "$RUNNER_TEMP/fm-npm" --github-env tasks-axi pi typescript types-node
           printf '%s/bin\n' "$RUNNER_TEMP/fm-npm" >> "$GITHUB_PATH"
       - name: Download PR gate plan
         uses: actions/download-artifact@v4
@@ -460,7 +460,7 @@ jobs:
       - name: Install pinned tasks-axi and Pi
         run: |
           set -eu
-          bin/fm-ci-install-tools.sh --prefix "$RUNNER_TEMP/fm-npm" --github-env tasks-axi pi
+          bin/fm-ci-install-tools.sh --prefix "$RUNNER_TEMP/fm-npm" --github-env tasks-axi pi typescript types-node
           printf '%s/bin\n' "$RUNNER_TEMP/fm-npm" >> "$GITHUB_PATH"
       - name: Download PR gate plan
         uses: actions/download-artifact@v4
