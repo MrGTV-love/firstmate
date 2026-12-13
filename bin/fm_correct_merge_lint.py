@@ -441,7 +441,21 @@ def _scan_python_ast_for_direct_merge(
 
     reported_lines: set[int] = set()
 
-    def scan_expr(expr: ast.AST, str_b: dict[str, str], seq_b: dict[str, list[str]], v_lines: dict[str, int]) -> None:
+    def span_lines(node: ast.AST) -> set[int]:
+        s_ln = getattr(node, "lineno", 0)
+        if not s_ln:
+            return set()
+        e_ln = getattr(node, "end_lineno", 0) or s_ln
+        return set(range(s_ln + line_offset, e_ln + line_offset + 1))
+
+    def expr_lines_with_refs(node: ast.AST, v_l: dict[str, set[int]]) -> set[int]:
+        lns = span_lines(node)
+        for sub_n in ast.walk(node):
+            if isinstance(sub_n, ast.Name) and sub_n.id in v_l:
+                lns |= v_l[sub_n.id]
+        return lns
+
+    def scan_expr(expr: ast.AST, str_b: dict[str, str], seq_b: dict[str, list[str]], v_lines: dict[str, set[int]]) -> None:
         for sub in ast.iter_child_nodes(expr):
             if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 continue
@@ -452,14 +466,7 @@ def _scan_python_ast_for_direct_merge(
         if callee not in subprocess_fns:
             return
         start_ln = getattr(expr, "lineno", 0) + line_offset
-        end_ln = (getattr(expr, "end_lineno", 0) or (start_ln - line_offset)) + line_offset
-        call_lines = set(range(start_ln, end_ln + 1))
-        for a in expr.args[:3]:
-            if isinstance(a, ast.Name) and a.id in v_lines:
-                call_lines.add(v_lines[a.id])
-        for kw in expr.keywords:
-            if kw.arg == "args" and isinstance(kw.value, ast.Name) and isinstance(kw.value, ast.Name) and kw.value.id in v_lines:
-                call_lines.add(v_lines[kw.value.id])
+        call_lines = expr_lines_with_refs(expr, v_lines)
         if not (call_lines & touched_lines):
             return
 
@@ -507,12 +514,12 @@ def _scan_python_ast_for_direct_merge(
                 f"route all PR merges through bin/fm-pr-merge.sh"
             )
 
-    def scan_stmts(stmts: list[ast.stmt], str_b: dict[str, str], seq_b: dict[str, list[str]], v_lines: dict[str, int]) -> None:
+    def scan_stmts(stmts: list[ast.stmt], str_b: dict[str, str], seq_b: dict[str, list[str]], v_lines: dict[str, set[int]]) -> None:
         for stmt in stmts:
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 for dec in getattr(stmt, "decorator_list", ()):
                     scan_expr(dec, str_b, seq_b, v_lines)
-                scan_stmts(stmt.body, dict(str_b), dict(seq_b), dict(v_lines))
+                scan_stmts(stmt.body, dict(str_b), dict(seq_b), {k: set(v) for k, v in v_lines.items()})
                 continue
             scan_expr(stmt, str_b, seq_b, v_lines)
             target_name: str | None = None
@@ -524,31 +531,69 @@ def _scan_python_ast_for_direct_merge(
                 target_name = stmt.target.id
                 val_node = stmt.value
             if target_name is not None and val_node is not None:
+                new_lns = span_lines(stmt) | expr_lines_with_refs(val_node, v_lines)
                 sval = _extract_const_str(val_node, str_b)
                 if sval is not None:
                     str_b[target_name] = sval
                     seq_b.pop(target_name, None)
-                    v_lines[target_name] = stmt.lineno + line_offset
+                    v_lines[target_name] = new_lns
                 else:
                     lval = _extract_const_seq(val_node, str_b, seq_b)
                     if lval is not None:
                         seq_b[target_name] = lval
                         str_b.pop(target_name, None)
-                        v_lines[target_name] = stmt.lineno + line_offset
+                        v_lines[target_name] = new_lns
                     else:
                         str_b.pop(target_name, None)
                         seq_b.pop(target_name, None)
                         v_lines.pop(target_name, None)
+            elif (
+                isinstance(stmt, ast.Assign)
+                and len(stmt.targets) == 1
+                and isinstance(stmt.targets[0], ast.Subscript)
+                and isinstance(stmt.targets[0].value, ast.Name)
+                and stmt.targets[0].value.id in seq_b
+            ):
+                tname = stmt.targets[0].value.id
+                sl = stmt.targets[0].slice
+                lst = list(seq_b[tname])
+                mut_lns = set(v_lines.get(tname, set())) | span_lines(stmt) | expr_lines_with_refs(stmt.value, v_lines)
+                idx_val: int | None = None
+                if isinstance(sl, ast.Constant) and isinstance(sl.value, int) and not isinstance(sl.value, bool):
+                    idx_val = sl.value
+                elif (
+                    isinstance(sl, ast.UnaryOp)
+                    and isinstance(sl.op, ast.USub)
+                    and isinstance(sl.operand, ast.Constant)
+                    and isinstance(sl.operand.value, int)
+                    and not isinstance(sl.operand.value, bool)
+                ):
+                    idx_val = -sl.operand.value
+                if idx_val is not None and -len(lst) <= idx_val < len(lst):
+                    lst[idx_val] = _extract_const_str(stmt.value, str_b) or "__VAR__"
+                    seq_b[tname] = lst
+                    v_lines[tname] = mut_lns
+                elif isinstance(sl, ast.Slice) and sl.step is None:
+                    rseq = _extract_const_seq(stmt.value, str_b, seq_b)
+                    lo_ok = sl.lower is None or (isinstance(sl.lower, ast.Constant) and isinstance(sl.lower.value, int) and not isinstance(sl.lower.value, bool))
+                    hi_ok = sl.upper is None or (isinstance(sl.upper, ast.Constant) and isinstance(sl.upper.value, int) and not isinstance(sl.upper.value, bool))
+                    if rseq is not None and lo_ok and hi_ok:
+                        lo_i = sl.lower.value if isinstance(sl.lower, ast.Constant) else None
+                        hi_i = sl.upper.value if isinstance(sl.upper, ast.Constant) else None
+                        lst[lo_i:hi_i] = rseq
+                        seq_b[tname] = lst
+                        v_lines[tname] = mut_lns
             elif isinstance(stmt, ast.AugAssign) and isinstance(stmt.target, ast.Name) and isinstance(stmt.op, ast.Add):
                 tname = stmt.target.id
+                mut_lns = set(v_lines.get(tname, set())) | span_lines(stmt) | expr_lines_with_refs(stmt.value, v_lines)
                 if tname in seq_b:
                     rseq = _extract_const_seq(stmt.value, str_b, seq_b)
                     seq_b[tname] = seq_b[tname] + (rseq if rseq is not None else ["__VAR__"])
-                    v_lines[tname] = stmt.lineno + line_offset
+                    v_lines[tname] = mut_lns
                 elif tname in str_b:
                     rstr = _extract_const_str(stmt.value, str_b)
                     str_b[tname] = str_b[tname] + (rstr if rstr is not None else " __VAR__")
-                    v_lines[tname] = stmt.lineno + line_offset
+                    v_lines[tname] = mut_lns
             elif (
                 isinstance(stmt, ast.Expr)
                 and isinstance(stmt.value, ast.Call)
@@ -559,14 +604,15 @@ def _scan_python_ast_for_direct_merge(
                 mname = stmt.value.func.attr
                 cargs = stmt.value.args
                 if tname in seq_b:
+                    mut_lns = set(v_lines.get(tname, set())) | expr_lines_with_refs(stmt, v_lines)
                     if mname == "append" and len(cargs) == 1:
                         s_elt = _extract_const_str(cargs[0], str_b)
                         seq_b[tname] = seq_b[tname] + [s_elt if s_elt is not None else "__VAR__"]
-                        v_lines[tname] = stmt.lineno + line_offset
+                        v_lines[tname] = mut_lns
                     elif mname == "extend" and len(cargs) == 1:
                         rseq = _extract_const_seq(cargs[0], str_b, seq_b)
                         seq_b[tname] = seq_b[tname] + (rseq if rseq is not None else ["__VAR__"])
-                        v_lines[tname] = stmt.lineno + line_offset
+                        v_lines[tname] = mut_lns
                     elif mname == "insert" and len(cargs) == 2:
                         s_elt = _extract_const_str(cargs[1], str_b) or "__VAR__"
                         idx_arg = cargs[0]
@@ -584,13 +630,13 @@ def _scan_python_ast_for_direct_merge(
                         else:
                             lst.append(s_elt)
                         seq_b[tname] = lst
-                        v_lines[tname] = stmt.lineno + line_offset
+                        v_lines[tname] = mut_lns
                     elif mname == "clear" and not cargs:
                         seq_b[tname] = []
-                        v_lines[tname] = stmt.lineno + line_offset
+                        v_lines[tname] = mut_lns
                     elif mname == "pop" and not cargs and seq_b[tname]:
                         seq_b[tname] = seq_b[tname][:-1]
-                        v_lines[tname] = stmt.lineno + line_offset
+                        v_lines[tname] = mut_lns
             for attr in ("body", "orelse", "finalbody"):
                 child_stmts = getattr(stmt, attr, None)
                 if isinstance(child_stmts, list) and child_stmts and isinstance(child_stmts[0], ast.stmt):

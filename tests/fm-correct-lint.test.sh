@@ -608,6 +608,55 @@ print("ok")
 PY
   python3 "$LINT" --root "$repo" --base main >/dev/null \
     || fail "expected exit 0 when gh pr merge appears only in Python comments"
+
+  # Diff-ratchet witnesses with UNCHANGED subprocess.run(args) call line:
+  # commit an existing multiline list + subprocess.run(args) onto main, then touch ONLY an interior element or mutation line.
+  local ratchet_repo
+  ratchet_repo=$(make_repo direct-merge-py-ratchet)
+  mkdir -p "$ratchet_repo/bin"
+  cat >"$ratchet_repo/bin/existing.py" <<'PY'
+#!/usr/bin/env python3
+import subprocess
+args = [
+    "gh",
+    "pr",
+    "view",
+]
+# placeholder
+subprocess.run(args, check=True)
+PY
+  git -C "$ratchet_repo" add bin/existing.py
+  git -C "$ratchet_repo" commit -qm "baseline multiline subprocess args"
+  git -C "$ratchet_repo" checkout -qb feat/ratchet-edit
+
+  # 1. Changing only interior element "view" -> "merge" (first line of args=[ and subprocess.run line both unchanged) MUST fail!
+  sed 's/"view"/"merge"/' "$ratchet_repo/bin/existing.py" > "$ratchet_repo/bin/existing.py.tmp"
+  mv "$ratchet_repo/bin/existing.py.tmp" "$ratchet_repo/bin/existing.py"
+  rc=0
+  python3 "$LINT" --root "$ratchet_repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 when interior multiline list element changes 'view' -> 'merge' with unchanged subprocess.run(args)"
+
+  # 2. Replacing only '# placeholder' with mutation 'args.pop(); args.append("merge")' or 'args[-1] = "merge"' with unchanged args=[ and subprocess.run(args) MUST fail!
+  git -C "$ratchet_repo" checkout -- bin/existing.py
+  sed 's/# placeholder/args.pop(); args.append("merge")/' "$ratchet_repo/bin/existing.py" > "$ratchet_repo/bin/existing.py.tmp"
+  mv "$ratchet_repo/bin/existing.py.tmp" "$ratchet_repo/bin/existing.py"
+  rc=0
+  python3 "$LINT" --root "$ratchet_repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 when only mutation line args.append('merge') is added before unchanged subprocess.run(args)"
+
+  git -C "$ratchet_repo" checkout -- bin/existing.py
+  sed 's/# placeholder/args[-1] = "merge"/' "$ratchet_repo/bin/existing.py" > "$ratchet_repo/bin/existing.py.tmp"
+  mv "$ratchet_repo/bin/existing.py.tmp" "$ratchet_repo/bin/existing.py"
+  rc=0
+  python3 "$LINT" --root "$ratchet_repo" --base main >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || fail "expected exit 1 when only subscript mutation args[-1] = 'merge' is added before unchanged subprocess.run(args)"
+
+  # 3. Compliant non-merge interior edit ("view" -> "status") with unchanged subprocess.run(args) MUST pass (exit 0)!
+  git -C "$ratchet_repo" checkout -- bin/existing.py
+  sed 's/"view"/"status"/' "$ratchet_repo/bin/existing.py" > "$ratchet_repo/bin/existing.py.tmp"
+  mv "$ratchet_repo/bin/existing.py.tmp" "$ratchet_repo/bin/existing.py"
+  python3 "$LINT" --root "$ratchet_repo" --base main >/dev/null \
+    || fail "expected exit 0 on compliant non-merge interior list edit ('view' -> 'status') with unchanged subprocess.run(args)"
   pass "direct gh pr merge lint rejects Python subprocess list and shell-string bypasses while allowing comments"
 }
 

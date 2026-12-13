@@ -231,7 +231,7 @@ A pass covers this model at these bounds, not the shell scripts.
 
 - Two tasks and three commits (`TaskCustody.cfg`), with the task rows left empty, because no custody action reads them.
   Two tasks are needed here: a slot moves between tasks, and one task's copy can be registered in another's slot.
-  `SYMMETRY CustodySymmetry` checks one state per renaming of tasks and commits, which is sound for these safety properties; `TaskCustody.cfg` is 1,394,653 distinct states, and `StackedRecovery.cfg` checks `CustodyFairSpec` (`WF_vars(RestackJournalReplay(t))`, two tasks and two commits without symmetry) across 547,644 distinct states.
+  `SYMMETRY CustodySymmetry` checks one state per renaming of tasks and commits, which is sound for these safety properties; `TaskCustody.cfg` is 2,076,853 distinct states, and `StackedRecovery.cfg` checks `CustodyFairSpec` (`WF_vars(RestackJournalReplay(t) \/ RestackJournalReplayManual(t))`, two tasks and two commits without symmetry) across 782,652 distinct states.
 - A set of commits stands for a ref, so only an ancestry-preserving merge synced into the clone (`SyncBase`, from the commits the forge merged, not later pushes) reaches the base, and an empty set is a ref at the base or no ref at all.
 - A worker commits on the copy's detached HEAD, as on a pool slot; its local branch moves only when it pushes.
   A push is a fast-forward: a HEAD that does not reach the forge branch cannot push, so no push joins two histories.
