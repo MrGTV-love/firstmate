@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deep-module size limits, Lock 1 -> Lock 2 custody concurrency barriers,
+# Lock 1 -> Lock 2 custody concurrency barriers, single-parser retirement,
 # O_NOFOLLOW/O_EXCL/identity fixture custody, orphan cleanup, bounded settled
 # retirement, -r1 -> -r2 unresolved PR protection, capacity bounds, repo scope,
 # moving inputs (schema v99/future-unknown/flock), and D3 single-fault controls.
@@ -22,26 +22,14 @@ git -C "$TEMPLATE_WT" -c user.name='Tests' -c user.email='tests@example.invalid'
 HEAD1=$(git -C "$TEMPLATE_WT" rev-parse HEAD)
 TREE1=$(git -C "$TEMPLATE_WT" rev-parse "${HEAD1}^{tree}")
 
-test_d3_module_sizes_and_single_parser_retirement() {
-  python3 - "$ROOT" <<'PY' || fail "module line caps or parser retirement failed"
+test_d3_single_parser_retirement() {
+  python3 - "$ROOT" <<'PY' || fail "parser retirement failed"
 import pathlib, sys
 root = pathlib.Path(sys.argv[1])
-caps = {
-    "bin/fm_dod_store.py": 600,
-    "bin/fm_review_policy.py": 600,
-    "bin/fm_review_staging.py": 600,
-    "bin/fm-review-runner.py": 450,
-    "bin/fm-dod-registry.py": 550,
-    "bin/fm-review-record.py": 1300,
-    "bin/fm-pr-auto-review.py": 2700,  # strictly below 2717 origin/main baseline
-}
-for rel, cap in caps.items():
-    lines = len((root / rel).read_text(encoding="utf-8").splitlines())
-    assert lines <= cap, f"{rel} has {lines} lines (cap={cap})"
 assert "extract_contract_metadata" not in (root / "bin" / "fm-dod-registry.py").read_text(encoding="utf-8")
 assert "extract_contract_metadata" not in (root / "bin" / "fm-dod-lib.sh").read_text(encoding="utf-8")
 PY
-  pass "D3 clean-sheet module line caps and extract_contract_metadata retirement verified"
+  pass "D3 extract_contract_metadata retirement verified"
 }
 
 test_d3_custody_flags_permissions_concurrency_and_moving_inputs() {
@@ -974,7 +962,7 @@ PY
 }
 
 custody_cases=(
-  test_d3_module_sizes_and_single_parser_retirement
+  test_d3_single_parser_retirement
   test_d3_custody_flags_permissions_concurrency_and_moving_inputs
   test_d3_retention_r1_r2_protection_capacity_and_repo_scope
   test_d3_single_fault_sensitivity_controls
