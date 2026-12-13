@@ -48,6 +48,9 @@ https://$SECRET@forge.example/acme/widgets.git|$CLEAN
 http://user:p@ss@forge.example:8443/acme/widgets.git|http://forge.example:8443/acme/widgets.git
 $CLEAN|$CLEAN
 https://forge.example/acme/w@v2.git|https://forge.example/acme/w@v2.git
+https://forge.example?contact=a@b|https://forge.example?contact=a@b
+https://forge.example#a@b|https://forge.example#a@b
+https://user:$SECRET@forge.example?contact=a@b|https://forge.example?contact=a@b
 git@forge.example:acme/widgets.git|git@forge.example:acme/widgets.git
 ssh://git@forge.example/acme/widgets.git|ssh://git@forge.example/acme/widgets.git
 /srv/git/a@b/widgets.git|/srv/git/a@b/widgets.git
@@ -92,11 +95,15 @@ a store of the same address for another project folder|$CUSTODY/repos/other-2222
 a store outside the custody root|$TMP_ROOT/elsewhere/repos/widgets-33333333.git|$CLEAN
 a store name with no id|$CUSTODY/repos/widgets.git|$CLEAN
 ROWS
-  # With no origin on either side there is no address to agree on.
+  # Without an origin an earlier-named store has no address to agree on, while the store
+  # named for the project's own path is still its store.
   make_project "$TMP_ROOT/local/widgets"
   make_copy "$CUSTODY/repos/widgets-44444444.git" "$CLEAN" "$TMP_ROOT/foreign-local"
   git -C "$CUSTODY/repos/widgets-44444444.git" remote remove origin
   ! fm_custody_slot_repo_matches "$TMP_ROOT/local/widgets" "$TMP_ROOT/foreign-local" || fail "two repositories without an origin matched"
+  make_copy "$CUSTODY/repos/$(fm_custody_repo_id "$TMP_ROOT/local/widgets").git" "$CLEAN" "$TMP_ROOT/own-local"
+  git -C "$CUSTODY/repos/$(fm_custody_repo_id "$TMP_ROOT/local/widgets").git" remote remove origin
+  fm_custody_slot_repo_matches "$TMP_ROOT/local/widgets" "$TMP_ROOT/own-local" || fail "a project without an origin no longer matches its own store"
   pass "another repository, project folder, root or unnamed store is still refused"
 }
 

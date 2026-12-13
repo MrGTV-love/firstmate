@@ -129,7 +129,7 @@ fm_custody_origin_url() {  # <project-dir>
   case "$url" in
     http://*|https://*)
       rest=${url#*://}
-      authority=${rest%%/*}
+      authority=${rest%%[/?#]*}
       url="${url%%://*}://${authority##*@}${rest#"$authority"}"
       ;;
   esac
