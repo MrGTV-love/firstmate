@@ -137,8 +137,48 @@ test_clean_address_changes_nothing() {
   pass "a project with a clean address keeps the machine's sign-in and its store is unchanged"
 }
 
+test_a_swapped_store_writes_nothing_outside_the_custody_root() {
+  new_home swapped "http://u:$FIRST@$HOST/widgets.git"
+  python3 - "$ROOT/bin" "$CUSTODY" "$PROJECT" "http://$HOST/widgets.git" "$TMP_ROOT/outside" <<'PY' || fail "a path swapped after the store was checked was followed out of the custody root"
+import os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from fm_workspace_custody import WorkspaceCustody
+from fm_workspace_custody_fs import WorkspaceRefusedError
+from fm_workspace_custody_sign_in import lend
+root, project, address, outside = Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4], Path(sys.argv[5])
+repos, check = root / "repos", WorkspaceCustody.ensure_bare_cache
+outside.mkdir()
+(outside / "store").mkdir()
+(outside / "store" / "config").write_text("[core]\n\tbare = true\n")
+(outside / "config").write_text("[core]\n\tbare = true\n")
+def seen(): return {str(p.relative_to(outside)): p.read_text() for p in sorted(outside.rglob("*")) if p.is_file()}
+before, followed = seen(), []
+for number, (inside, target) in enumerate(((".{}.init.lock", "lock"), ("{}.git", "store"), ("{}.git/config", "config"))):
+    name = f"swapped{number}"
+    def check_then_swap(self, **kwargs):
+        check(self, **kwargs)
+        path = repos / inside.format(name)
+        path.rename(root / f"aside{number}")
+        path.symlink_to(outside / target)
+    WorkspaceCustody.ensure_bare_cache = check_then_swap
+    try:
+        lend(root, name, project, address, "main")
+        followed.append(f"{target}: not refused")
+    except (WorkspaceRefusedError, OSError):
+        pass
+    if seen() != before:
+        followed.append(f"{target}: wrote outside the custody root")
+        before = seen()
+for line in followed: print(line, file=sys.stderr)
+sys.exit(bool(followed))
+PY
+  pass "a lock, store or config swapped for a link after the check is refused, and nothing outside the custody root changes"
+}
+
 test_token_only_project_gets_a_working_copy
 test_replacing_the_token_reaches_existing_copies
 test_project_sign_in_wins_over_the_machine
 test_sign_in_goes_only_to_the_projects_host
 test_clean_address_changes_nothing
+test_a_swapped_store_writes_nothing_outside_the_custody_root

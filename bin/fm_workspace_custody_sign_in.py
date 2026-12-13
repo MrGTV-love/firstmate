@@ -14,15 +14,20 @@ Creates the store when it does not exist yet, so its first fetch can sign in.
 import fcntl
 import os
 import shlex
+import stat
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fm_workspace_custody import CustodyConfig, WorkspaceCustody  # noqa: E402
-from fm_workspace_custody_fs import WorkspaceRefusedError, run_git  # noqa: E402
+from fm_workspace_custody_fs import (  # noqa: E402
+    WorkspaceRefusedError, open_parent_dirfd, read_regular_nofollow, run_git, write_atomic_dirfd,
+)
 
 SETTINGS = "fm-sign-in.gitconfig"
+INCLUDE = f"[include]\n\tpath = {SETTINGS}\n".encode()
 
 
 def helper_for(project: Path, protocol: str, host: str) -> str:
@@ -37,26 +42,62 @@ def helper_for(project: Path, protocol: str, host: str) -> str:
     )
 
 
+def settings_for(key: str, helper: str) -> bytes:
+    """The settings file's content, quoted by git itself.
+
+    The empty first value drops the machine's helpers for this host: the project's
+    own sign-in comes first, and git asks those same helpers inside the project when
+    its address has none.
+    """
+    with tempfile.TemporaryDirectory() as private:
+        draft = Path(private) / SETTINGS
+        for value in ("", helper):
+            run_git(Path(private), "config", "--file", str(draft), "--add", key, value)
+        return draft.read_bytes()
+
+
+def include_settings(store_fd: int) -> None:
+    """Name the settings file in the store's own config, holding git's lock on that config."""
+    if INCLUDE in read_regular_nofollow(store_fd, "config"):
+        return
+    lock_fd = os.open("config.lock", os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o644, dir_fd=store_fd)
+    try:
+        with os.fdopen(lock_fd, "wb") as out:
+            out.write(read_regular_nofollow(store_fd, "config").rstrip(b"\n") + b"\n" + INCLUDE)
+        os.replace("config.lock", "config", src_dir_fd=store_fd, dst_dir_fd=store_fd)
+    except BaseException:
+        os.unlink("config.lock", dir_fd=store_fd)
+        raise
+
+
 def lend(root: Path, repo_id: str, project: Path, address: str, default_branch: str) -> None:
     protocol, _, rest = address.partition("://")
     host = rest.partition("/")[0].partition("?")[0].partition("#")[0]
-    helper = helper_for(project, protocol, host)
-    WorkspaceCustody(root, address, repo_id, CustodyConfig(default_branch=default_branch)).ensure_bare_cache()
-    store = root / "repos" / f"{repo_id}.git"
-    key = f"credential.{protocol}://{host}.helper"
-    with open(root / "repos" / f".{repo_id}.init.lock", "a+", encoding="utf-8") as lock:
+    settings = settings_for(f"credential.{protocol}://{host}.helper", helper_for(project, protocol, host))
+    custody = WorkspaceCustody(root, address, repo_id, CustodyConfig(default_branch=default_branch))
+    mount = custody._verify_filesystem_info(root)
+    repos, device = f"{mount.resolved_path}/repos", mount.mount_dev
+    custody.ensure_bare_cache()
+    # The store is checked by now, and everything below is reached from a directory
+    # opened without following a link, as ensure_bare_cache does: a path swapped
+    # after that check is refused, never followed out of the custody root.
+    repos_fd, _ = open_parent_dirfd(repos, expected_dev=device)
+    try:
+        lock_fd = os.open(f".{repo_id}.init.lock", os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=repos_fd)
+    finally:
+        os.close(repos_fd)
+    with os.fdopen(lock_fd, "r+b", buffering=0) as lock:
+        if not stat.S_ISREG(os.fstat(lock.fileno()).st_mode):
+            raise WorkspaceRefusedError("unresolvable_path", f"the store lock of {repo_id!r} is not a regular file")
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        # Written whole and then renamed, so a copy that is fetching meanwhile reads
-        # either the earlier settings or these. The empty first value drops the
-        # machine's helpers for this host: the project's own sign-in comes first, and
-        # git asks those same helpers inside the project when its address has none.
-        draft = store / f"{SETTINGS}.new"
-        draft.unlink(missing_ok=True)
-        for value in ("", helper):
-            run_git(store, "config", "--file", str(draft), "--add", key, value)
-        os.replace(draft, store / SETTINGS)
-        if SETTINGS not in run_git(store, "config", "--get-all", "include.path", check=False).stdout.splitlines():
-            run_git(store, "config", "--add", "include.path", SETTINGS)
+        store_fd, _ = open_parent_dirfd(f"{repos}/{repo_id}.git", expected_dev=device)
+        try:
+            # Replaced whole, so a copy that is fetching meanwhile reads either the
+            # earlier settings or these.
+            write_atomic_dirfd(store_fd, SETTINGS, settings, expected_dev=device)
+            include_settings(store_fd)
+        finally:
+            os.close(store_fd)
 
 
 if __name__ == "__main__":
