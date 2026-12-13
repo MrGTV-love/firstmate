@@ -194,7 +194,8 @@
     "enforcement-plane-owned-paths-guard",
     "workspace-custody-mount-and-slot-guard",
     "merge-attended-override-context",
-    "pr-gate-merge-group-cumulative-identity"
+    "pr-gate-merge-group-cumulative-identity",
+    "captain-ask-check"
   ],
   "guards": [
     {
@@ -6530,6 +6531,7 @@
       "test": "tests/fm-pr-merge-checks.test.sh",
       "tier": "C",
       "harm": "reversible",
+      "retirement_decision": "keep 2026-12-12: the 30-day override rate (7 overrides on 21 denies) is the attended --allow-red waiver of one named check, which AGENTS.md section 7 reserves for an explicit captain waiver, so it measures waivers rather than false blocks; median 1 attempt to clear, no recurrence, and harm stays reversible beside merge-required-reported",
       "remedy_verified": "fixture"
     },
     {
@@ -6690,7 +6692,8 @@
       "test": "tests/fm-pr-merge-checks.test.sh",
       "tier": "C",
       "harm": "reversible",
-      "remedy_verified": "fixture"
+      "remedy_verified": "fixture",
+      "retirement_decision": "keep 2026-12-12: zero fires in 254 opportunities reflects upstream captain-hold enforcement keeping held tasks off merge; the runtime block in fm-pr-merge.sh and fm-merge-local.sh remains mandatory to prevent landing while an open captain hold exists"
     },
     {
       "decision": "deny",
@@ -7335,7 +7338,8 @@
       "test": "tests/fm-disk-floor.test.sh",
       "tier": "B",
       "harm": "reversible",
-      "remedy_verified": "fixture"
+      "remedy_verified": "fixture",
+      "retirement_decision": "keep 2026-12-12: zero fires in 169 opportunities reflects healthy free disk above the 20 GiB floor on this host; the pre-spawn and stack-start check remains required to prevent out-of-disk corruption during parallel CoW workspace bursts"
     },
     {
       "id": "tier1-reap-active-records",
@@ -8963,7 +8967,8 @@
           "file": "bin/fm-prepush-hook.sh",
           "match": "fm-guard-event.sh\" prepush-fast-ci-guards"
         }
-      ]
+      ],
+      "retirement_decision": "keep 2026-12-12: 23 local pre-push blocks across 413 pushes (override rate 0.043, median 1 attempt to clear) catch fast guard and lint defects before burning remote CI capacity; recurrences reflect iterative multi-push branch development rather than a false block"
     },
     {
       "id": "defaults-owner-ratification",
@@ -9232,6 +9237,45 @@
       "instrumented": false,
       "status": "active",
       "sites": []
+    },
+    {
+      "id": "captain-ask-check",
+      "version": "1",
+      "owner": "bin/fm-captain-ask-hook.sh",
+      "invariant": "A Claude or agy primary reply whose closing paragraph asks the captain to choose or confirm cannot settle before one corrective continuation tests the ask against the accepted objective.",
+      "layer": "runtime-block",
+      "source": "The Claude Stop payload's last_assistant_message, session_id and transcript_path, or the newest PLANNER_RESPONSE in the agy payload's transcriptPath keyed by conversationId, after the supervisor primary-scope verdict.",
+      "trigger": "A closing-paragraph line outside fences and blockquotes requests a pick, approval or confirmation (bin/fm-captain-ask-check.py ASK_PATTERNS).",
+      "decision": "deny",
+      "fail_direction": "open",
+      "remedy": "Withdraw a non-decision with one Correction: line and take the remaining path, or reply exactly Ask stands. for a genuine captain ask, as described in docs/turnend-guard.md.",
+      "budget": 1,
+      "budget_reason": "One corrective continuation per ask: a marker holding the reason's nonce settles only the turn end whose newest transcript turn start is the Stop hook feedback carrying it; a stale marker is discarded and the turn checked. It never charges or resets the supervision block budget.",
+      "telemetry": "state/guard-events.jsonl: deny/captain-ask-continuation for each forced continuation; settled and unchecked turns record nothing.",
+      "test": "tests/fm-captain-ask.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": true,
+      "proxy_reason": "Lexical detection only finds the ask; whether it is a genuine captain decision is judged in the forced continuation by the agent that holds the objective and evidence.",
+      "precheck_gap": "Final reply text reaches the turn-end hook after publication; this corrective check is not a pre-publication gate.",
+      "exemptions": [],
+      "instrumented": true,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-captain-ask-hook.sh",
+          "match": "fm-guard-event.sh\" captain-ask-check",
+          "count": 1
+        },
+        {
+          "file": "bin/fm-turnend-guard.sh",
+          "within": "if [ -n \"$ASK_REASON\" ]; then",
+          "match": "exit 2",
+          "count": 1
+        }
+      ],
+      "layer_note": "Only the claude and agy turn-end adapters supply final text; every other harness is uncovered. Fenced and quoted examples and earlier paragraphs are not examined.",
+      "remedy_verified": "fixture"
     }
   ],
   "excluded": [

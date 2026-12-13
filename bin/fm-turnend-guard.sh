@@ -224,6 +224,18 @@ fi
 # so this exempts them while guarding every real secondmate home.
 fm_supervisor_hook_active "$FM_ROOT" "$FM_HOME" "$STATE" || allow_exit
 
+# Captain ask check (docs/turnend-guard.md "Captain ask check"): a final reply
+# that asks the captain to choose or confirm gets one corrective continuation
+# before any supervision verdict. bin/fm-captain-ask-hook.sh owns the check and
+# its one-continuation bound; it never charges the supervision block budget.
+if [ "$CLAUDE_MODE" -eq 1 ] && [ -x "$SCRIPT_DIR/fm-captain-ask-hook.sh" ]; then
+  ASK_REASON=$(printf '%s' "$PAYLOAD" | "$SCRIPT_DIR/fm-captain-ask-hook.sh" --claude)
+  if [ -n "$ASK_REASON" ]; then
+    printf '%s\n' "$ASK_REASON" >&2
+    exit 2
+  fi
+fi
+
 # --- the actual predicate ----------------------------------------------------
 # shellcheck source=bin/fm-wake-lib.sh
 . "$SCRIPT_DIR/fm-wake-lib.sh"
