@@ -3563,7 +3563,7 @@ def run_pre_code_check(args):
         round1_seal = load_runner_module().review_staging.round1_seal(
             state_dir / f"{task_id}.pre-code-seal.json", raw_ep, lambda path: strict_json_loads(read_regular_file(path)[0].decode("utf-8")))
         if round1_seal is None:
-            return {"ok": False, "reason": "--round 2 needs the pre-code-check.md its Round 1 seal recorded; restore that file, or take an unresolved finding to the owner"}
+            return {"ok": False, "reason": "--round 2 needs the pre-code-check.md its Round 1 seal recorded; restore that file, run Round 1 again if a Round 2 was cut off while writing it, or take an unresolved finding to the owner"}
 
     staging = state_dir / f"{task_id}.pre-code-staging-{os.getpid()}"
     if os.path.lexists(str(staging)):
