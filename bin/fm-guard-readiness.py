@@ -3475,21 +3475,21 @@ def _read_round1_seal(seal_path, check_bytes):
 
 
 def _stage_closure_round(staging, check_bytes, round1_inputs):
-    """Stage the Round 1 review and the plan lines changed since, and return the Round 2 prompt lines."""
+    """Stage the Round 1 review and return the Round 2 prompt lines, which narrow the review only when the changed plan lines are staged too."""
     _atomic_write_readonly(staging / "prior-findings.md", check_bytes)
-    changes = "No Round 1 copy of the plan files is stored, so the lines changed since Round 1 are unavailable; judge the Round 1 findings against the current files."
-    if isinstance(round1_inputs, dict):
-        import difflib
-        diff = []
-        for name in PRE_CODE_PLAN_FILES:
-            new = read_regular_file(staging / name)[0].decode("utf-8") if os.path.lexists(str(staging / name)) else ""
-            for line in difflib.unified_diff(round1_inputs.get(name, "").splitlines(True), new.splitlines(True), f"round1/{name}", f"round2/{name}"):
-                diff.append(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n")
-        _atomic_write_readonly(staging / "plan-changes.diff", ("".join(diff) or "no lines changed\n").encode("utf-8"))
-        changes = "plan-changes.diff holds every plan line changed since Round 1."
+    prior = "prior-findings.md holds the Round 1 review. Mark each Round 1 blocking finding MET or NOT MET."
+    if not isinstance(round1_inputs, dict):
+        return [f"{prior} The plan lines changed since Round 1 are unavailable, so review the whole plan."]
+    import difflib
+    diff = []
+    for name in PRE_CODE_PLAN_FILES:
+        new = read_regular_file(staging / name)[0].decode("utf-8") if os.path.lexists(str(staging / name)) else ""
+        for line in difflib.unified_diff(round1_inputs.get(name, "").splitlines(True), new.splitlines(True), f"round1/{name}", f"round2/{name}"):
+            diff.append(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n")
+    _atomic_write_readonly(staging / "plan-changes.diff", ("".join(diff) or "no lines changed\n").encode("utf-8"))
     return [
-        f"This is the closure round. prior-findings.md holds the Round 1 review. {changes}",
-        "Mark each Round 1 blocking finding MET or NOT MET. Use Verdict: FAIL only when one is NOT MET or a changed line adds a blocking gap. Put anything else under Notes with Verdict: PASS WITH NOTES.",
+        f"This is the closure round. {prior} plan-changes.diff holds every plan line changed since Round 1.",
+        "Use Verdict: FAIL only when one is NOT MET or a changed line adds a blocking gap. Put anything else under Notes with Verdict: PASS WITH NOTES.",
     ]
 
 

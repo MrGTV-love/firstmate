@@ -2,6 +2,7 @@
 # Pre-code Round 2 is a closure round: `bin/fm-guard-readiness.py run-pre-code-check --round 2`
 # hands its reviewer the Round 1 review, the plan lines changed since, and the rule
 # that only those can FAIL it, and refuses a record its Round 1 seal does not match.
+# When the changed lines are not available, Round 2 stays a full review.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -77,7 +78,17 @@ SH
     [ "$RC" -ne 0 ] || fail "Round 2 must refuse $1, got: $OUT"
     assert_contains "$OUT" "Round 1 seal" "the refusal of $1 must name the Round 1 seal"
   }
-  cl_rule() {  # <label>: every part of the closure rule, whatever the changed-lines state
+  cl_full() {  # <label>: Round 2 gets the findings but is not narrowed, because it cannot see what changed
+    [ "$RC" -eq 0 ] || fail "Round 2 must run without a Round 1 copy ($1): $OUT"
+    for part in 'Mark each Round 1 blocking finding MET or NOT MET' \
+      'The plan lines changed since Round 1 are unavailable, so review the whole plan'; do
+      assert_contains "$(cat "$cdir/prompt")" "$part" "the Round 2 prompt must ask for a full review ($1)"
+    done
+    ! grep -q "FAIL only\|closure round" "$cdir/prompt" || fail "Round 2 must not be narrowed when the changed lines are unavailable ($1)"
+    cmp -s "$cdir/seen/prior-findings.md" "$cdir/round1.md" || fail "Round 2 must get the Round 1 review byte for byte ($1)"
+    [ ! -e "$cdir/seen/plan-changes.diff" ] || fail "no diff may be staged without a Round 1 copy ($1)"
+  }
+  cl_rule() {  # <label>: every part of the closure rule
     for part in 'Mark each Round 1 blocking finding MET or NOT MET' \
       'Use Verdict: FAIL only when one is NOT MET or a changed line adds a blocking gap' \
       'Put anything else under Notes with Verdict: PASS WITH NOTES'; do
@@ -128,21 +139,20 @@ SH
   [ "$RC" -eq 0 ] || fail "the restored Round 1 record must let Round 2 run: $OUT"
   "$JQ_BIN" -e 'has("round1_inputs") | not' "$seal" >/dev/null || fail "a PASS seal must not keep the reviewed text"
 
-  # No Round 1 copy of the files: an older seal, then a state folder that holds no seal.
-  for kind in older none; do
-    cl_fresh
-    if [ "$kind" = older ]; then
-      "$JQ_BIN" 'del(.round1_inputs)' "$seal" > "$cdir/seal.old"
-      rm -f "$seal"; cp "$cdir/seal.old" "$seal"
-      cl_round 2 PASS
-    else
-      mkdir -p "$cdir/staged/state"
-      cl_round 2 PASS "$cdir/staged/state"
-    fi
-    [ "$RC" -eq 0 ] || fail "Round 2 must run without a Round 1 copy ($kind seal): $OUT"
-    cl_rule "$kind seal"
-    assert_contains "$(cat "$cdir/prompt")" "the lines changed since Round 1 are unavailable" "the prompt must say so ($kind seal)"
-    [ ! -e "$cdir/seen/plan-changes.diff" ] || fail "no diff may be staged without a Round 1 copy ($kind seal)"
+  # No Round 1 copy of the files: an older seal, a state folder that holds no seal, then an
+  # accepted Round 1 whose plan was replaced afterwards.
+  cl_fresh
+  "$JQ_BIN" 'del(.round1_inputs)' "$seal" > "$cdir/seal.old"
+  rm -f "$seal"; cp "$cdir/seal.old" "$seal"
+  cl_round 2 PASS; cl_full "older seal"
+  cl_fresh
+  mkdir -p "$cdir/staged/state"
+  cl_round 2 PASS "$cdir/staged/state"; cl_full "no seal"
+  for kind in PASS 'PASS WITH NOTES'; do
+    cl_fresh; rm -f "$rec/pre-code-check.md" "$seal"; cl_round 1 "$kind"
+    cp "$rec/pre-code-check.md" "$cdir/round1.md"
+    printf '# D\na different design nobody has read\n' > "$rec/design.md"
+    cl_round 2 PASS; cl_full "plan replaced after a Round 1 $kind"
   done
 
   # Diff file sets: added, removed, several files with no final newline, and nothing changed.
