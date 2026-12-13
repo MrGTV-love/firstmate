@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 from datetime import datetime, timezone
+import errno
 import fcntl
 import hashlib
 import json
@@ -14,6 +15,7 @@ import re
 import secrets
 import stat
 import subprocess
+import sys
 import threading
 import time
 
@@ -42,24 +44,24 @@ class RegistryError(Exception):
         self.code, self.exit_code = code, exit_code
 
 
-def _read_checked_fd(fd: int, path: Path, label: str, *, require_0444: bool = False) -> bytes:
+def _read_checked_fd(fd: int, path: Path, label: str, *, require_0444: bool = False, allow_nul: bool = False) -> bytes:
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode): raise RegistryError("NOT_REGULAR_FILE", f"{label} must be a regular non-symlink file: {path}", 2)
         if require_0444 and (st.st_mode & 0o222): raise RegistryError("FIXTURE_INVALID", f"supplied --regression-fixture-path must be read-only (0444): {path}", 2)
         with os.fdopen(fd, "rb", closefd=True) as fh: fd = -1; data = fh.read()
-        if b"\x00" in data: raise RegistryError("NUL_BYTES", f"{label} contains NUL bytes: {path}", 2)
+        if b"\x00" in data and not allow_nul: raise RegistryError("NUL_BYTES", f"{label} contains NUL bytes: {path}", 2)
         return data
     finally:
         if fd >= 0:
             with contextlib.suppress(OSError): os.close(fd)
 
 
-def read_regular_file_bytes(path: Path, label: str = "file") -> bytes:
+def read_regular_file_bytes(path: Path, label: str = "file", *, allow_nul: bool = False) -> bytes:
     try: fd = os.open(str(path), os.O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
     except FileNotFoundError as exc: raise RegistryError("FILE_NOT_FOUND", f"{label} does not exist: {path}", 1) from exc
     except OSError as exc: raise RegistryError("FILE_UNREADABLE", f"{label} cannot be opened safely (symlink or permission error): {path} ({exc})", 1) from exc
-    return _read_checked_fd(fd, path, label)
+    return _read_checked_fd(fd, path, label, allow_nul=allow_nul)
 
 
 def _abs_dir(raw: str, label: str) -> Path:
@@ -134,7 +136,81 @@ def _open_locked_jsonl(path: Path | None, exclusive: bool, create: bool, err_ope
 
 @contextlib.contextmanager
 def open_registry(registry_path: Path, write: bool):
-    with _open_locked_jsonl(registry_path, write, write, "REGISTRY_UNAVAILABLE", "REGISTRY_UNSAFE", 0o755) as fd: yield fd
+    with _open_locked_jsonl(registry_path, write, write, "REGISTRY_UNAVAILABLE", "REGISTRY_UNSAFE", 0o755) as fd:
+        if write and fd is not None:
+            read_all_rows(fd)  # settle never reads, so refuse invalid complete lines here
+            _set_aside_torn_tail(fd, registry_path)
+        yield fd
+
+
+def _torn_prefix(registry_path: Path) -> str:
+    return f"{registry_path.name}.torn-"
+
+
+def _set_aside_torn_tail(fd: int, registry_path: Path) -> None:
+    """Under Lock 2, move an unterminated last line into a 0444 `.torn-<sha256>` file beside the registry, then cut it off.
+
+    A writer that died mid-append left it. The copy must survive a crash before the registry is cut.
+    """
+    with os.fdopen(os.dup(fd), "rb") as stream:
+        stream.seek(0)
+        data = stream.read()
+    keep = data.rfind(b"\n") + 1
+    fragment = data[keep:]
+    if not fragment:
+        return
+    torn = registry_path.parent / f"{_torn_prefix(registry_path)}{hashlib.sha256(fragment).hexdigest()}"
+    _atomic_link_0444(torn, fragment, staging_path=None, allow_identical=True, any_bytes=True,
+                      exists_code="REGISTRY_UNAVAILABLE", exists_msg=f"{torn} already holds other bytes; move it away before retrying",
+                      staging_code="REGISTRY_UNAVAILABLE", io_code="REGISTRY_UNAVAILABLE")
+
+    def check_saved() -> None:
+        # Lock 2 does not cover the directory: whoever can write there can put another file or link at this name.
+        if not (stat.S_ISREG(os.fstat(sfd).st_mode) and os.pread(sfd, len(fragment) + 1, 0) == fragment
+                and (st := os.fstat(sfd)).st_nlink == 1 and os.path.samestat(st, os.lstat(torn))):
+            raise OSError(f"{torn} is not a regular single-link file holding exactly that line; move it away before retrying")
+
+    try:
+        # A recovery that died before unlinking its staging name left a second link. Only Lock 2's holder stages here.
+        for left in [p for p in torn.parent.iterdir() if p.name.startswith(f".{torn.name}.") and p.name.endswith(".tmp")]:
+            os.unlink(left)
+        with os.fdopen(os.open(torn, os.O_RDONLY | O_NOFOLLOW | O_NONBLOCK), "rb") as saved:
+            sfd = saved.fileno()
+            check_saved()
+            os.fchmod(sfd, 0o444)
+            os.fsync(sfd)  # a copy reused from a recovery that died may never have been synced
+            _sync_dir(torn.parent)
+            try:
+                fcntl.fcntl(sfd, fcntl.F_FULLFSYNC)  # fsync stops at the drive's cache on macOS
+            except AttributeError:
+                pass  # no such flush on this platform
+            except OSError as exc:
+                # These three mean this file system has no such flush, so fsync is all it offers.
+                if exc.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOTTY):
+                    raise
+            check_saved()
+            os.ftruncate(fd, keep)
+            try:
+                check_saved()
+            except OSError:  # the copy went in the instant before the cut: put the line back and refuse
+                _write_and_fsync_ledger_line(fd, fragment)
+                raise
+            os.fsync(fd)
+    except OSError as exc:
+        raise RegistryError("REGISTRY_UNAVAILABLE", f"cannot set aside the torn last line of {registry_path}: {exc}", 1) from exc
+
+
+def _has_torn_line(dod_fd: int | None, registry_path: Path) -> bool:
+    """Whether the registry's last line is half-written, or one set aside earlier is still beside it."""
+    try:
+        size = os.fstat(dod_fd).st_size if dod_fd is not None else 0
+        if size and os.pread(dod_fd, 1, size - 1) != b"\n":
+            return True
+        return any(p.name.startswith(_torn_prefix(registry_path)) for p in registry_path.parent.iterdir())
+    except FileNotFoundError:
+        return False  # no registry directory yet
+    except OSError as exc:
+        raise RegistryError("REGISTRY_UNAVAILABLE", f"cannot look for a half-written line of {registry_path}: {exc}", 1) from exc
 
 
 @contextlib.contextmanager
@@ -153,12 +229,14 @@ def _acquire_custody_locks(home_dir: Path | str | None, registry_path: Path, *, 
             finally: _LOCK_CTX.state = None
 
 
-def _read_jsonl_fd(fd, err_code: str, label: str, validator) -> list[dict]:
+def _read_jsonl_fd(fd, err_code: str, label: str, validator, skip_torn_tail: bool = False) -> list[dict]:
     if fd is None: return []
     rows = []
     with os.fdopen(os.dup(fd), "rb") as stream:
         stream.seek(0)
         for lineno, raw in enumerate(stream, start=1):
+            if skip_torn_tail and not raw.endswith(b"\n"):
+                break  # only the last line can lack "\n": an uncommitted append
             if not raw.endswith(b"\n"): raise RegistryError(err_code, f"{label} line {lineno} is incomplete (missing newline)", 1)
             try: row = json.loads(raw.decode("utf-8")); validator(row, lineno)
             except (UnicodeError, ValueError, TypeError) as exc: raise RegistryError(err_code, f"{label} is invalid at line {lineno} ({exc}); preserve history before retrying", 1) from exc
@@ -168,7 +246,7 @@ def _read_jsonl_fd(fd, err_code: str, label: str, validator) -> list[dict]:
 
 def read_all_rows(fd) -> list[dict]:
     return _read_jsonl_fd(fd, "REGISTRY_CORRUPT", "dod-registry.jsonl",
-                          lambda r, ln: None if isinstance(r, dict) and r.get("schema_version") == SCHEMA_VERSION else (_ for _ in ()).throw(ValueError(f"unsupported schema_version at line {ln}")))
+                          lambda r, ln: None if isinstance(r, dict) and r.get("schema_version") == SCHEMA_VERSION else (_ for _ in ()).throw(ValueError(f"unsupported schema_version at line {ln}")), skip_torn_tail=True)
 
 
 def read_review_rows(fd, validator=None) -> list[dict]:
@@ -183,15 +261,23 @@ def _write_and_fsync_ledger_line(fd: int, payload: bytes) -> None:
     os.fsync(fd)
 
 
+def _sync_dir(path: Path) -> None:
+    dfd = os.open(str(path), os.O_RDONLY)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
+
+
 def append_row(fd: int, row: dict) -> None:
     _write_and_fsync_ledger_line(fd, (json.dumps(row, separators=(",", ":"), ensure_ascii=True) + "\n").encode("ascii"))
 
 
 def _atomic_link_0444(dest: Path, raw_bytes: bytes, *, staging_path: Path | None, exists_code: str,
-                      exists_msg: str, staging_code: str, io_code: str, allow_identical: bool) -> Path:
+                      exists_msg: str, staging_code: str, io_code: str, allow_identical: bool, any_bytes: bool = False) -> Path:
     dest.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     def _existing() -> Path:
-        if allow_identical and read_regular_file_bytes(dest, "existing file") == raw_bytes: return dest
+        if allow_identical and read_regular_file_bytes(dest, "existing file", allow_nul=any_bytes) == raw_bytes: return dest
         raise RegistryError(exists_code, exists_msg, 1 if exists_code == "FIXTURE_COLLISION" else 2)
     if os.path.lexists(str(dest)): return _existing()
     tmp = Path(staging_path) if staging_path is not None else dest.parent / f".{dest.name}.{os.getpid()}.{secrets.token_hex(6)}.tmp"
@@ -202,8 +288,7 @@ def _atomic_link_0444(dest: Path, raw_bytes: bytes, *, staging_path: Path | None
             fd = -1; fh.write(raw_bytes); fh.flush(); os.fchmod(fh.fileno(), 0o444); os.fsync(fh.fileno())
         try: os.link(str(tmp), str(dest))
         except FileExistsError: return _existing()
-        with contextlib.suppress(OSError):
-            dfd = os.open(str(dest.parent), os.O_RDONLY); os.fsync(dfd); os.close(dfd)
+        with contextlib.suppress(OSError): _sync_dir(dest.parent)
         return dest
     except RegistryError: raise
     except FileExistsError as exc: raise RegistryError(staging_code, f"staging collision at {tmp}: {exc}", 1) from exc
@@ -219,6 +304,14 @@ def write_immutable_contract(dest: Path, raw_bytes: bytes) -> None:
     _atomic_link_0444(dest, raw_bytes, staging_path=None, exists_code="DOD_REVISION_IMMUTABLE",
                       exists_msg=f"contract revision already exists at {dest}; mint a new -r<N> DOD-ID with --supersedes-dod-id",
                       staging_code="DOD_REVISION_IMMUTABLE", io_code="REGISTRY_UNAVAILABLE", allow_identical=False)
+
+
+def _holds_exactly(path: Path, raw_bytes: bytes) -> bool:
+    """Whether path is a regular file, not a link, with exactly these bytes."""
+    try:
+        return read_regular_file_bytes(path, "stored contract", allow_nul=True) == raw_bytes
+    except RegistryError:
+        return False
 
 
 def write_regression_fixture(fixtures_dir: Path, dest_name: str, raw_bytes: bytes, staging_path: Path | None = None) -> Path:
@@ -340,14 +433,14 @@ def collect_protected_fixture_refs(review_rows: list[dict], dod_rows: list[dict]
     return referenced, protected, [m for nf, m in settled_meta.items() if nf not in protected]
 
 
-def prune_orphan_fixtures(fixtures_dir: Path, referenced_paths: set[str]) -> list[str]:
+def prune_orphan_fixtures(fixtures_dir: Path, referenced_paths: set[str], *, keep_unreferenced: bool = False) -> list[str]:
     if not fixtures_dir.exists(): return []
     if not os.access(str(fixtures_dir), os.W_OK | os.X_OK): raise RegistryError("FIXTURE_UNWRITABLE", f"fixtures directory is not writable: {fixtures_dir}", 1)
     removed = []
     for entry in sorted(fixtures_dir.iterdir()):
         try: st = entry.lstat()
         except OSError as exc: raise RegistryError("FIXTURE_UNWRITABLE", f"cannot stat fixture entry {entry}: {exc}", 1) from exc
-        if not stat.S_ISLNK(st.st_mode) and stat.S_ISREG(st.st_mode) and ((entry.name.startswith(".") and ".tmp" in entry.name) or (entry.suffix == ".json" and not entry.name.startswith(".") and _norm_fx(str(entry)) not in referenced_paths)):
+        if not stat.S_ISLNK(st.st_mode) and stat.S_ISREG(st.st_mode) and ((entry.name.startswith(".") and ".tmp" in entry.name) or (entry.suffix == ".json" and not keep_unreferenced and not entry.name.startswith(".") and _norm_fx(str(entry)) not in referenced_paths)):
             try: os.unlink(str(entry)); removed.append(str(entry))
             except OSError as exc: raise RegistryError("FIXTURE_UNWRITABLE", f"cannot remove orphan fixture {entry}: {exc}", 1) from exc
     return removed
@@ -393,7 +486,7 @@ def enforce_fixture_store_capacity(fixtures_dir: Path, limit_count: int | None =
     sizes = [e.lstat().st_size for e in (fixtures_dir.iterdir() if fixtures_dir.exists() else ())
              if not os.path.islink(str(e)) and e.is_file() and e.suffix == ".json" and not e.name.startswith(".")]
     if (limit_count is not None and (len(sizes) + 1) > limit_count) or (limit_bytes is not None and (sum(sizes) + adding_bytes) > limit_bytes):
-        raise RegistryError("REGISTRY_CAPACITY_EXCEEDED", f"fixture store capacity exceeded (count={len(sizes)}, bytes={sum(sizes)}); settle or raise limit", 1)
+        raise RegistryError("REGISTRY_CAPACITY_EXCEEDED", f"fixture store capacity exceeded (count={len(sizes)}, bytes={sum(sizes)}); settle, raise the limit, or move away a saved half-written registry line, which pauses cleanup", 1)
 
 
 def enforce_repo_ledger_gitignore(repo_root: Path | None, ack_tracked_ledger: bool = False) -> None:
@@ -404,13 +497,16 @@ def enforce_repo_ledger_gitignore(repo_root: Path | None, ack_tracked_ledger: bo
         raise RegistryError("REPO_LEDGER_UNIGNORED", "docs/canon/.build-ledger/ is not ignored by git; add it to .gitignore or pass --ack-tracked-ledger", 1)
 
 
-def _prune_under_locks(review_fd, dod_fd: int | None, fixtures_dir: Path, state_dir: Path | None, *, limit_count: int | None = None,
+def _prune_under_locks(review_fd, dod_fd: int | None, registry_path: Path, fixtures_dir: Path, state_dir: Path | None, *, limit_count: int | None = None,
                        limit_bytes: int | None = None, retention_days: int | None = None, retire_settled: bool = False, settled_prs: set[str] | None = None) -> dict:
     referenced, protected, settled = collect_protected_fixture_refs(read_review_rows(review_fd), read_all_rows(dod_fd), state_dir=state_dir, extra_settled_prs=settled_prs)
-    orphans = prune_orphan_fixtures(fixtures_dir, referenced)
+    # A half-written row may name a fixture no other row names, or protect one that looks settled, and may stop short of the
+    # name. So it pauses both kinds of cleanup until someone has read it and moved it away.
+    paused = _has_torn_line(dod_fd, registry_path)
+    orphans = prune_orphan_fixtures(fixtures_dir, referenced, keep_unreferenced=paused)
     retired = (retire_settled_fixtures(dod_fd, fixtures_dir, settled, protected, limit_count, limit_bytes, retention_days, retire_all_settled=retire_settled)
-               if dod_fd is not None and (retire_settled or any(v is not None for v in (limit_count, limit_bytes, retention_days))) else [])
-    return {"ok": True, "orphans_removed": orphans, "retired_fixtures": retired, "protected_count": len(protected)}
+               if dod_fd is not None and not paused and (retire_settled or any(v is not None for v in (limit_count, limit_bytes, retention_days))) else [])
+    return {"ok": True, "orphans_removed": orphans, "cleanup_paused_by_torn_line": paused, "retired_fixtures": retired, "protected_count": len(protected)}
 
 
 def prune_regression_fixtures(scope: str = "home", repo_root: str | None = None, registry_override: str | None = None, home: Path | str | None = None,
@@ -418,8 +514,12 @@ def prune_regression_fixtures(scope: str = "home", repo_root: str | None = None,
                               retire_settled: bool = False, settled_prs: set[str] | None = None, ack_tracked_ledger: bool = False) -> dict:
     hdir, _, _, reg_path, fx_dir = _prepare_store_ctx(scope, repo_root, registry_override, home, write_repo=True, ack_tracked_ledger=ack_tracked_ledger)
     with _acquire_custody_locks(hdir, reg_path, exclusive=True, create_registry=bool(retire_settled or any(v is not None for v in (max_fixtures, max_bytes, retention_days))), use_state_lock=(scope != "repo")) as (rfd, dfd):
-        return _prune_under_locks(rfd, dfd, fx_dir, resolve_state_dir(hdir) if scope != "repo" else None,
-                                  limit_count=max_fixtures, limit_bytes=max_bytes, retention_days=retention_days, retire_settled=retire_settled, settled_prs=settled_prs)
+        result = _prune_under_locks(rfd, dfd, reg_path, fx_dir, resolve_state_dir(hdir) if scope != "repo" else None,
+                                    limit_count=max_fixtures, limit_bytes=max_bytes, retention_days=retention_days, retire_settled=retire_settled, settled_prs=settled_prs)
+    if result["cleanup_paused_by_torn_line"]:
+        print(f"note: no fixture was removed: a half-written line at the end of {reg_path}, or saved as {reg_path.parent / _torn_prefix(reg_path)}*, "
+              "may name one; read the saved line, then move it away to let cleanup resume", file=sys.stderr)
+    return result
 
 
 maintain_regression_store = prune_regression_fixtures
@@ -449,6 +549,10 @@ def register_contract(*, dod_id: str, contract_path: Path, raw_bytes: bytes, sta
         if supersedes_dod_id and not any(r.get("event") == "registered" and r.get("dod_id") == supersedes_dod_id for r in rows):
             raise RegistryError("SUPERSEDED_DOD_NOT_FOUND", f"--supersedes-dod-id '{supersedes_dod_id}' is not registered", 2)
         created = contract_path.resolve() != dest_path
+        # A registration that died or failed before its row left its contract at this ID's name. That file is only ever
+        # read: this call's copy goes beside it. Any other file there is refused, as always.
+        if created and _holds_exactly(dod_dir / f"{dod_id}.md", raw_bytes):
+            dest_path = dod_dir.resolve() / f"{dod_id}.{secrets.token_hex(6)}.md"
         write_immutable_contract(dest_path, raw_bytes) if created else os.chmod(str(dest_path), 0o444)
         stored_path = str(dest_path)
         if scope == "repo" and repo_root_path is not None:
@@ -460,11 +564,9 @@ def register_contract(*, dod_id: str, contract_path: Path, raw_bytes: bytes, sta
                "adoption": {"contract_review_exit": review_exit, "reviewer_model": reviewer_model or doc_reviewer or ("tier0-fast-path" if tier0 else ""),
                             "approved_by": approved_by, "supersedes_dod_id": supersedes_dod_id},
                "registered_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
-        try: append_row(dfd, row)
-        except Exception:
-            if created:
-                with contextlib.suppress(OSError): os.chmod(str(dest_path), 0o644); os.unlink(str(dest_path))
-            raise
+        # If this fails, the stored contract stays: the row may already be in the file and name it, and removing it by
+        # name could remove a file someone else has put there since.
+        append_row(dfd, row)
     return {"ok": True, "record": row, "registry_path": str(reg_path)}
 
 
@@ -497,7 +599,7 @@ def record_outcome(*, dod_id: str, verdict: str, repo: str, commit_sha: str, bas
                     dod_id, {"contract_path": reg["contract_path"], "contract_sha256": reg["contract_sha256"], "stage": reg["stage"], "criteria_manifest": reg["criteria_manifest"]},
                     row["target_binding"], verdict, reader_model, skill_receipt_sha256.lower(), override_reason=override_reason,
                     grades=row["grades"], fingerprints=failure_fingerprints, report_path=report_path, diff_path=diff_path, created_at=row["assessed_at"])
-                _prune_under_locks(rfd, dfd, fx_dir, resolve_state_dir(hdir) if scope != "repo" else None, limit_count=max_fixtures, limit_bytes=max_bytes, retention_days=retention_days)
+                _prune_under_locks(rfd, dfd, reg_path, fx_dir, resolve_state_dir(hdir) if scope != "repo" else None, limit_count=max_fixtures, limit_bytes=max_bytes, retention_days=retention_days)
                 enforce_fixture_store_capacity(fx_dir, max_fixtures, max_bytes, len(fx_bytes), fx_dir / fx_name)
                 row["regression_fixture_path"] = str(write_regression_fixture(fx_dir, fx_name, fx_bytes, staging_path=staging_path))
         append_row(dfd, row)
@@ -567,7 +669,7 @@ def record_override_transaction(home: Path, review_validator, pre_check_fn, buil
         tx = pre_check_fn(review_rows, dod_rows, reg_path); fx_bytes, fx_path_str, fx_sha = tx.get("fixture_bytes"), "", ""
         if fx_bytes is not None:
             fx_name = tx["fixture_name"]
-            _prune_under_locks(rfd, dfd, fx_dir, resolve_state_dir(home), limit_count=max_fixtures, limit_bytes=max_bytes, retention_days=retention_days)
+            _prune_under_locks(rfd, dfd, reg_path, fx_dir, resolve_state_dir(home), limit_count=max_fixtures, limit_bytes=max_bytes, retention_days=retention_days)
             enforce_fixture_store_capacity(fx_dir, max_fixtures, max_bytes, len(fx_bytes), fx_dir / fx_name)
             fx_path_str = str(write_regression_fixture(fx_dir, fx_name, fx_bytes, staging_path=staging_path)); fx_sha = hashlib.sha256(fx_bytes).hexdigest()
             if dod_id and dfd is not None and tx.get("dod_assessed_row") is not None:
