@@ -3322,6 +3322,7 @@ test_help_and_bad_calls() {
 # FM_TEST_ONLY=<function> runs one case, which keeps a mutation proof quick.
 fm_test_only
 
+copy_sweep_test_cases=(
 test_report_lists_every_copy_and_changes_nothing
 test_live_nested_copies_are_named_once_with_age_and_left_untouched
 test_a_lock_probe_cut_by_the_time_bound_reads_unknown_never_directory
@@ -3422,4 +3423,6 @@ test_real_lsof_sees_a_process_inside_a_copy_with_an_escaped_name
 test_lsof_control_chars_preserve_process_table_boundaries
 test_arm_and_disarm_bind_the_check
 test_help_and_bad_calls
+)
+fm_test_run_cases "${copy_sweep_test_cases[@]}" -- "$@"
 pass "fm-copy-sweep"
