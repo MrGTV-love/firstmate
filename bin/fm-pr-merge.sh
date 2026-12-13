@@ -2385,35 +2385,70 @@ FIELDS
   FM_PR_GITHUB_QUEUE_OBSERVED=true
 }
 
+FM_PR_GITHUB_STACKED_CHILDREN=
+FM_PR_GITHUB_STACKED_SNAPSHOT_OK=true
+
+github_snapshot_stacked_children() {
+  local json rows base_ref
+  FM_PR_GITHUB_STACKED_CHILDREN=
+  FM_PR_GITHUB_STACKED_SNAPSHOT_OK=true
+  [ -n "${FM_PR_GITHUB_HEAD_REF:-}" ] || return 0
+  base_ref=${FM_PR_GITHUB_BASE:-main}
+  [ "$FM_PR_GITHUB_HEAD_REF" != "$base_ref" ] || return 0
+  if ! json=$(gh pr list --repo "$PR_OWNER/$PR_REPO" --state open --base "$FM_PR_GITHUB_HEAD_REF" \
+    --json url,headRefName 2>/dev/null) || [ -z "$json" ]; then
+    FM_PR_GITHUB_STACKED_SNAPSHOT_OK=false
+    return 0
+  fi
+  if ! rows=$(printf '%s' "$json" | jq -r '
+    if type == "array" then
+      .[] | select(type == "object" and (.url // "") != "")
+          | ((.url // "") + "\t" + (.headRefName // ""))
+    else
+      error("not an array")
+    end' 2>/dev/null); then
+    FM_PR_GITHUB_STACKED_SNAPSHOT_OK=false
+    return 0
+  fi
+  FM_PR_GITHUB_STACKED_CHILDREN=$rows
+}
+
 github_notify_stacked_children() {
-  local json rows child_url child_head base_ref parent_tip
+  local child_url child_head base_ref parent_tip
+  # shellcheck disable=SC2034 # Sourced wake helpers consume these scoped globals.
+  local STATE=${STATE:-} FM_WAKE_QUEUE FM_WAKE_QUEUE_LOCK wake_ready=0
   [ "$FM_PR_GITHUB_MERGED" = true ] || return 0
   [ -n "${FM_PR_GITHUB_HEAD_REF:-}" ] || return 0
   base_ref=${FM_PR_GITHUB_BASE:-main}
   [ "$FM_PR_GITHUB_HEAD_REF" != "$base_ref" ] || return 0
   parent_tip=${FM_PR_MERGE_HEAD:-}
-  json=$(gh pr list --repo "$PR_OWNER/$PR_REPO" --state open --base "$FM_PR_GITHUB_HEAD_REF" \
-    --json url,headRefName 2>/dev/null) || return 0
-  [ -n "$json" ] || return 0
-  rows=$(printf '%s' "$json" | jq -r '
-    if type == "array" then
-      .[] | select(type == "object" and (.url // "") != "")
-          | ((.url // "") + "\t" + (.headRefName // ""))
-    else
-      empty
-    end' 2>/dev/null) || return 0
-  [ -n "$rows" ] || return 0
+  if [ -n "$STATE" ] && [ -d "$STATE" ] && [ ! -L "$STATE" ]; then
+    # shellcheck source=bin/fm-wake-lib.sh
+    . "$SCRIPT_DIR/fm-wake-lib.sh"
+    wake_ready=1
+  fi
+  if [ "$FM_PR_GITHUB_STACKED_SNAPSHOT_OK" != true ]; then
+    printf 'actionable: merged %s (branch=%s tip=%s) after pre-merge stacked-child lookup failed; inspect open PRs manually for auto-retargeted children\n' \
+      "$URL" "$FM_PR_GITHUB_HEAD_REF" "$parent_tip" >&2
+    if [ "$wake_ready" -eq 1 ]; then
+      fm_wake_append check "stacked-lookup-failed-$URL" \
+        "check: stacked-pr-lookup-failed $URL parent_branch=$FM_PR_GITHUB_HEAD_REF parent_tip=$parent_tip base=$base_ref" \
+        || printf 'actionable: could not append stacked-pr-lookup-failed wake for %s\n' "$URL" >&2
+    fi
+    return 0
+  fi
+  [ -n "$FM_PR_GITHUB_STACKED_CHILDREN" ] || return 0
   while IFS=$'\t' read -r child_url child_head; do
     [ -n "$child_url" ] || continue
     printf 'actionable: stacked PR %s (head=%s) was based on merged branch %s (%s); restack onto %s with: git rebase --onto origin/%s %s\n' \
       "$child_url" "$child_head" "$FM_PR_GITHUB_HEAD_REF" "$parent_tip" "$base_ref" "$base_ref" "$parent_tip"
-    if [ -n "${STATE:-}" ] && [ -d "$STATE" ] && declare -F fm_wake_append >/dev/null 2>&1; then
-      fm_wake_append "$STATE" \
+    if [ "$wake_ready" -eq 1 ]; then
+      fm_wake_append check "stacked-restack-$child_url" \
         "check: stacked-pr-needs-restack $child_url parent=#$PR_NUMBER parent_branch=$FM_PR_GITHUB_HEAD_REF parent_tip=$parent_tip base=$base_ref" \
-        >/dev/null 2>&1 || true
+        || printf 'actionable: could not append stacked-pr-needs-restack wake for %s\n' "$child_url" >&2
     fi
   done <<STACKED_CHILDREN
-$rows
+$FM_PR_GITHUB_STACKED_CHILDREN
 STACKED_CHILDREN
 }
 
@@ -3073,6 +3108,7 @@ case "$PROVIDER" in
     fi
     record_attended_override "$@"
     [ "$TASKLESS" = false ] || refuse_taskless_bound_pr
+    github_snapshot_stacked_children
     merge_output=$(gh pr merge "$PR_NUMBER" --repo "$PR_OWNER/$PR_REPO" \
       --match-head-commit "$FM_PR_MERGE_HEAD" \
       "${merge_args[@]+"${merge_args[@]}"}" "$@" 2>&1) || merge_status=$?

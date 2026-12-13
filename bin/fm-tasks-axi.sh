@@ -326,7 +326,7 @@ guard_start() {
   }
   case "$FM_BACKLOG_ROW_KIND" in ship|scout) ;; *) return 0 ;; esac
   state_dir=${task_state:-${FM_STATE_OVERRIDE:-$FM_HOME/state}}
-  [ -f "$state_dir/$id.meta" ] \
+  { [ -f "$state_dir/$id.meta" ] && [ ! -L "$state_dir/$id.meta" ]; } \
     || fail "$id is a $FM_BACKLOG_ROW_KIND with no dispatch record (state/$id.meta); dispatch it through bin/fm-spawn.sh instead of moving it In flight directly"
 }
 

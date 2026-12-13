@@ -238,11 +238,18 @@ test_wrapper_refuses_add_start() {
   expect_code 2 "$rc" "start scout without state/<id>.meta"
   assert_contains "$out" "state/hs-scout.meta" "the scout start refusal did not name its missing dispatch record"
   mkdir -p "$dir/home/state"
+  ln -s /dev/null "$dir/home/state/hs-ship.meta"
+  out=$(wrapper_from_code "$dir" start hs-ship 2>&1)
+  rc=$?
+  expect_code 2 "$rc" "start ship with symlink state/<id>.meta"
+  rm -f "$dir/home/state/hs-ship.meta"
   printf 'kind=ship\n' > "$dir/home/state/hs-ship.meta"
   wrapper_from_code "$dir" start hs-ship >/dev/null || fail "start ship with state/<id>.meta was refused"
   wrapper_from_code "$dir" add hs-cap "captain call" --kind captain >/dev/null || fail "add captain was refused"
   wrapper_from_code "$dir" start hs-cap >/dev/null || fail "start captain without meta was refused"
-  pass "fm-tasks-axi.sh refuses add --start and meta-less ship/scout start while valid starts pass through"
+  wrapper_from_code "$dir" add hs-prog "program work" --kind program >/dev/null || fail "add program was refused"
+  wrapper_from_code "$dir" start hs-prog >/dev/null || fail "start program without meta was refused"
+  pass "fm-tasks-axi.sh refuses add --start and meta-less/symlink ship/scout start while valid starts pass through"
 }
 
 test_wrapper_single_home() {

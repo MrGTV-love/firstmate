@@ -1251,6 +1251,47 @@ test_multi_pr_task_merges_named_pr_when_copy_head_is_a_local_tip() {
   pass "a multi-PR task merges the named green PR although the copy's HEAD is a local-only tip"
 }
 
+test_github_snapshots_stacked_children_before_merge_and_wakes_on_retarget() {
+  local case_dir url child_url head=7777777777777777777777777777777777777777
+  url=https://github.com/example/repo/pull/729
+  child_url=https://github.com/example/repo/pull/735
+  case_dir=$(make_home_case github-stacked-retarget)
+  add_gh_mocks "$case_dir" "$head"
+  jq -c '. + {headRefName:"fm/parent-729"}' "$case_dir/github-view.json" > "$case_dir/github-view.json.tmp" \
+    && mv "$case_dir/github-view.json.tmp" "$case_dir/github-view.json"
+  printf '[{"url":"%s","headRefName":"fm/child-735"}]\n' "$child_url" > "$case_dir/stacked-list.json"
+
+  FM_TEST_HOME="$case_dir/home" FM_TEST_GH_STACKED_LIST="$case_dir/stacked-list.json" \
+    run_pr_merge "$case_dir" task-x1 "$url" \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" \
+    || fail "github-stacked-retarget: merge failed: $(cat "$case_dir/stderr")"
+
+  assert_grep "actionable: stacked PR $child_url" "$case_dir/stdout" \
+    "github-stacked-retarget: merged parent did not print actionable restack instruction for pre-merge stacked child"
+  assert_grep "git rebase --onto origin/main $head" "$case_dir/stdout" \
+    "github-stacked-retarget: actionable output omitted exact rebase --onto command"
+  assert_grep "stacked-pr-needs-restack $child_url parent=#729 parent_branch=fm/parent-729 parent_tip=$head base=main" \
+    "$case_dir/state/.wake-queue" \
+    "github-stacked-retarget: durable stacked-pr-needs-restack wake was not recorded"
+
+  # Fault case: pre-merge gh pr list failure does not fail the confirmed merge, and emits lookup-failed wake.
+  case_dir=$(make_home_case github-stacked-lookup-fail)
+  add_gh_mocks "$case_dir" "$head"
+  jq -c '. + {headRefName:"fm/parent-729"}' "$case_dir/github-view.json" > "$case_dir/github-view.json.tmp" \
+    && mv "$case_dir/github-view.json.tmp" "$case_dir/github-view.json"
+  : > "$case_dir/stacked-fail"
+  FM_TEST_HOME="$case_dir/home" FM_TEST_GH_STACKED_FAIL="$case_dir/stacked-fail" \
+    run_pr_merge "$case_dir" task-x1 "$url" \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" \
+    || fail "github-stacked-lookup-fail: gh pr list failure broke confirmed merge"
+  assert_grep "after pre-merge stacked-child lookup failed" "$case_dir/stderr" \
+    "github-stacked-lookup-fail: missing actionable stderr warning on lookup failure"
+  assert_grep "stacked-pr-lookup-failed $url parent_branch=fm/parent-729 parent_tip=$head base=main" \
+    "$case_dir/state/.wake-queue" \
+    "github-stacked-lookup-fail: missing durable lookup-failed wake"
+  pass "fm-pr-merge snapshots stacked children before merge across auto-retargeting and surfaces lookup failures safely"
+}
+
 pr_merge_test_cases=(
 test_bundled_repo_override_args_refuse_before_recording
 test_explicit_merge_method_not_overridden
@@ -1301,5 +1342,6 @@ test_absent_user_backend_config_directory_and_backlog_still_merge
 test_backend_override_bypasses_unreadable_user_config
 test_github_red_checks_refuse_and_allow_red_waives_named
 test_multi_pr_task_merges_named_pr_when_copy_head_is_a_local_tip
+test_github_snapshots_stacked_children_before_merge_and_wakes_on_retarget
 )
 pr_merge_run "$@"

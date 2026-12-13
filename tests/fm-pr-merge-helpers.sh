@@ -261,6 +261,18 @@ case "${1:-} ${2:-}" in
         ;;
     esac
     ;;
+  "pr list")
+    if [ -f "${FM_TEST_GH_STACKED_FAIL:-}" ]; then
+      echo "HTTP 502: bad gateway" >&2
+      exit 1
+    fi
+    if [ -f "${FM_TEST_GH_STACKED_LIST:-}" ]; then
+      cat "$FM_TEST_GH_STACKED_LIST"
+    else
+      printf '[]\n'
+    fi
+    exit 0
+    ;;
   "pr merge")
     # Disarming auto-merge is its own call: it changes no merge state here,
     # and the auto-merge read below answers what a case says is still armed.
@@ -288,6 +300,10 @@ case "${1:-} ${2:-}" in
       printf '%s\n' "$FM_TEST_GH_MERGE_OUTPUT"
     else
       printf 'merged:\n  number: %s\n  status: ok\n' "${3:-}"
+    fi
+    # Simulate GitHub auto-retargeting stacked children away from the deleted head branch upon merge.
+    if [ -n "${FM_TEST_GH_STACKED_LIST:-}" ] && [ -f "${FM_TEST_GH_STACKED_LIST}" ]; then
+      printf '[]\n' > "$FM_TEST_GH_STACKED_LIST"
     fi
     merge_rc=0
     if [ -f "${FM_TEST_GH_MERGE_RC_FILE:-}" ]; then
@@ -433,6 +449,18 @@ add_gh_axi_mock_view_fails() {
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FM_TEST_GH_AXI_LOG"
 case "${1:-} ${2:-}" in
+  "pr list")
+    if [ -f "${FM_TEST_GH_STACKED_FAIL:-}" ]; then
+      echo "HTTP 502: bad gateway" >&2
+      exit 1
+    fi
+    if [ -f "${FM_TEST_GH_STACKED_LIST:-}" ]; then
+      cat "$FM_TEST_GH_STACKED_LIST"
+    else
+      printf '[]\n'
+    fi
+    exit 0
+    ;;
   "pr merge") printf 'merged:\n  number: %s\n  status: ok\n' "${3:-}" ;;
   "pr view") exit 1 ;;
 esac
