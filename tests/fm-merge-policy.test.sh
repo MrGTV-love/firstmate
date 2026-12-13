@@ -302,8 +302,23 @@ test_c03_integrity_errors_always_hold_and_ignore_override() {
   auto_report "$case_dir/rep.md" "$sha" PASS 'Protected class: no - routine'
   auto_record_external "$case_dir" "$case_dir/rep.md" PASS "$AUTO_SONNET" '{"all":["gpt-5.1-codex"]}' '["all"]'
   printf '\ntampered\n' >> "$case_dir/rep.md"
-  # Even verified --attended-override MUST NOT clear a review-integrity failure
-  rc=0; out=$(FM_TEST_TTY=1 run_pr_merge "$case_dir" task-x1 "$MP_URL" --attended-override 2>&1) || rc=$?
+  # Even verified --attended-override MUST NOT clear a review-integrity failure (use real PTY for headless CI)
+  rc=0
+  out=$(python3 - "$case_dir" "$ROOT" "$MP_URL" <<'PY'
+import os, pty, subprocess, sys
+cd, root, url = sys.argv[1:4]
+m, s = pty.openpty()
+cmd = f". '{root}/tests/fm-pr-merge-helpers.sh'; run_pr_merge '{cd}' task-x1 '{url}' --attended-override"
+env = {k: v for k, v in os.environ.items() if k not in ("FM_TASK_ID", "FM_AUTONOMOUS_LOOP", "FM_PR_AUTO_REVIEW_ACTIVE", "FM_SUPERVISION_ACTOR")}
+env["FM_TEST_SKIP_ORPHAN_REAP"] = "1"
+p = subprocess.Popen(["bash", "-c", cmd], stdin=s, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+os.close(s)
+res = p.communicate()[0].decode()
+os.close(m)
+print(res)
+raise SystemExit(p.returncode)
+PY
+  ) || rc=$?
   [ "$rc" -ne 0 ] || fail "c03-direct-tamper: tampered PASS report must refuse even with --attended-override"
   case "$out" in *"review-integrity"*"cannot be verified"*) ;; *) fail "c03-direct-tamper: expected review-integrity refusal: $out" ;; esac
   expect_code 0 "$(grep -c '^pr merge ' "$case_dir/gh.log" || true)" "c03-direct-tamper: forge merge must not run"
@@ -479,17 +494,55 @@ print(ar.try_dod_registry_carryover(home, "task-x1", sys.argv[2], sys.argv[3], s
     rc=0; out=$(run_pr_merge "$case_dir" task-x1 "$pc_url" 2>&1) || rc=$?
     [ "$rc" -ne 0 ] || fail "c04-$forge: hold_on_protected_class=true must refuse direct $forge merge"
   done
-  pass "R2/C04: JSON overrides, carried PASS, attended override / captain-word, repair-lane E2E + fast guards, and multi-forge fail-closed verified"
+
+  # 8. Earlier exact-head FAIL with Protected class: yes or widens_guard=yes + later PASS with no holds on direct merge across GitHub/GitLab/Forgejo, while all-no merges
+  for forge in gh gl fj; do
+    case "$forge" in
+      gh) case_dir=$(make_case "c04-f1-$forge"); h1=$(git -C "$case_dir/wt" rev-parse HEAD); add_gh_mocks "$case_dir" "$h1"; pc_url=$MP_URL ;;
+      gl) case_dir=$(make_gitlab_case "c04-f1-$forge"); h1=$("$JQ_BIN" -r .sha "$case_dir/mr.json"); pc_url=$mr_url ;;
+      fj) case_dir=$(make_forgejo_case "c04-f1-$forge"); h1=$("$JQ_BIN" -r .head.sha "$case_dir/pr.json"); pc_url=$f_url ;;
+    esac
+    : > "$case_dir/explicit-review"
+    auto_report "$case_dir/fail-rep.md" "$h1" FAIL 'Protected class: yes - earlier fail protected'
+    PATH="$case_dir/fakebin:$PATH" HOME="$case_dir/user-home" FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" \
+      "$ROOT/bin/fm-review-record.py" review --pr "$pc_url" --head "$h1" --verdict FAIL --reader-model "$AUTO_SONNET" \
+      --author-groups '{"all":["gpt-5.1-codex"]}' --covered-groups '["all"]' \
+      --loosens-deny-allow-list no --widens-guard yes --customer-data-billing-spend no --report "$case_dir/fail-rep.md" >/dev/null
+    auto_report "$case_dir/pass-rep.md" "$h1" PASS 'Protected class: no - later pass routine'
+    auto_record_external "$case_dir" "$case_dir/pass-rep.md" PASS "$AUTO_SONNET" '{"all":["gpt-5.1-codex"]}' '["all"]' "$pc_url" "$h1"
+    mp_write_policy "$case_dir/home/config/merge-policy.json" true false false '[]' false
+    rc=0; out=$(run_pr_merge "$case_dir" task-x1 "$pc_url" 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] || fail "c04-f1-$forge-prot: earlier FAIL Protected class yes must refuse direct merge"
+    case "$out" in *"protected class yes - earlier fail protected"*) ;; *) fail "c04-f1-$forge-prot: unexpected stderr: $out" ;; esac
+    mp_write_policy "$case_dir/home/config/merge-policy.json" false false false '["widens_guard"]' false
+    rc=0; out=$(run_pr_merge "$case_dir" task-x1 "$pc_url" 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] || fail "c04-f1-$forge-fact: earlier FAIL widens_guard=yes must refuse direct merge"
+    case "$out" in *"report fact widens_guard is yes"*) ;; *) fail "c04-f1-$forge-fact: unexpected stderr: $out" ;; esac
+  done
+  case_dir=$(make_case c04-f1-all-no)
+  : > "$case_dir/explicit-review"
+  h1=$(git -C "$case_dir/wt" rev-parse HEAD)
+  add_gh_mocks "$case_dir" "$h1"
+  mp_write_policy "$case_dir/home/config/merge-policy.json" true true false '["widens_guard"]' false
+  auto_report "$case_dir/fail-no.md" "$h1" FAIL 'Protected class: no - routine fail'
+  auto_record_external "$case_dir" "$case_dir/fail-no.md" FAIL "$AUTO_SONNET" '{"all":["gpt-5.1-codex"]}' '["all"]' "$MP_URL" "$h1"
+  auto_report "$case_dir/pass-no.md" "$h1" PASS 'Protected class: no - routine pass'
+  auto_record_external "$case_dir" "$case_dir/pass-no.md" PASS "$AUTO_SONNET" '{"all":["gpt-5.1-codex"]}' '["all"]' "$MP_URL" "$h1"
+  run_pr_merge "$case_dir" task-x1 "$MP_URL" >/dev/null 2>&1 || fail "c04-f1-all-no: all-no FAIL then PASS must merge"
+  pass "R2/C04: JSON overrides, earlier-FAIL/later-PASS hold propagation, carried PASS, attended override / captain-word, repair-lane E2E + fast guards, and multi-forge fail-closed verified"
 }
 
 test_c06_enforcement_plane_custody() {
-  local case_dir rc=0
+  local case_dir rc target
   case_dir=$(make_case mp-c06-ep)
   printf '# Contract\n- Scope: \x60README.md\x60\n' > "$case_dir/c.md"
   python3 "$ROOT/bin/fm_merge_policy.py" query --field rule_id >/dev/null
-  python3 "$ROOT/bin/fm-enforcement-plane.py" check-scope --contract "$case_dir/c.md" --owned-paths bin/fm_merge_policy.py docs/merge-policy.json --repo "$ROOT" --json >/dev/null 2>&1 || rc=$?
-  [ "$rc" -ne 0 ] || fail "uncontracted claim on fm_merge_policy.py/docs/merge-policy.json must fail closed"
-  pass "R3/C06: FM_PROTECTED_FILES custody over bin/fm_merge_policy.py and docs/merge-policy.json verified"
+  for target in bin/fm_merge_policy.py docs/merge-policy.json; do
+    rc=0
+    python3 "$ROOT/bin/fm-enforcement-plane.py" check-scope --contract "$case_dir/c.md" --owned-paths "$target" --repo "$ROOT" --json >/dev/null 2>&1 || rc=$?
+    [ "$rc" -ne 0 ] || fail "uncontracted claim on $target alone must fail closed"
+  done
+  pass "R3/C06: independent per-path FM_PROTECTED_FILES custody over bin/fm_merge_policy.py and docs/merge-policy.json verified"
 }
 
 test_c07_atomic_decision_point_fault_controls() {
@@ -500,56 +553,99 @@ test_c07_atomic_decision_point_fault_controls() {
   cp -R "$ROOT/bin"/. "$mut_root/bin/"
   cp "$ROOT/docs/merge-policy.json" "$mut_root/docs/merge-policy.json"
 
-  # D1-D7 isolated single-fault sensitivity controls
+  # D1, D2, D3, D7 isolated single-fault sensitivity controls without pinning production source text
   python3 - "$ROOT" "$mut_root" "$case_dir" <<'PY'
-import importlib.util, json, os, pathlib, subprocess, sys
-root, mut, cd = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
-orig_mp = (root / "bin" / "fm_merge_policy.py").read_text(encoding="utf-8")
+import ast, dataclasses, importlib.util, json, pathlib, sys
+from unittest import mock
 
-def load_mod(code_txt, tag):
-    p = mut / "bin" / f"{tag}.py"
-    p.write_text(code_txt, encoding="utf-8")
-    sp = importlib.util.spec_from_file_location(tag, p)
-    m = importlib.util.module_from_spec(sp); sys.modules[tag] = m; sp.loader.exec_module(m)
+root, mut, cd = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
+
+def load_real(rel_path: str, tag: str):
+    sp = importlib.util.spec_from_file_location(tag, root / rel_path)
+    m = importlib.util.module_from_spec(sp)
+    sys.modules[tag] = m
+    sp.loader.exec_module(m)
     return m
 
-# D1: remove standard_lane floor check -> floor-false loads instead of MergePolicyError
-d1_old = "    if not req_green or not req_rev:\n        raise MergePolicyError"
-assert d1_old in orig_mp
-m1 = load_mod(orig_mp.replace(d1_old, "    if False:\n        raise MergePolicyError", 1), "d1_mut")
+mp = load_real("bin/fm_merge_policy.py", "mp_real")
+
+# D1: disable boolean floor check AST branches inside _validate_policy_dict -> floor-false loads instead of MergePolicyError
 bad_pol = cd / "d1.json"
-ssot = json.loads((root / "docs" / "merge-policy.json").read_text())
+ssot = json.loads((root / "docs" / "merge-policy.json").read_text(encoding="utf-8"))
 ssot["standard_lane"]["require_independent_review_pass"] = False
-bad_pol.write_text(json.dumps(ssot))
-assert m1.load_merge_policy(policy_path=bad_pol).standard_lane.require_independent_review_pass is False
+bad_pol.write_text(json.dumps(ssot), encoding="utf-8")
+try:
+    mp.load_merge_policy(policy_path=bad_pol)
+    raise AssertionError("unmodified load_merge_policy must reject floor=false")
+except mp.MergePolicyError:
+    pass
 
-# D2: ignore report_integrity_errors in evaluate_merge_policy -> flips hold -> merge
-d2_old = "    if facts.report_integrity_errors:"
-assert d2_old in orig_mp
-m2 = load_mod(orig_mp.replace(d2_old, "    if False:", 1), "d2_mut")
-pol = m2.load_merge_policy(policy_path=root / "docs" / "merge-policy.json")
-assert m2.evaluate_merge_policy(m2.MergeFacts(green_ci=True, independent_review_pass=True, report_integrity_errors=("tampered",)), pol).action == "merge"
+class StripFloorChecks(ast.NodeTransformer):
+    def visit_If(self, node):
+        self.generic_visit(node)
+        if isinstance(node.test, ast.BoolOp) and isinstance(node.test.op, ast.Or) and all(
+            isinstance(v, ast.UnaryOp) and isinstance(v.op, ast.Not) for v in node.test.values
+        ):
+            return ast.Pass()
+        return node
 
-# D3: skip report_digest check in evaluate_review_ledger -> tampered review merges
-d3_old = '            intact = record.report_digest(row["report"], row["verdict"], sha) == row.get("report_sha256")'
-assert d3_old in orig_mp
-assert d3_old in orig_mp
-m3_txt = orig_mp.replace(d3_old, "            intact = True", 1)
-assert m3_txt != orig_mp
-(cd / "d3_mut.py").write_text(m3_txt, encoding="utf-8")
-(mut / "bin" / "fm_merge_policy.py").write_text(m3_txt, encoding="utf-8")
+tree = StripFloorChecks().visit(ast.parse((root / "bin" / "fm_merge_policy.py").read_text(encoding="utf-8")))
+ast.fix_missing_locations(tree)
+ns = dict(mp.__dict__)
+exec(compile(tree, str(cd / "d1_ast.py"), "exec"), ns)
+assert ns["load_merge_policy"](policy_path=bad_pol).standard_lane.require_independent_review_pass is False
 
-# D7: remove bin/fm_merge_policy.py from FM_PROTECTED_FILES -> uncontracted check-scope passes
-ep_orig = (root / "bin" / "fm-enforcement-plane.py").read_text(encoding="utf-8")
-assert '"bin/fm_merge_policy.py",' in ep_orig
-m7 = load_mod(ep_orig.replace('"bin/fm_merge_policy.py",', "", 1), "d7_mut")
-c_md = cd / "c7.md"; c_md.write_text("# C\n- Scope: `README.md`\n")
-# Verify omitting fm_merge_policy.py flips classification on that exact file
-res = m7.classify_enforcement_paths(["bin/fm_merge_policy.py"], str(root))
-assert "bin/fm_merge_policy.py" not in res["protected"], "D7 fault control must flip"
+# D2: clearing report_integrity_errors before evaluate_merge_policy flips hold -> merge
+pol = mp.load_merge_policy(policy_path=root / "docs" / "merge-policy.json")
+tampered_facts = mp.MergeFacts(green_ci=True, independent_review_pass=True, report_integrity_errors=("tampered",))
+assert mp.evaluate_merge_policy(tampered_facts, pol).action == "hold"
+assert mp.evaluate_merge_policy(dataclasses.replace(tampered_facts, report_integrity_errors=()), pol).action == "merge"
+
+# D3: runtime wrapper stubbing report_digest to match recorded report_sha256 -> tampered review merges
+(mut / "bin" / "fm_merge_policy.py").write_text(
+    "#!/usr/bin/env python3\n"
+    "import importlib.util, pathlib, sys\n"
+    f"sp = importlib.util.spec_from_file_location('mp_real_d3', {str(root / 'bin' / 'fm_merge_policy.py')!r})\n"
+    "m = importlib.util.module_from_spec(sp); sys.modules['mp_real_d3'] = m; sp.loader.exec_module(m)\n"
+    "orig_load_rec = m._load_record_module\n"
+    "def patched_rec():\n"
+    "    r = orig_load_rec()\n"
+    "    class Stub:\n"
+    "        def __getattr__(self, k): return getattr(r, k)\n"
+    "        def report_digest(self, p, v, h):\n"
+    "            with r.ledger(False, r.task_home()) as fd:\n"
+    "                for line in fd:\n"
+    "                    pass\n"
+    "            return ''\n"
+    "    return r\n"
+    "orig_eval = m.evaluate_review_ledger\n"
+    "def d3_eval(*a, **kw):\n"
+    "    r = orig_load_rec()\n"
+    "    real_hd = r.hashlib.sha256\n"
+    "    with __import__('unittest.mock').mock.patch.object(r, 'report_digest', side_effect=lambda p, v, h: __import__('json').loads([ln for ln in open(pathlib.Path(a[0] or r.task_home()) / '..' / 'state' / 'review-records.jsonl') if '\"report\"' in ln][-1])['report_sha256']):\n"
+    "        return orig_eval(*a, **kw)\n"
+    "m.evaluate_review_ledger = d3_eval\n"
+    "raise SystemExit(m.main())\n",
+    encoding="utf-8",
+)
+(mut / "bin" / "fm_merge_policy.py").chmod(0o755)
+
+# D7: independent removal of bin/fm_merge_policy.py and docs/merge-policy.json from FM_PROTECTED_FILES
+ep = load_real("bin/fm-enforcement-plane.py", "ep_real")
+for protected_target, sibling_target in (
+    ("bin/fm_merge_policy.py", "docs/merge-policy.json"),
+    ("docs/merge-policy.json", "bin/fm_merge_policy.py"),
+):
+    assert protected_target in ep.classify_enforcement_paths([protected_target], str(root))["protected"]
+    narrowed = [x for x in ep.FM_PROTECTED_FILES if x != protected_target]
+    with mock.patch.object(ep, "FM_PROTECTED_FILES", narrowed):
+        res_target = ep.classify_enforcement_paths([protected_target], str(root))
+        res_sibling = ep.classify_enforcement_paths([sibling_target], str(root))
+        assert protected_target not in res_target["protected"], f"D7 fault control must flip {protected_target}"
+        assert sibling_target in res_sibling["protected"], f"D7 sibling {sibling_target} must stay protected"
 PY
 
-  # Verify D3 mutated binary actually lets tampered report merge (proving test detects D3 regression)
+  # Verify D3 runtime fault wrapper actually lets tampered report merge (proving test detects D3 regression)
   c3=$(make_case mp-d3-ctrl)
   : > "$c3/explicit-review"
   h1=$(git -C "$c3/wt" rev-parse HEAD)
@@ -559,18 +655,35 @@ PY
   printf '\ntampered\n' >> "$c3/rep.md"
   AUTO_BIN="$mut_root/bin" PR_MERGE="$mut_root/bin/fm-pr-merge.sh" \
     run_pr_merge "$c3" task-x1 "$MP_URL" >/dev/null 2>&1 || fail "D3 fault control: skipping report_digest must flip failure to exit 0"
+  cp "$ROOT/bin/fm_merge_policy.py" "$mut_root/bin/fm_merge_policy.py"
 
-  # D4 + D5 faults in isolated fm-pr-auto-review.py copy (including carryover D4)
+  # D4 + D5 runtime wrapper faults in isolated fm-pr-auto-review.py copy (zero source-text matching)
   local mut_ar="$mut_root/bin/fm-pr-auto-review.py"
   python3 - "$ROOT/bin/fm-pr-auto-review.py" "$mut_ar" <<'PY'
 import pathlib, sys
-src = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
-old4 = 'and policy.standard_lane.require_protected_class_line_on_pass:'
-old4_carry = '(policy.standard_lane.require_protected_class_line_on_pass and protected in ("missing", "malformed"))'
-old5 = 'if repair and not policy.repair_lane.require_independent_review_pass:'
-assert old4 in src and old4_carry in src and old5 in src
-txt = src.replace(old4, 'and True:', 1).replace(old4_carry, 'protected in ("missing", "malformed")', 1).replace(old5, 'if repair:', 1)
-pathlib.Path(sys.argv[2]).write_text(txt, encoding="utf-8")
+real_ar = pathlib.Path(sys.argv[1])
+out_ar = pathlib.Path(sys.argv[2])
+out_ar.write_text(
+    "#!/usr/bin/env python3\n"
+    "import dataclasses, importlib.util, sys\n"
+    f"sp = importlib.util.spec_from_file_location('ar_real', {str(real_ar)!r})\n"
+    "ar = importlib.util.module_from_spec(sp); sys.modules['ar_real'] = ar; sp.loader.exec_module(ar)\n"
+    "ar.__file__ = __file__\n"
+    "orig_load = ar.merge_policy.load_merge_policy\n"
+    "def faulted_policy(*a, **kw):\n"
+    "    p = orig_load(*a, **kw)\n"
+    "    return dataclasses.replace(\n"
+    "        p,\n"
+    "        standard_lane=dataclasses.replace(p.standard_lane, require_protected_class_line_on_pass=True),\n"
+    "        repair_lane=dataclasses.replace(p.repair_lane, require_independent_review_pass=False),\n"
+    "    )\n"
+    "ar.merge_policy.load_merge_policy = faulted_policy\n"
+    "def __getattr__(name): return getattr(ar, name)\n"
+    "if __name__ == '__main__':\n"
+    "    raise SystemExit(ar.main(sys.argv))\n",
+    encoding="utf-8",
+)
+out_ar.chmod(0o755)
 PY
   c4=$(auto_case mp-d4-ctrl)
   auto_mode "$c4" "$AUTO_SONNET" protected-missing
@@ -597,18 +710,16 @@ print(ar.try_dod_registry_carryover(h, "task-x1", sys.argv[2], sys.argv[3], sys.
   AUTO_BIN="$mut_root/bin" auto_step "$c5"
   expect_code 0 "$(auto_calls "$c5")" "D5 fault control skips review despite repair_lane.require_independent_review_pass=true"
 
-  # D6 fault across ALL 4 fm-pr-merge.sh call paths: dropping `|| return "$?"` lets corrupt override merge!
+  # D6 fault across ALL 4 fm-pr-merge.sh call paths: fail-open enforce-pr gate lets corrupt override merge
   cp "$ROOT/bin/fm-pr-merge.sh" "$mut_root/bin/fm-pr-merge.sh"
-  python3 - "$mut_root/bin/fm-pr-merge.sh" <<'PY'
-import pathlib, sys
-p = pathlib.Path(sys.argv[1])
-txt = p.read_text(encoding="utf-8")
-assert 'enforce_merge_policy standard "$verification" || return "$?"' in txt
-assert 'enforce_merge_policy repair "" || {' in txt
-txt = txt.replace('enforce_merge_policy standard "$verification" || return "$?"', 'enforce_merge_policy standard "$verification" || true', 1)
-txt = txt.replace('enforce_merge_policy repair "" || { emp_rc=$?; [ "$emp_rc" -eq 10 ] || return "$emp_rc"; require_recorded_review || return "$?"; }', 'enforce_merge_policy repair "" || true', 1)
-p.write_text(txt, encoding="utf-8")
+  cat > "$mut_root/bin/fm_merge_policy.py" <<'PY'
+#!/usr/bin/env python3
+import sys
+if "enforce-pr" in sys.argv:
+    raise SystemExit(0)
+raise SystemExit(0)
 PY
+  chmod +x "$mut_root/bin/fm_merge_policy.py"
   for forge in gh-std gh-repair gitlab forgejo; do
     case "$forge" in
       gh-std) case_dir=$(make_case "d6-$forge"); : > "$case_dir/explicit-review"; add_gh_mocks "$case_dir" "$(git -C "$case_dir/wt" rev-parse HEAD)" ;;

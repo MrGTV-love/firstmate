@@ -107,7 +107,9 @@ test_derived_author_coverage() {
         record_review "$case_dir" "$url" "$head" --author-groups '{"all":["gpt-5.1-codex","mystery-9"]}' --reader-model gemini-3-pro >/dev/null || fail 'record unknown typed constraint' ;;
       fail-typed-group)
         record_review "$case_dir" "$url" "$head" >/dev/null || fail 'record covering Claude read'
-        record_review "$case_dir" "$url" "$head" --verdict FAIL --author-groups '{"commit-group":["gpt-5.1-codex"]}' --reader-model gemini-3-pro >/dev/null || fail 'record FAIL of a typed group' ;;
+        printf 'VERDICT: FAIL head=%s\n' "$head" > "$case_dir/fail-review.md"
+        record_review "$case_dir" "$url" "$head" --verdict FAIL --author-groups '{"commit-group":["gpt-5.1-codex"]}' --reader-model gemini-3-pro --report "$case_dir/fail-review.md" >/dev/null || fail 'record FAIL of a typed group'
+        printf 'VERDICT: PASS head=%s\n' "$head" > "$case_dir/review.md" ;;
       ship-self-read)
         record_review "$case_dir" "$url" "$head" --author-groups '{"ship":["gpt-5.1-codex"]}' --reader-model gpt-5.1-codex >/dev/null || fail 'record OpenAI read of the OpenAI ship group' ;;
       mixed-unknown-ship)

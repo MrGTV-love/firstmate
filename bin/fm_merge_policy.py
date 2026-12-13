@@ -303,15 +303,21 @@ def evaluate_review_ledger(home_dir: Optional[Union[str, Path]], pr_url: str, sh
     except (record.RecordError, OSError, ValueError) as exc:
         integrity_errors.append(f"the review record history cannot be read: {str(exc)[:120]}")
         all_rows = []
-    rows = [r for r in all_rows if r.get("kind") == "review" and r.get("head") == sha
-            and (integrity_scope != "pass_rows" or (r.get("verdict") == "PASS" and not r.get("repair_lane")))]
-    if not rows and require_pass_rows and not integrity_errors:
+    rows = [r for r in all_rows if r.get("kind") == "review" and r.get("head") == sha and not r.get("repair_lane")]
+    pass_rows = [r for r in rows if r.get("verdict") == "PASS"]
+    if not pass_rows and require_pass_rows and not integrity_errors:
         if integrity_scope == "all_rows" and policy.standard_lane.hold_on_protected_class:
             prot_reasons.append("no review record for the head answers the protected-class question")
         else:
             integrity_errors.append(f"no verified PASS review record found for head {sha[:12]}")
     need_prot = policy.standard_lane.hold_on_protected_class or policy.standard_lane.require_protected_class_line_on_pass
     for row in rows:
+        is_pass = row.get("verdict") == "PASS"
+        for fk in ALLOWED_REPORT_FACTS:
+            val = row.get(fk)
+            (yes_facts if val == "yes" else missing_facts if val != "no" else set()).add(fk)
+        if not is_pass and integrity_scope == "pass_rows" and not need_prot:
+            continue
         who = f"the {row['verdict']} review by {row['reader_model']}"
         try:
             intact = record.report_digest(row["report"], row["verdict"], sha) == row.get("report_sha256")
@@ -327,12 +333,9 @@ def evaluate_review_ledger(home_dir: Optional[Union[str, Path]], pr_url: str, sh
                 continue
         else:
             protected = _scan_protected_line(row["report"], sha) if need_prot else "no"
-        for fk in ALLOWED_REPORT_FACTS:
-            val = row.get(fk)
-            (yes_facts if val == "yes" else missing_facts if val != "no" else set()).add(fk)
         if protected.startswith("yes"):
             prot_reasons.append(f"protected class {protected}")
-        elif protected != "no" and policy.standard_lane.require_protected_class_line_on_pass:
+        elif protected != "no" and is_pass and policy.standard_lane.require_protected_class_line_on_pass:
             prot_reasons.append(f"protected class line {protected} in a report")
     return evaluate_merge_policy(MergeFacts(
         lane=lane, green_ci=green_ci, independent_review_pass=independent_review_pass,
