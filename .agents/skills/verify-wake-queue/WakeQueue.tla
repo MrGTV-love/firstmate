@@ -20,10 +20,11 @@ CONSTANTS
 
 VARIABLES
     seqFile,     \* state/.wake-queue.seq
-    queue,       \* rows of state/.wake-queue, as [id |-> ghost, seq |-> Nat]
+    queue,       \* rows of state/.wake-queue, as [id |-> ghost, seq |-> Nat, key |-> AllKeys]
     mainClaim,   \* seqs in state/.main-eligible-rows
     producer,    \* "idle" | "renamed": fm_wake_append between seq rename and row append
     pendingSeq,  \* the seq fm_wake_append wrote and is about to append
+    pendingKey,  \* the row key fm_wake_append is admitting ("other" | "ledger" | "resurface")
     main,        \* "idle" | "drained" | "fixed": where main is in drain then ack
     cutoff,      \* the --ack-through value the last drain printed
     ackRows,     \* ACK_ROWS_TMP: the seqs this acknowledgement consumes
@@ -35,14 +36,17 @@ VARIABLES
     ackKind,     \* ids of on-receipt rows whose receipt the acknowledgement writes
     receipts     \* ids whose owner wrote its receipt (fm-inbox.sh drain --ack)
 
-vars == <<seqFile, queue, mainClaim, producer, pendingSeq, main, cutoff,
+vars == <<seqFile, queue, mainClaim, producer, pendingSeq, pendingKey, main, cutoff,
           ackRows, appended, presented, consumed, crashes, receiptKind,
           ackKind, receipts>>
 
 Ids == 1..MaxAppends
+LedgerKeys == {"ledger", "resurface"}
+AllKeys == {"other"} \cup LedgerKeys
 Seqs(rows) == {r.seq : r \in rows}
 Max(S) == IF S = {} THEN 0 ELSE CHOOSE m \in S : \A x \in S : x <= m
 NextId == Cardinality(appended) + 1
+HasUnclaimedKey(k) == \E r \in queue : r.key = k /\ r.seq \notin mainClaim
 
 Init ==
     /\ seqFile = 0
@@ -50,6 +54,7 @@ Init ==
     /\ mainClaim = {}
     /\ producer = "idle"
     /\ pendingSeq = 0
+    /\ pendingKey = "other"
     /\ main = "idle"
     /\ cutoff = 0
     /\ ackRows = {}
@@ -66,6 +71,9 @@ LockFree == producer = "idle"
 
 ---------------------------------------------------------------------------
 (* Producer: fm_wake_append, bin/fm-wake-lib.sh under the queue lock.    *)
+(* Per-key open-loop-ledger* cap checks queue minus mainClaim under the   *)
+(* queue lock before touching the counter; duplicate attempts return 0    *)
+(* without modifying state (modelled as admitted-only AppendBegin steps). *)
 (* Read the counter (an unreadable or non-numeric one fails the append   *)
 (* and changes nothing), raise it to the highest queued seq, write seq+1  *)
 (* to a temp file and mv it over the counter, then append the row with >>.*)
@@ -75,6 +83,8 @@ LockFree == producer = "idle"
 AppendBegin ==
     /\ LockFree
     /\ NextId <= MaxAppends
+    /\ \/ pendingKey' = "other"
+       \/ \E k \in LedgerKeys : ~HasUnclaimedKey(k) /\ pendingKey' = k
     /\ pendingSeq' = Max({seqFile} \cup Seqs(queue)) + 1
     /\ seqFile' = pendingSeq'
     /\ producer' = "renamed"
@@ -86,14 +96,17 @@ AppendBegin ==
 \* procevent, inactive outcome).
 AppendFinish ==
     /\ producer = "renamed"
-    /\ queue' = queue \cup {[id |-> NextId, seq |-> pendingSeq]}
+    /\ queue' = queue \cup {[id |-> NextId, seq |-> pendingSeq, key |-> pendingKey]}
     /\ appended' = appended \cup {NextId}
-    /\ \/ UNCHANGED <<receiptKind, ackKind>>
-       \/ /\ receiptKind' = receiptKind \cup {NextId}
-          /\ UNCHANGED ackKind
-       \/ /\ receiptKind' = receiptKind \cup {NextId}
-          /\ ackKind' = ackKind \cup {NextId}
+    /\ IF pendingKey = "other"
+       THEN \/ UNCHANGED <<receiptKind, ackKind>>
+            \/ /\ receiptKind' = receiptKind \cup {NextId}
+               /\ UNCHANGED ackKind
+            \/ /\ receiptKind' = receiptKind \cup {NextId}
+               /\ ackKind' = ackKind \cup {NextId}
+       ELSE UNCHANGED <<receiptKind, ackKind>>
     /\ producer' = "idle"
+    /\ pendingKey' = "other"
     /\ UNCHANGED <<seqFile, pendingSeq, mainClaim, main, cutoff, ackRows,
                    presented, consumed, crashes, receipts>>
 
@@ -105,6 +118,7 @@ AppendCrash ==
     /\ crashes < MaxCrashes
     /\ crashes' = crashes + 1
     /\ producer' = "idle"
+    /\ pendingKey' = "other"
     /\ UNCHANGED <<seqFile, queue, pendingSeq, mainClaim, main, cutoff, ackRows,
                    appended, presented, consumed, receiptKind, ackKind, receipts>>
 
@@ -115,6 +129,7 @@ PowerLoss ==
     /\ crashes' = crashes + 1
     /\ seqFile' \in 0..seqFile
     /\ producer' = "idle"
+    /\ pendingKey' = "other"
     /\ main' = "idle"
     /\ cutoff' = 0
     /\ ackRows' = {}
@@ -127,9 +142,9 @@ PowerLoss ==
 Receipt ==
     /\ \E i \in ((receiptKind \ ackKind) \cap appended) \ receipts :
          receipts' = receipts \cup {i}
-    /\ UNCHANGED <<seqFile, queue, mainClaim, producer, pendingSeq, main,
-                   cutoff, ackRows, appended, presented, consumed, crashes,
-                   receiptKind, ackKind>>
+    /\ UNCHANGED <<seqFile, queue, mainClaim, producer, pendingSeq, pendingKey,
+                   main, cutoff, ackRows, appended, presented, consumed,
+                   crashes, receiptKind, ackKind>>
 
 \* The receipt stops counting while its row is still queued: a restored
 \* inbox makes the note pending again.  Spends the crash budget.
@@ -137,8 +152,8 @@ RevokeReceipt ==
     /\ crashes < MaxCrashes
     /\ \E r \in queue : r.id \in receipts \ ackKind /\ receipts' = receipts \ {r.id}
     /\ crashes' = crashes + 1
-    /\ UNCHANGED <<seqFile, queue, mainClaim, producer, pendingSeq, main,
-                   cutoff, ackRows, appended, presented, consumed,
+    /\ UNCHANGED <<seqFile, queue, mainClaim, producer, pendingSeq, pendingKey,
+                   main, cutoff, ackRows, appended, presented, consumed,
                    receiptKind, ackKind>>
 
 ---------------------------------------------------------------------------
@@ -156,8 +171,8 @@ Drain ==
     /\ presented' = presented \cup {r.id : r \in queue}
     /\ cutoff' = Max(Seqs(queue))
     /\ main' = "drained"
-    /\ UNCHANGED <<seqFile, queue, producer, pendingSeq, ackRows, appended,
-                   consumed, crashes, receiptKind, ackKind, receipts>>
+    /\ UNCHANGED <<seqFile, queue, producer, pendingSeq, pendingKey, ackRows,
+                   appended, consumed, crashes, receiptKind, ackKind, receipts>>
 
 \* A row the acknowledgement may retire: an on-present row, an on-receipt
 \* row whose receipt the acknowledgement itself writes (an inactive outcome,
@@ -183,8 +198,8 @@ AckFix ==
                  {r.id : r \in {q \in queue : q.id \in ackKind /\ q.seq <= cutoff
                                              /\ q.seq \in claim}}
     /\ main' = "fixed"
-    /\ UNCHANGED <<seqFile, queue, producer, pendingSeq, cutoff, appended,
-                   presented, consumed, crashes, receiptKind, ackKind>>
+    /\ UNCHANGED <<seqFile, queue, producer, pendingSeq, pendingKey, cutoff,
+                   appended, presented, consumed, crashes, receiptKind, ackKind>>
 
 \* Ack, second lock hold (:1151-1187): remove every row whose seq is in
 \* ACK_ROWS and at or below the cutoff and that is still retirable (the gate
@@ -199,8 +214,8 @@ AckConsume ==
     /\ mainClaim' = mainClaim \ ackRows
     /\ ackRows' = {}
     /\ main' = "idle"
-    /\ UNCHANGED <<seqFile, producer, pendingSeq, cutoff, appended, presented,
-                   crashes, receiptKind, ackKind, receipts>>
+    /\ UNCHANGED <<seqFile, producer, pendingSeq, pendingKey, cutoff,
+                   appended, presented, crashes, receiptKind, ackKind, receipts>>
 
 Next ==
     \/ AppendBegin \/ AppendFinish \/ AppendCrash \/ PowerLoss
@@ -232,9 +247,18 @@ EveryWakeConsumed ==
                ~> (i \in consumed)
         /\ (<>[](i \in receipts)) => <>(i \in consumed)
 
+AtMostOneUnclaimedPerLedgerKey ==
+    \A k \in LedgerKeys :
+        Cardinality({r \in queue : r.key = k /\ r.seq \notin mainClaim}) <= 1
+
+NoTwoLedgerKeysCoexist ==
+    Cardinality({r.key : r \in {q \in queue : q.key \in LedgerKeys /\ q.seq \notin mainClaim}}) < 2
+
 TypeOK ==
     /\ seqFile \in 0..(MaxAppends + MaxCrashes)
     /\ producer \in {"idle", "renamed"}
+    /\ pendingKey \in AllKeys
+    /\ \A r \in queue : r.key \in AllKeys
     /\ main \in {"idle", "drained", "fixed"}
     /\ consumed \subseteq appended
     /\ receiptKind \subseteq appended
