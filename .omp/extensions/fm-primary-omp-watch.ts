@@ -864,7 +864,7 @@ export default function (pi: ExtensionAPI) {
   const instance = bindWatchInstance<OmpWatchInstanceApi>("__firstmateOmpWatchInstances", state, { claim: !awaitingPrimaryProof });
   const rawLifecycle = createLifecycleLog(lifecycleLogPath, () => instance.id);
   const lifecycle: typeof rawLifecycle = (event, fields) => {
-    if (!isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) return;
+    if (!isSupervisorPosture(fmRoot, fmHome, state, latestSessionId) && !(event === "restore-skipped" && existsSync(state))) return;
     rawLifecycle(event, fields);
   };
   let generation = createGeneration();
@@ -1944,8 +1944,12 @@ export default function (pi: ExtensionAPI) {
       resolveClosed();
       settleReadiness(false);
       releaseChild();
-      const classification = classifyClose(hostMode, stdout, stderr, code, signal);
       const predecessor = String(armChild.pid ?? "");
+      if (!isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) {
+        lifecycle("restore-skipped", { generation: owner.id, predecessor, reason: "non-supervisor" });
+        return;
+      }
+      const classification = classifyClose(hostMode, stdout, stderr, code, signal);
       if (classification.kind === "actionable") {
         const pending = (owner.stopping && !operationalHandback(classification.message) ? undefined : armPendingActionable.get(armChild))
           ?? createPendingActionable(classification.message, predecessor);
@@ -1960,22 +1964,19 @@ export default function (pi: ExtensionAPI) {
         return;
       }
       if (!generationIsLive(owner)) return;
-      // A successor left still starting when its wake went out reports its own
-      // later startup failure here, where this close is observed.
       if (armLeftStarting.has(armChild) && !verified && !armRetired.has(armChild)) {
         surfaceFailure(owner, classification.message);
       }
       if (owner.restoring) {
-        // Restoration is still in flight. A verified or still-starting
-        // successor that failed on its own keeps its bounded retry for the
-        // end of restoration; an unready child closing here was retired by
-        // the restoration itself.
         if ((verified || armLeftStarting.has(armChild)) && !armRetired.has(armChild)) {
           owner.deferredClose = { message: classification.message, predecessorArmPid: predecessor };
         }
         return;
       }
-      if (armRetired.has(armChild) || !isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) return;
+      if (armRetired.has(armChild)) {
+        lifecycle("restore-skipped", { generation: owner.id, predecessor, reason: "retired" });
+        return;
+      }
       scheduleRetry(owner, classification.message, predecessor);
     };
     // The arm ends at its process exit; see the header.

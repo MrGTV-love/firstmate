@@ -646,7 +646,6 @@ export default function (pi: ExtensionAPI) {
     if (event.type !== "tool_call" || event.toolName !== "bash") return {};
     const command = String((event.input as { command?: unknown })?.command ?? "");
     if (!command) return {};
-    if (!process.env.FM_TASK_ID && !isSupervisorPosture(root, fmHome, state, latestSessionId) && !command.includes("fm-watch")) return {};
     const result = await runPretoolCheck(command);
     if (result.code !== 2) return {};
     return { block: true, reason: result.stderr.trim() || "denied by the watcher-arm PreToolUse seatbelt" };

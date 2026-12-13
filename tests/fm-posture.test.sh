@@ -140,99 +140,40 @@ test_env_and_midsession_overrides_isolate_sibling_sessions() {
   assert_equals "supervisor" "$(clean_posture_env FM_POSTURE=supervisor "$POSTURE_CLI" get --root "$home")" "FM_POSTURE=supervisor overrides root-config repair-slot"
   assert_equals "inert" "$(clean_posture_env FM_TASK_ID=ship-1 FM_POSTURE=direct-dev "$POSTURE_CLI" get --root "$home")" "FM_TASK_ID worker always resolves inert"
 
-  # 2. Conversation-scoped mid-session toggle (Claude session A vs sibling session B),
-  # including overriding a launch-time FM_POSTURE=repair-slot in session A only.
   # shellcheck disable=SC2016
-  out_a=$(clean_posture_env "$fake_bin/claude" -c '
-    export CLAUDE_PID="$$" CLAUDE_CODE_SESSION_ID="claude-sess-A" FM_POSTURE="repair-slot"
-    "$1" session direct-dev --root "$2" >/dev/null || exit 1
-    "$1" get --root "$2"
-    :
-  ' _ "$POSTURE_CLI" "$home")
+  out_a=$(clean_posture_env "$fake_bin/claude" -c 'export CLAUDE_PID="$$" CLAUDE_CODE_SESSION_ID="claude-sess-A" FM_POSTURE="repair-slot"; "$1" session direct-dev --root "$2" >/dev/null && "$1" get --root "$2"; :' _ "$POSTURE_CLI" "$home")
   assert_equals "direct-dev" "$out_a" "Claude session A mid-session override wins over launch FM_POSTURE"
-
-  # Sibling Claude session B still sees repair-slot!
   # shellcheck disable=SC2016
-  out_b=$(clean_posture_env "$fake_bin/claude" -c '
-    export CLAUDE_PID="$$" CLAUDE_CODE_SESSION_ID="claude-sess-B"
-    "$1" get --root "$2"
-    :
-  ' _ "$POSTURE_CLI" "$home")
+  out_b=$(clean_posture_env "$fake_bin/claude" -c 'export CLAUDE_PID="$$" CLAUDE_CODE_SESSION_ID="claude-sess-B"; "$1" get --root "$2"; :' _ "$POSTURE_CLI" "$home")
   assert_equals "repair-slot" "$out_b" "Sibling Claude session B unaffected by session A override"
-
-  # Hook payload --session-id resolution matches session A and leaves session B at repair-slot.
-  assert_equals "direct-dev" \
-    "$(clean_posture_env "$POSTURE_CLI" get --root "$home" --session-id claude-sess-A)" \
-    "hook payload --session-id claude-sess-A resolves direct-dev"
-  assert_equals "repair-slot" \
-    "$(clean_posture_env "$POSTURE_CLI" get --root "$home" --session-id claude-sess-B)" \
-    "hook payload --session-id claude-sess-B resolves repair-slot"
-
-  # 3. PID + lstart mid-session toggle for agy (no session_id env var): concurrent sibling agy A vs agy B.
+  assert_equals "direct-dev" "$(clean_posture_env "$POSTURE_CLI" get --root "$home" --session-id claude-sess-A)" "hook payload --session-id claude-sess-A resolves direct-dev"
+  assert_equals "repair-slot" "$(clean_posture_env "$POSTURE_CLI" get --root "$home" --session-id claude-sess-B)" "hook payload --session-id claude-sess-B resolves repair-slot"
   local ready_fifo="$TMP_ROOT/agy-a.ready" release_fifo="$TMP_ROOT/agy-a.release" a_log="$TMP_ROOT/agy-a.out" agy_a_pid
   mkfifo "$ready_fifo" "$release_fifo"
   # shellcheck disable=SC2016
-  clean_posture_env "$fake_bin/agy" -c '
-    "$1" session direct-dev --root "$2" >/dev/null || exit 1
-    mine=$("$1" get --root "$2")
-    printf "ready\n" > "$3"
-    IFS= read -r _ < "$4" || true
-    "$1" session clear --root "$2" >/dev/null || exit 1
-    after=$("$1" get --root "$2")
-    printf "mine=%s after=%s\n" "$mine" "$after" > "$5"
-    :
-  ' _ "$POSTURE_CLI" "$home" "$ready_fifo" "$release_fifo" "$a_log" &
-  agy_a_pid=$!
-  IFS= read -r _ < "$ready_fifo"
-  # Sibling agy process B runs concurrently from the parent shell while agy A is alive:
+  clean_posture_env "$fake_bin/agy" -c '"$1" session direct-dev --root "$2" >/dev/null || exit 1; mine=$("$1" get --root "$2"); printf "ready\n" > "$3"; IFS= read -r _ < "$4" || true; "$1" session clear --root "$2" >/dev/null || exit 1; after=$("$1" get --root "$2"); printf "mine=%s after=%s\n" "$mine" "$after" > "$5"; :' _ "$POSTURE_CLI" "$home" "$ready_fifo" "$release_fifo" "$a_log" &
+  agy_a_pid=$!; IFS= read -r _ < "$ready_fifo"
   # shellcheck disable=SC2016
   out_b=$(clean_posture_env "$fake_bin/agy" -c '"$1" get --root "$2"; :' _ "$POSTURE_CLI" "$home")
-  printf 'go\n' > "$release_fifo"
-  wait "$agy_a_pid"
-  out_a=$(cat "$a_log")
+  printf 'go\n' > "$release_fifo"; wait "$agy_a_pid"; out_a=$(cat "$a_log")
   assert_equals "repair-slot" "$out_b" "concurrent sibling agy B stays repair-slot while agy A is direct-dev"
   assert_contains "$out_a" "mine=direct-dev after=repair-slot" "agy A sees direct-dev in subshells and restores repair-slot on clear"
-
-  # Clear Claude session A and verify cleanup.
   # shellcheck disable=SC2016
-  clean_posture_env "$fake_bin/claude" -c '
-    export CLAUDE_PID="$$" CLAUDE_CODE_SESSION_ID="claude-sess-A"
-    "$1" session clear --root "$2" >/dev/null
-    :
-  ' _ "$POSTURE_CLI" "$home"
-  assert_equals "repair-slot" \
-    "$(clean_posture_env "$POSTURE_CLI" get --root "$home" --session-id claude-sess-A)" \
-    "session clear removes conversation override"
-
-  # 4. Stale / mismatched lstart PID file is ignored and pruned on read (PID-reuse defense).
-  mkdir -p "$home/state/posture-sessions"
-  pid_file="$home/state/posture-sessions/pid-$$.env"
+  clean_posture_env "$fake_bin/claude" -c 'export CLAUDE_PID="$$" CLAUDE_CODE_SESSION_ID="claude-sess-A"; "$1" session clear --root "$2" >/dev/null; :' _ "$POSTURE_CLI" "$home"
+  assert_equals "repair-slot" "$(clean_posture_env "$POSTURE_CLI" get --root "$home" --session-id claude-sess-A)" "session clear removes conversation override"
+  mkdir -p "$home/state/posture-sessions"; pid_file="$home/state/posture-sessions/pid-$$.env"
   printf 'posture=direct-dev\nanchor_pid=%s\npid_identity=Thu Jan  1 00:00:00 1970\n' "$$" > "$pid_file"
-  # Source library directly and verify mismatched lstart does not match and prunes stale file.
   # shellcheck source=/dev/null
-  . "$POSTURE_LIB"
-  FM_RESOLVED_POSTURE=
-  fm_resolve_posture "$home" "$home" "$home/state" ""
+  . "$POSTURE_LIB"; FM_RESOLVED_POSTURE=; fm_resolve_posture "$home" "$home" "$home/state" ""
   assert_equals "repair-slot" "$FM_RESOLVED_POSTURE" "mismatched lstart PID override must be rejected"
   assert_absent "$pid_file" "mismatched lstart PID override file must be unlinked lazily"
-
   pass "fm-posture: env overrides, conversation overrides, and PID+lstart overrides isolate sibling sessions"
 }
-
 test_claude_agy_cursor_hooks_across_modes_and_session_bypasses() {
-  local main_home="$TMP_ROOT/hooks-leaked-main" home="$TMP_ROOT/hooks-home" fake_bin="$TMP_ROOT/hooks-fake-bin"
-  local out rc mode msg
-
-  make_checkout "$main_home" 1
-  printf '%s\n' "$$" > "$main_home/state/.lock"
-  : > "$main_home/state/task-main.meta"
-
-  make_checkout "$home" 1
-  : > "$home/state/task1.meta"
-  : > "$home/config/supervision-host-off"
-  mkdir -p "$fake_bin"
-  ln -s /bin/bash "$fake_bin/claude"
-  ln -s /bin/bash "$fake_bin/agy"
+  local main_home="$TMP_ROOT/hooks-leaked-main" home="$TMP_ROOT/hooks-home" fake_bin="$TMP_ROOT/hooks-fake-bin" out rc mode msg
+  make_checkout "$main_home" 1; printf '%s\n' "$$" > "$main_home/state/.lock"; : > "$main_home/state/task-main.meta"
+  make_checkout "$home" 1; : > "$home/state/task1.meta"; : > "$home/config/supervision-host-off"
+  mkdir -p "$fake_bin"; ln -s /bin/bash "$fake_bin/claude"; ln -s /bin/bash "$fake_bin/agy"
 
   # 1. Non-supervisor modes (repair-slot and direct-dev) even with leaked foreign FM_HOME:
   for mode in repair-slot direct-dev; do
@@ -429,20 +370,16 @@ import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 process.env.PI_TERMINAL_OWNER_PID = String(process.pid);
-const repo = process.env.REPO;
-const handlers = new Map();
-const tools = new Map();
+const repo = process.env.REPO, handlers = new Map(), tools = new Map(), retryTimers = [], origSetTimeout = globalThis.setTimeout;
+globalThis.setTimeout = (fn, ms, ...rest) => {
+  const stack = String(new Error().stack ?? "");
+  if (stack.includes("scheduleRetry")) retryTimers.push(ms);
+  return origSetTimeout(fn, ms, ...rest);
+};
 const pi = {
-  on(event, handler) {
-    handlers.set(event, [...(handlers.get(event) ?? []), handler]);
-  },
-  registerCommand() {},
-  registerTool(tool) {
-    tools.set(tool.name, tool);
-  },
-  sendMessage() {},
-  sendUserMessage: async () => {},
-  events: { on() {}, emit() {} },
+  on(e, h) { handlers.set(e, [...(handlers.get(e) ?? []), h]); },
+  registerCommand() {}, registerTool(t) { tools.set(t.name, t); },
+  sendMessage() {}, sendUserMessage: async () => {}, events: { on() {}, emit() {} },
 };
 
 const guardMod = await import(pathToFileURL(`${repo}/.omp/extensions/fm-primary-turnend-guard.ts`).href);
@@ -475,16 +412,18 @@ if (existsSync(`${repo}/state/.lock`)) {
   throw new Error("omp acquired state/.lock in repair-slot mode");
 }
 
-// PreToolUse tool_call denies watcher arming with non-supervisor diagnostic while allowing ordinary commands:
-let blockedNonSupWatch = false;
-for (const h of handlers.get("tool_call") ?? []) {
-  const res = await h({ type: "tool_call", toolName: "bash", input: { command: "bin/fm-watch-arm.sh" } }, ctx);
-  if (res?.block && String(res.reason).includes("watcher-non-supervisor")) blockedNonSupWatch = true;
+// PreToolUse tool_call denies unquoted and quoted watcher commands in non-supervisor mode while allowing ordinary commands:
+for (const badCmd of ["bin/fm-watch-arm.sh", 'bin/fm-"watch".sh', "bin/fm-'watch'-arm.sh"]) {
+  let blocked = false;
+  for (const h of handlers.get("tool_call") ?? []) {
+    const res = await h({ type: "tool_call", toolName: "bash", input: { command: badCmd } }, ctx);
+    if (res?.block && String(res.reason).includes("watcher-non-supervisor")) blocked = true;
+  }
+  if (!blocked) throw new Error(`omp tool_call did not deny ${badCmd} in repair-slot mode`);
 }
-if (!blockedNonSupWatch) throw new Error("omp tool_call did not deny fm-watch-arm.sh in repair-slot mode");
 for (const h of handlers.get("tool_call") ?? []) {
   const res = await h({ type: "tool_call", toolName: "bash", input: { command: "printf '%s\\n' fm-watch" } }, ctx);
-  if (res?.block) throw new Error(`omp tool_call blocked ordinary command mentioning fm-watch in repair-slot mode: ${JSON.stringify(res)}`);
+  if (res?.block) throw new Error(`omp tool_call blocked ordinary command mentioning fm-watch: ${JSON.stringify(res)}`);
 }
 for (const h of handlers.get("session_stop") ?? []) {
   const res = await h({ type: "session_stop", stop_hook_active: false }, ctx);
@@ -522,88 +461,98 @@ for (const h of handlers.get("session_stop") ?? []) {
 if (!blockedStop) throw new Error("mid-session toggle to supervisor did not re-enable omp session_stop turn-end guard");
 
 // Own state/.lock and arm the REAL bin/fm-watch-arm.sh -> bin/fm-watch.sh daemon in supervisor posture:
-const { readdirSync, readFileSync, unlinkSync, writeFileSync } = await import("node:fs");
+const { readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } = await import("node:fs");
 writeFileSync(`${repo}/state/.lock`, `${process.pid}\n`);
 const armLive = await armTool.execute("tc-2", {}, undefined, undefined, ctx);
-if (armLive?.details?.ok !== true) {
-  throw new Error(`fm_watch_arm_omp failed to arm in supervisor mode: ${JSON.stringify(armLive)}`);
-}
-async function waitUntilJs(pred) {
+if (armLive?.details?.ok !== true) throw new Error(`fm_watch_arm_omp failed to arm in supervisor mode: ${JSON.stringify(armLive)}`);
+const ompLifeLog = `${repo}/state/extensions/omp-primary-watch/lifecycle.log`;
+const progressSnap = () => {
+  try { return `${readdirSync(`${repo}/state`).join(",")}:${existsSync(ompLifeLog) ? statSync(ompLifeLog).size : 0}`; } catch { return ""; }
+};
+async function waitUntilJs(pred, label) {
+  let prev = progressSnap(), quiet = 0;
   while (!pred()) {
-    // fixed-wait: pacing - yield event loop between child process state checks
-    await new Promise((r) => setTimeout(r, 20));
+    // fixed-wait: pacing - progress-bounded poll yielding event loop while state/lifecycle advances
+    await new Promise((r) => origSetTimeout(r, 20));
+    const cur = progressSnap();
+    quiet = cur === prev ? quiet + 1 : 0;
+    prev = cur;
+    if (quiet > 250) throw new Error(`stalled waiting for ${label} (log=${existsSync(typeof piLifeLog !== "undefined" ? piLifeLog : ompLifeLog) ? readFileSync(typeof piLifeLog !== "undefined" ? piLifeLog : ompLifeLog, "utf8") : "missing"})`);
   }
   return true;
-}
-const watchPidFile = `${repo}/state/.watch.lock/pid`;
-if (!(await waitUntilJs(() => existsSync(watchPidFile) && existsSync(`${repo}/state/.last-watcher-beat`)))) {
-  throw new Error("real omp watcher daemon did not establish state/.watch.lock/pid and .last-watcher-beat");
-}
-const realWatcherPid = Number.parseInt(readFileSync(watchPidFile, "utf8").trim(), 10);
-if (!Number.isInteger(realWatcherPid) || realWatcherPid <= 1) throw new Error(`invalid watcher pid: ${realWatcherPid}`);
-process.kill(realWatcherPid, 0); // proves real fm-watch.sh descendant is alive
-
-// 3. Switch to direct-dev mid-session (conversation-only override, removing pid-*.env to also test CV-06 --session-id forwarding):
-const setDev = spawnSync(process.env.POSTURE_CLI, ["session", "direct-dev", "--root", repo, "--session-id", "omp-conv-1"], { encoding: "utf8" });
-if (setDev.status !== 0) throw new Error(`session direct-dev failed: ${setDev.stderr}`);
-for (const f of readdirSync(`${repo}/state/posture-sessions`)) {
-  if (f.startsWith("pid-")) unlinkSync(`${repo}/state/posture-sessions/${f}`);
-}
-
-// Verify conversation-only override denies watcher arming via forwarded --session-id while allowing printf fm-watch:
-let convOnlyDenied = false;
-for (const h of handlers.get("tool_call") ?? []) {
-  const res = await h({ type: "tool_call", toolName: "bash", input: { command: "bin/fm-watch-arm.sh" } }, ctx);
-  if (res?.block && String(res.reason).includes("watcher-non-supervisor")) convOnlyDenied = true;
-}
-if (!convOnlyDenied) throw new Error("omp tool_call missed conversation-only direct-dev override (CV-06)");
-
-// Fire an ordinary agent_end turn WITHOUT calling fm_watch_arm_omp, verify real fm-watch.sh terminates AND stays retired past 250ms retry window, then re-arms on supervisor recovery:
-for (const h of handlers.get("agent_end") ?? []) await h({ type: "agent_end" }, ctx);
-const ompWatchDead = await waitUntilJs(() => {
-  try { process.kill(realWatcherPid, 0); return false; } catch { return true; }
-});
-if (!ompWatchDead) throw new Error(`real omp fm-watch.sh daemon pid ${realWatcherPid} was NOT terminated on ordinary agent_end`);
-// fixed-wait: negative-assertion - observe past the 250ms continuity retry window to prove no successor watcher re-arms in direct-dev
-await new Promise((r) => setTimeout(r, 380));
-if (existsSync(watchPidFile)) throw new Error(`omp continuity retry rearmed watcher in direct-dev: ${readFileSync(watchPidFile, "utf8")}`);
-for (const h of handlers.get("session_stop") ?? []) {
-  const res = await h({ type: "session_stop", stop_hook_active: false }, ctx);
-  if (res?.continue) throw new Error("mid-session toggle to direct-dev still blocked omp session_stop");
 }
 const livePidAt = (f) => {
   try { const p = Number.parseInt(readFileSync(f, "utf8").trim(), 10); if (p > 1) { process.kill(p, 0); return p; } } catch {}
   return 0;
 };
+const watchPidFile = `${repo}/state/.watch.lock/pid`;
+await waitUntilJs(() => livePidAt(watchPidFile) > 1 && existsSync(`${repo}/state/.last-watcher-beat`), "omp watcher ready");
+const realWatcherPid = livePidAt(watchPidFile);
+
+// 3. Switch to direct-dev mid-session (conversation-only override, removing pid-*.env to test CV-06 --session-id forwarding):
+const setDev = spawnSync(process.env.POSTURE_CLI, ["session", "direct-dev", "--root", repo, "--session-id", "omp-conv-1"], { encoding: "utf8" });
+if (setDev.status !== 0) throw new Error(`session direct-dev failed: ${setDev.stderr}`);
+for (const f of readdirSync(`${repo}/state/posture-sessions`)) {
+  if (f.startsWith("pid-")) unlinkSync(`${repo}/state/posture-sessions/${f}`);
+}
+for (const badCmd of ["bin/fm-watch-arm.sh", 'bin/fm-"watch".sh']) {
+  let denied = false;
+  for (const h of handlers.get("tool_call") ?? []) {
+    const res = await h({ type: "tool_call", toolName: "bash", input: { command: badCmd } }, ctx);
+    if (res?.block && String(res.reason).includes("watcher-non-supervisor")) denied = true;
+  }
+  if (!denied) throw new Error(`omp tool_call missed conversation-only direct-dev override for ${badCmd}`);
+}
+const skippedBefore = existsSync(ompLifeLog) ? readFileSync(ompLifeLog, "utf8").split("event=restore-skipped").length - 1 : 0;
+retryTimers.length = 0;
+for (const h of handlers.get("agent_end") ?? []) await h({ type: "agent_end" }, ctx);
+await waitUntilJs(() => {
+  const dead = (() => { try { process.kill(realWatcherPid, 0); return false; } catch { return true; } })();
+  const skipped = existsSync(ompLifeLog) ? readFileSync(ompLifeLog, "utf8").split("event=restore-skipped").length - 1 : 0;
+  return dead && skipped > skippedBefore;
+}, "omp watcher retirement and close settlement");
+if (retryTimers.length !== 0 || existsSync(watchPidFile)) {
+  throw new Error(`omp scheduled continuity retry in direct-dev: timers=${retryTimers.length} pidFile=${existsSync(watchPidFile)}`);
+}
+for (const h of handlers.get("session_stop") ?? []) {
+  const res = await h({ type: "session_stop", stop_hook_active: false }, ctx);
+  if (res?.continue) throw new Error("mid-session toggle to direct-dev still blocked omp session_stop");
+}
 spawnSync(process.env.POSTURE_CLI, ["session", "supervisor", "--root", repo, "--session-id", "omp-conv-1"], { encoding: "utf8" });
 const ompRearm = await armTool.execute("tc-3", {}, undefined, undefined, ctx);
-if (ompRearm?.details?.ok !== true || !(await waitUntilJs(() => livePidAt(watchPidFile) > 1))) {
-  throw new Error(`omp failed to re-arm after returning to supervisor: ${JSON.stringify(ompRearm)}`);
-}
+if (ompRearm?.details?.ok !== true) throw new Error(`omp failed to re-arm after returning to supervisor: ${JSON.stringify(ompRearm)}`);
+await waitUntilJs(() => livePidAt(watchPidFile) > 1, "omp watcher re-arm");
 const rearmedOmpPid = livePidAt(watchPidFile);
 spawnSync(process.env.POSTURE_CLI, ["session", "direct-dev", "--root", repo, "--session-id", "omp-conv-1"], { encoding: "utf8" });
 await armTool.execute("tc-4", {}, undefined, undefined, ctx);
-await waitUntilJs(() => { try { process.kill(rearmedOmpPid, 0); return false; } catch { return true; } });
+await waitUntilJs(() => { try { process.kill(rearmedOmpPid, 0); return false; } catch { return true; } }, "omp cleanup retire");
 process.exit(0);
 JS
   ) || rc=$?
   expect_code 0 "$rc" "omp extensions across repair-slot, supervisor, and direct-dev mid-session toggles: $out"
 
-  # 4. Pi extensions (fm-primary-turnend-guard.ts + fm-primary-pi-watch.ts) in direct-dev mode:
-  clean_posture_env "$POSTURE_CLI" set direct-dev --root "$repo" >/dev/null
-  rm -rf "$repo/state/posture-sessions" "$repo/state/.omp-"* "$repo/state/.pi-"* "$repo/state/.watch.lock" "$repo/state/.last-watcher-beat"
+  # 4. Pi extensions (fm-primary-turnend-guard.ts + fm-primary-pi-watch.ts) in isolated pi_repo direct-dev mode:
+  local pi_repo="$TMP_ROOT/pi-repo"
+  make_checkout "$pi_repo" 1; rmdir "$pi_repo/bin"; ln -s "$ROOT/bin" "$pi_repo/bin"; ln -s "$ROOT/docs" "$pi_repo/docs"
+  : > "$pi_repo/state/task1.meta"; : > "$pi_repo/config/supervision-host-off"
+  cp -RL "$ROOT/.pi" "$pi_repo/.pi"; setup_mock_pi_node_modules "$pi_repo"
+  clean_posture_env "$POSTURE_CLI" set direct-dev --root "$pi_repo" >/dev/null
   rc=0
   out=$(clean_posture_env \
     NODE_NO_WARNINGS=1 \
     FM_WATCH_POLL=1 \
     FM_HOME="$main_home" \
-    REPO="$repo" \
+    REPO="$pi_repo" \
     node --input-type=module 2>&1 <<'JS'
-import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-const repo = process.env.REPO;
-const handlers = new Map(), tools = new Map(), followUps = [];
+const repo = process.env.REPO, handlers = new Map(), tools = new Map(), followUps = [], piRetryTimers = [], origPiTimeout = globalThis.setTimeout;
+globalThis.setTimeout = (fn, ms, ...rest) => {
+  const stack = String(new Error().stack ?? "");
+  if (stack.includes("scheduleRetry")) piRetryTimers.push(ms);
+  return origPiTimeout(fn, ms, ...rest);
+};
 const pi = {
   on(e, h) { handlers.set(e, [...(handlers.get(e) ?? []), h]); },
   registerCommand() {}, registerTool(t) { tools.set(t.name, t); },
@@ -642,25 +591,36 @@ if (existsSync(`${repo}/state/.pi-watch-extension-loaded`) || existsSync(`${repo
   throw new Error("Pi wrote supervisor extension markers in direct-dev mode");
 }
 
-// Verify Pi tool_call allows ordinary command mentioning fm-watch while denying actual watcher arming under conversation-only override:
 for (const h of handlers.get("tool_call") ?? []) {
   const res = await h({ type: "tool_call", toolName: "bash", input: { command: "printf '%s\\n' fm-watch" } }, ctx);
   if (res?.block) throw new Error(`Pi tool_call blocked ordinary command mentioning fm-watch: ${JSON.stringify(res)}`);
 }
-
-// Switch Pi to supervisor mid-session, arm the REAL bin/fm-watch-arm.sh -> bin/fm-watch.sh daemon,
-// then switch back to direct-dev (conversation-only) and verify an ordinary before_agent_start event terminates the real watcher daemon:
+for (const badCmd of ['bin/fm-"watch".sh', "bin/fm-'watch'-arm.sh"]) {
+  let denied = false;
+  for (const h of handlers.get("tool_call") ?? []) {
+    const res = await h({ type: "tool_call", toolName: "bash", input: { command: badCmd } }, ctx);
+    if (res?.block && String(res.reason).includes("watcher-non-supervisor")) denied = true;
+  }
+  if (!denied) throw new Error(`Pi tool_call allowed quoted watcher command ${badCmd} in direct-dev`);
+}
 writeFileSync(`${repo}/state/.lock`, `${process.pid}\n`);
 const piSup = spawnSync(`${repo}/bin/fm-posture.sh`, ["session", "supervisor", "--root", repo, "--session-id", "pi-conv-1"], { encoding: "utf8" });
 if (piSup.status !== 0) throw new Error(`Pi session supervisor failed: ${piSup.stderr}`);
 const piLive = await piArmTool.execute("tc-pi-2", {}, undefined, undefined, ctx);
-if (piLive?.details?.ok !== true) {
-  throw new Error(`fm_watch_arm_pi failed to arm in supervisor mode: ${JSON.stringify(piLive)}`);
-}
-async function waitUntilPi(pred) {
+if (piLive?.details?.ok !== true) throw new Error(`fm_watch_arm_pi failed to arm in supervisor mode: ${JSON.stringify(piLive)}`);
+const piLifeLog = `${repo}/state/extensions/pi-primary-watch/lifecycle.log`;
+const piSnap = () => {
+  try { return `${readdirSync(`${repo}/state`).join(",")}:${existsSync(piLifeLog) ? statSync(piLifeLog).size : 0}`; } catch { return ""; }
+};
+async function waitUntilPi(pred, label) {
+  let prev = piSnap(), quiet = 0;
   while (!pred()) {
-    // fixed-wait: pacing - yield event loop between child process state checks
-    await new Promise((r) => setTimeout(r, 20));
+    // fixed-wait: pacing - progress-bounded poll yielding event loop while state/lifecycle advances
+    await new Promise((r) => origPiTimeout(r, 20));
+    const cur = piSnap();
+    quiet = cur === prev ? quiet + 1 : 0;
+    prev = cur;
+    if (quiet > 250) throw new Error(`stalled waiting for ${label} (log=${existsSync(typeof piLifeLog !== "undefined" ? piLifeLog : ompLifeLog) ? readFileSync(typeof piLifeLog !== "undefined" ? piLifeLog : ompLifeLog, "utf8") : "missing"})`);
   }
   return true;
 }
@@ -669,9 +629,7 @@ const livePiPidAt = (f) => {
   return 0;
 };
 const piWatchPidFile = `${repo}/state/.watch.lock/pid`;
-if (!(await waitUntilPi(() => livePiPidAt(piWatchPidFile) > 1 && existsSync(`${repo}/state/.last-watcher-beat`)))) {
-  throw new Error("real Pi watcher daemon did not establish state/.watch.lock/pid and .last-watcher-beat");
-}
+await waitUntilPi(() => livePiPidAt(piWatchPidFile) > 1 && existsSync(`${repo}/state/.last-watcher-beat`), "Pi watcher ready");
 const piWatchPid = livePiPidAt(piWatchPidFile);
 
 const piDev = spawnSync(`${repo}/bin/fm-posture.sh`, ["session", "direct-dev", "--root", repo, "--session-id", "pi-conv-1"], { encoding: "utf8" });
@@ -679,32 +637,33 @@ if (piDev.status !== 0) throw new Error(`Pi session direct-dev failed: ${piDev.s
 for (const f of readdirSync(`${repo}/state/posture-sessions`)) {
   if (f.startsWith("pid-")) unlinkSync(`${repo}/state/posture-sessions/${f}`);
 }
-let piConvDenied = false;
-for (const h of handlers.get("tool_call") ?? []) {
-  const res = await h({ type: "tool_call", toolName: "bash", input: { command: "bin/fm-watch-arm.sh" } }, ctx);
-  if (res?.block && String(res.reason).includes("watcher-non-supervisor")) piConvDenied = true;
+for (const badCmd of ["bin/fm-watch-arm.sh", 'bin/fm-"watch".sh']) {
+  let piConvDenied = false;
+  for (const h of handlers.get("tool_call") ?? []) {
+    const res = await h({ type: "tool_call", toolName: "bash", input: { command: badCmd } }, ctx);
+    if (res?.block && String(res.reason).includes("watcher-non-supervisor")) piConvDenied = true;
+  }
+  if (!piConvDenied) throw new Error(`Pi tool_call missed conversation-only direct-dev override for ${badCmd}`);
 }
-if (!piConvDenied) throw new Error("Pi tool_call missed conversation-only direct-dev override (CV-06)");
-
+const piSkippedBefore = existsSync(piLifeLog) ? readFileSync(piLifeLog, "utf8").split("event=restore-skipped").length - 1 : 0;
+piRetryTimers.length = 0;
 for (const h of handlers.get("before_agent_start") ?? []) await h({ type: "before_agent_start", prompt: "next turn" }, ctx);
-const piWatchDead = await waitUntilPi(() => {
-  try { process.kill(piWatchPid, 0); return false; } catch { return true; }
-});
-if (!piWatchDead) throw new Error(`real Pi fm-watch.sh daemon pid ${piWatchPid} was NOT terminated on ordinary turn after switching to direct-dev`);
-// fixed-wait: negative-assertion - observe past the 250ms continuity retry window to prove no successor watcher re-arms in direct-dev
-await new Promise((r) => setTimeout(r, 380));
-if (existsSync(piWatchPidFile) || followUps.length !== 0) {
-  throw new Error(`Pi continuity retry rearmed or faulted in direct-dev: pid=${existsSync(piWatchPidFile)} followUps=${followUps}`);
+await waitUntilPi(() => {
+  const dead = (() => { try { process.kill(piWatchPid, 0); return false; } catch { return true; } })();
+  const skipped = existsSync(piLifeLog) ? readFileSync(piLifeLog, "utf8").split("event=restore-skipped").length - 1 : 0;
+  return dead && skipped > piSkippedBefore;
+}, "Pi watcher retirement and close settlement");
+if (piRetryTimers.length !== 0 || existsSync(piWatchPidFile) || followUps.length !== 0) {
+  throw new Error(`Pi scheduled continuity retry or faulted in direct-dev: timers=${piRetryTimers.length} pid=${existsSync(piWatchPidFile)} followUps=${followUps}`);
 }
 spawnSync(`${repo}/bin/fm-posture.sh`, ["session", "supervisor", "--root", repo, "--session-id", "pi-conv-1"], { encoding: "utf8" });
 const piRearm = await piArmTool.execute("tc-pi-3", {}, undefined, undefined, ctx);
-if (piRearm?.details?.ok !== true || !(await waitUntilPi(() => livePiPidAt(piWatchPidFile) > 1))) {
-  throw new Error(`Pi failed to re-arm after returning to supervisor: ${JSON.stringify(piRearm)}`);
-}
+if (piRearm?.details?.ok !== true) throw new Error(`Pi failed to re-arm after returning to supervisor: ${JSON.stringify(piRearm)}`);
+await waitUntilPi(() => livePiPidAt(piWatchPidFile) > 1, "Pi watcher re-arm");
 const rearmedPiPid = livePiPidAt(piWatchPidFile);
 spawnSync(`${repo}/bin/fm-posture.sh`, ["session", "direct-dev", "--root", repo, "--session-id", "pi-conv-1"], { encoding: "utf8" });
 await piArmTool.execute("tc-pi-4", {}, undefined, undefined, ctx);
-await waitUntilPi(() => { try { process.kill(rearmedPiPid, 0); return false; } catch { return true; } });
+await waitUntilPi(() => { try { process.kill(rearmedPiPid, 0); return false; } catch { return true; } }, "Pi cleanup retire");
 process.exit(0);
 JS
   ) || rc=$?

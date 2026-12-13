@@ -47,7 +47,7 @@
 // consumption changes.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, Theme } from "@earendil-works/pi-coding-agent";
@@ -699,7 +699,7 @@ export default function (pi: ExtensionAPI) {
   const instance = bindWatchInstance<PiWatchInstanceApi>("__firstmatePiWatchInstances", state);
   const rawLifecycle = createLifecycleLog(lifecycleLogPath, () => instance.id);
   const lifecycle: typeof rawLifecycle = (event, fields) => {
-    if (!isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) return;
+    if (!isSupervisorPosture(fmRoot, fmHome, state, latestSessionId) && !(event === "restore-skipped" && existsSync(state))) return;
     rawLifecycle(event, fields);
   };
   pi.events?.on?.("firstmate:pi-primary-watch-instance", (request: unknown) => {
@@ -1347,14 +1347,18 @@ export default function (pi: ExtensionAPI) {
       stderr += chunk.toString();
       observeEstablishedArm();
     });
-    armChild.on("close", (code: number | null, signal: NodeJS.Signals | null) => {
+    const endArm = (code: number | null, signal: NodeJS.Signals | null): void => {
       if (settled) return;
       settled = true;
       resolveClosed();
       settleReadiness(false);
       releaseChild();
-      const classification = classifyClose(stdout, stderr, code, signal);
       const predecessor = String(armChild.pid ?? "");
+      if (!isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) {
+        lifecycle("restore-skipped", { generation: owner.id, predecessor, reason: "non-supervisor" });
+        return;
+      }
+      const classification = classifyClose(stdout, stderr, code, signal);
       if (classification.kind === "actionable") {
         const pending = armPendingActionable.get(armChild) ?? createPendingActionable(classification.message, predecessor);
         enqueuePendingActionable(owner, pending);
@@ -1364,24 +1368,38 @@ export default function (pi: ExtensionAPI) {
         return;
       }
       if (!generationIsLive(owner)) return;
-      // A successor left still starting when its wake went out reports its own
-      // later startup failure here, where this close is observed.
       if (armLeftStarting.has(armChild) && !verified && !armRetired.has(armChild)) {
         surfaceFailure(owner, classification.message);
       }
       if (owner.restoring) {
-        // The pipeline is still delivering the wake this successor was
-        // started for. A verified or still-starting successor that failed on
-        // its own keeps its bounded retry for the end of that delivery; an
-        // unready child closing here was retired by the restoration itself.
         if ((verified || armLeftStarting.has(armChild)) && !armRetired.has(armChild)) {
           owner.deferredClose = { message: classification.message, predecessorArmPid: predecessor };
         }
         return;
       }
-      if (armRetired.has(armChild) || !isSupervisorPosture(fmRoot, fmHome, state, latestSessionId)) return;
+      if (armRetired.has(armChild)) {
+        lifecycle("restore-skipped", { generation: owner.id, predecessor, reason: "retired" });
+        return;
+      }
       scheduleRetry(owner, classification.message, predecessor);
+    };
+    armChild.on("exit", (code: number | null, signal: NodeJS.Signals | null) => {
+      if (settled) return;
+      const drain = setLifecycleDeadline(() => {
+        lifecycle("bound-expired", {
+          waiter: "pi-watch-extension",
+          "waited-on": "arm-output-drain",
+          bound: `${armRetireTimeoutMs}ms`,
+          actual: `${drain.elapsedMs()}ms`,
+        });
+        armChild.stdout.destroy();
+        armChild.stderr.destroy();
+        endArm(code, signal);
+      }, armRetireTimeoutMs);
+      drain.unref();
+      armChild.once("close", () => drain.cancel());
     });
+    armChild.on("close", endArm);
     armChild.on("error", (error: Error) => {
       if (settled) return;
       settled = true;
