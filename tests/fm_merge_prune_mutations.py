@@ -255,7 +255,12 @@ CONTROLS = {
     "allow-orphan-nested-copy-refusals": ("unsafe", (MP, "      *) return 1 ;;\n", '      *"stays in pool slot"*|*"contains registered copy"*) seen=1 ;;\n      *) return 1 ;;\n'), "scn_orphan_nested_copy_refusal_keeps_the_copy", "orphan-nested-copy refusal"),
     "allow-unknown-text": ("unsafe", _ANY_DEFAULT_ACCEPT, "scn_unknown_refusal_keeps_the_copy", "unknown refusal text"),
     "allow-when-any-line-is-landing": ("unsafe", (MP, "      *) return 1 ;;\n", "      *) ;;\n"), "scn_mixed_refusals_keep_the_copy", "every-line rule"),
-    "pane-exempts-any-process": ("unsafe", _PANE_AGENT_CONTINUE, "scn_pane_agent_left_running_keeps_the_copy", "shell-only pane exemption"),
+    "pane-exempts-any-process": (
+        "unsafe",
+        (TH, '    if classify_process_name(comm) != "shell":\n        return False\n', "    if False:\n        return False\n"),
+        "scn_pane_agent_left_running_keeps_the_copy",
+        "shell-only pane exemption",
+    ),
     "pane-exempts-busy-shell": ("unsafe", (TH, "        if pp_i == pid:\n            return False\n", "        if False:\n            return False\n"), "scn_pane_busy_shell_keeps_the_copy", "idle-shell-only pane exemption"),
     "pane-exempts-any-shell": ("unsafe", (TH, "        if cur == pane_pid:\n            return True\n", "        if True:\n            return True\n"), "scn_stray_shell_keeps_the_copy", "pane-ancestry pane exemption"),
     "independent-clone-proved-as-linked": ("unsafe", (MP, '  if fm_task_copy_same_repository "$1" "$2"; then\n', "  if true; then\n"), "scn_independent_clone_side_branch_and_stash_is_kept", "full proof of an independent clone"),
