@@ -55,7 +55,11 @@
 #   - `add` (or its `create` alias) with --start, so neither spelling places a
 #     row In flight without the dispatch artifacts bin/fm-spawn.sh creates -
 #     the task record, status file, and inbox that go with the row - which such
-#     a row would lack (`start <id>` stays a documented direct transition);
+#     a row would lack;
+#   - `start` (with or without the optional `task` noun) of a ship or scout row
+#     when its regular, nonsymlink dispatch record `state/<id>.meta` does not
+#     exist (`start <id>` continues to pass through for non-worker row kinds or
+#     when `state/<id>.meta` is already present);
 #   - a data directory that cannot be resolved, or whose backend configuration
 #     cannot be read (bin/fm-tasks-axi-lib.sh owns that diagnostic);
 #   - a markdown `<data>/backlog.md` that is itself a symlink, because the

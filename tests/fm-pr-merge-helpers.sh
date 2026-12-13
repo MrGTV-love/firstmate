@@ -262,14 +262,18 @@ case "${1:-} ${2:-}" in
     esac
     ;;
   "pr list")
+    case " $* " in
+      *" --repo "*" --state open --base "*" --limit 100 --json url,headRefName "*) ;;
+      *) echo "mock gh pr list: unexpected args: $*" >&2; exit 2 ;;
+    esac
+    if [ -f "${FM_TEST_GH_STACKED_LIST:-}" ]; then
+      cat "$FM_TEST_GH_STACKED_LIST"
+    elif [ ! -f "${FM_TEST_GH_STACKED_FAIL:-}" ]; then
+      printf '[]\n'
+    fi
     if [ -f "${FM_TEST_GH_STACKED_FAIL:-}" ]; then
       echo "HTTP 502: bad gateway" >&2
       exit 1
-    fi
-    if [ -f "${FM_TEST_GH_STACKED_LIST:-}" ]; then
-      cat "$FM_TEST_GH_STACKED_LIST"
-    else
-      printf '[]\n'
     fi
     exit 0
     ;;
@@ -343,6 +347,12 @@ case "${1:-} ${2:-}" in
         exit 0
         ;;
     esac
+    if [ -n "${FM_TEST_CHMOD_STATE_AT_OUTCOME:-}" ] && [ -n "${FM_STATE_OVERRIDE:-}" ]; then
+      chmod "$FM_TEST_CHMOD_STATE_AT_OUTCOME" "$FM_STATE_OVERRIDE"
+    fi
+    if [ -x "${FM_TEST_OUTCOME_HOOK:-}" ]; then
+      "$FM_TEST_OUTCOME_HOOK"
+    fi
     if [ -f "${FM_TEST_GH_GRAPHQL_FAIL:-}" ]; then
       echo 'error: could not reach the GitHub API' >&2
       exit 1
@@ -450,14 +460,18 @@ add_gh_axi_mock_view_fails() {
 printf '%s\n' "$*" >> "$FM_TEST_GH_AXI_LOG"
 case "${1:-} ${2:-}" in
   "pr list")
+    case " $* " in
+      *" --repo "*" --state open --base "*" --limit 100 --json url,headRefName "*) ;;
+      *) echo "mock gh pr list: unexpected args: $*" >&2; exit 2 ;;
+    esac
+    if [ -f "${FM_TEST_GH_STACKED_LIST:-}" ]; then
+      cat "$FM_TEST_GH_STACKED_LIST"
+    elif [ ! -f "${FM_TEST_GH_STACKED_FAIL:-}" ]; then
+      printf '[]\n'
+    fi
     if [ -f "${FM_TEST_GH_STACKED_FAIL:-}" ]; then
       echo "HTTP 502: bad gateway" >&2
       exit 1
-    fi
-    if [ -f "${FM_TEST_GH_STACKED_LIST:-}" ]; then
-      cat "$FM_TEST_GH_STACKED_LIST"
-    else
-      printf '[]\n'
     fi
     exit 0
     ;;

@@ -2333,6 +2333,7 @@ EOF
   FM_PR_MERGE_BASE=$(printf '%s' "$json" | jq -er '.baseRefOid') || FM_PR_MERGE_BASE=
   fm_pr_head_valid "$FM_PR_MERGE_BASE" || { echo 'error: could not read the GitHub PR base commit for author evidence' >&2; return 4; }
   FM_PR_GITHUB_BASE=$base
+  FM_PR_GITHUB_VERIFIED_BASE=$base
 }
 
 # Read one live GitHub pull request view after gh returns. The selected
@@ -2344,6 +2345,7 @@ FM_PR_GITHUB_STATE=
 FM_PR_GITHUB_MERGED=
 FM_PR_GITHUB_QUEUED=
 FM_PR_GITHUB_BASE=
+FM_PR_GITHUB_VERIFIED_BASE=
 FM_PR_GITHUB_QUEUE_OBSERVED=false
 github_read_outcome_with_gh() {
   local fields line
@@ -2393,19 +2395,20 @@ github_snapshot_stacked_children() {
   FM_PR_GITHUB_STACKED_CHILDREN=
   FM_PR_GITHUB_STACKED_SNAPSHOT_OK=true
   [ -n "${FM_PR_GITHUB_HEAD_REF:-}" ] || return 0
-  base_ref=${FM_PR_GITHUB_BASE:-main}
+  base_ref=${FM_PR_GITHUB_BASE:-${FM_PR_GITHUB_VERIFIED_BASE:-}}
+  [ -n "$base_ref" ] || return 0
   [ "$FM_PR_GITHUB_HEAD_REF" != "$base_ref" ] || return 0
   if ! json=$(gh pr list --repo "$PR_OWNER/$PR_REPO" --state open --base "$FM_PR_GITHUB_HEAD_REF" \
     --limit 100 --json url,headRefName 2>/dev/null) || [ -z "$json" ]; then
     FM_PR_GITHUB_STACKED_SNAPSHOT_OK=false
     return 0
   fi
-  if ! rows=$(printf '%s' "$json" | jq -r '
-    if (type == "array" and (length < 100) and all(.[];
+  if ! rows=$(printf '%s' "$json" | jq -sr '
+    if (length == 1) and (.[0] | type == "array" and (length < 100) and all(.[];
           type == "object"
           and ((.url | type) == "string") and ((.url | length) > 0)
           and ((.headRefName | type) == "string") and ((.headRefName | length) > 0))) then
-      .[] | (.url + "\t" + .headRefName)
+      .[0][] | (.url + "\t" + .headRefName)
     else
       error("invalid or truncated")
     end' 2>/dev/null); then
@@ -2415,16 +2418,27 @@ github_snapshot_stacked_children() {
   FM_PR_GITHUB_STACKED_CHILDREN=$rows
 }
 
+github_append_stacked_wake() {
+  local key=$1 payload=$2 status=0
+  [ "${wake_ready:-0}" -eq 1 ] || return 1
+  [ -w "$STATE" ] || return 1
+  fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" 2 || return 1
+  fm_wake_append_locked check "$key" "$payload" || status=$?
+  fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+  return "$status"
+}
+
 github_notify_stacked_children() {
   local child_url child_head base_ref parent_tip
   # shellcheck disable=SC2034 # Sourced wake helpers consume these scoped globals.
   local STATE=${STATE:-} FM_WAKE_QUEUE FM_WAKE_QUEUE_LOCK wake_ready=0
   [ "$FM_PR_GITHUB_MERGED" = true ] || return 0
   [ -n "${FM_PR_GITHUB_HEAD_REF:-}" ] || return 0
-  base_ref=${FM_PR_GITHUB_BASE:-main}
+  base_ref=${FM_PR_GITHUB_BASE:-${FM_PR_GITHUB_VERIFIED_BASE:-}}
+  [ -n "$base_ref" ] || return 0
   [ "$FM_PR_GITHUB_HEAD_REF" != "$base_ref" ] || return 0
   parent_tip=${FM_PR_MERGE_HEAD:-}
-  if [ -n "$STATE" ] && [ -d "$STATE" ] && [ ! -L "$STATE" ]; then
+  if [ -n "$STATE" ] && [ -d "$STATE" ] && [ ! -L "$STATE" ] && [ -w "$STATE" ]; then
     # shellcheck source=bin/fm-wake-lib.sh
     . "$SCRIPT_DIR/fm-wake-lib.sh"
     wake_ready=1
@@ -2432,8 +2446,8 @@ github_notify_stacked_children() {
   if [ "$FM_PR_GITHUB_STACKED_SNAPSHOT_OK" != true ]; then
     printf 'actionable: merged %s (branch=%s tip=%s) after pre-merge stacked-child lookup failed; inspect open PRs manually for auto-retargeted children\n' \
       "$URL" "$FM_PR_GITHUB_HEAD_REF" "$parent_tip" >&2
-    if [ "$wake_ready" -eq 1 ]; then
-      fm_wake_append check "stacked-lookup-failed-$URL" \
+    if [ -n "$STATE" ]; then
+      github_append_stacked_wake "stacked-lookup-failed-$URL" \
         "check: stacked-pr-lookup-failed $URL parent_branch=$FM_PR_GITHUB_HEAD_REF parent_tip=$parent_tip base=$base_ref" \
         || printf 'actionable: could not append stacked-pr-lookup-failed wake for %s\n' "$URL" >&2
     fi
@@ -2444,8 +2458,8 @@ github_notify_stacked_children() {
     [ -n "$child_url" ] || continue
     printf 'actionable: stacked PR %s (head=%s) was based on merged branch %s (%s); restack onto %s with: git rebase --onto origin/%s %s\n' \
       "$child_url" "$child_head" "$FM_PR_GITHUB_HEAD_REF" "$parent_tip" "$base_ref" "$base_ref" "$parent_tip"
-    if [ "$wake_ready" -eq 1 ]; then
-      fm_wake_append check "stacked-restack-$child_url" \
+    if [ -n "$STATE" ]; then
+      github_append_stacked_wake "stacked-restack-$child_url" \
         "check: stacked-pr-needs-restack $child_url parent=#$PR_NUMBER parent_branch=$FM_PR_GITHUB_HEAD_REF parent_tip=$parent_tip base=$base_ref" \
         || printf 'actionable: could not append stacked-pr-needs-restack wake for %s\n' "$child_url" >&2
     fi

@@ -225,31 +225,149 @@ test_wrapper_refuses_add_start() {
   wrapper_from_code "$dir" add hs-2 "queued" >/dev/null || fail "plain add was refused"
   assert_grep "hs-2" "$dir/home/data/backlog.md" "plain add did not write its row"
   wrapper_from_code "$dir" start hs-2 >/dev/null || fail "start <id> was refused"
-  # A ship or scout row cannot move In flight without its dispatch record (state/<id>.meta).
+  # A ship or scout row cannot move In flight without its regular non-symlink dispatch record (state/<id>.meta).
   wrapper_from_code "$dir" add hs-ship "ship without meta" --kind ship >/dev/null || fail "add ship was refused"
+  cp "$dir/home/data/backlog.md" "$dir/backlog.before"
   out=$(wrapper_from_code "$dir" start hs-ship 2>&1)
   rc=$?
   expect_code 2 "$rc" "start ship without state/<id>.meta"
   assert_contains "$out" "state/hs-ship.meta" "the ship start refusal did not name its missing dispatch record"
   assert_contains "$out" "bin/fm-spawn.sh" "the ship start refusal did not name the dispatch path"
+  cmp -s "$dir/backlog.before" "$dir/home/data/backlog.md" || fail "refused bare start hs-ship mutated backlog.md"
+
+  out=$(wrapper_from_code "$dir" task start hs-ship 2>&1)
+  rc=$?
+  expect_code 2 "$rc" "task start ship without state/<id>.meta"
+  cmp -s "$dir/backlog.before" "$dir/home/data/backlog.md" || fail "refused task start hs-ship mutated backlog.md"
+
   wrapper_from_code "$dir" add hs-scout "scout without meta" --kind scout >/dev/null || fail "add scout was refused"
+  cp "$dir/home/data/backlog.md" "$dir/backlog.before"
   out=$(wrapper_from_code "$dir" start hs-scout 2>&1)
   rc=$?
   expect_code 2 "$rc" "start scout without state/<id>.meta"
   assert_contains "$out" "state/hs-scout.meta" "the scout start refusal did not name its missing dispatch record"
+  cmp -s "$dir/backlog.before" "$dir/home/data/backlog.md" || fail "refused start hs-scout mutated backlog.md"
+
+  # Symlink pointing to an existing regular file must still be refused (defeating a plain [ -f ] check without [ ! -L ]).
   mkdir -p "$dir/home/state"
-  ln -s /dev/null "$dir/home/state/hs-ship.meta"
+  printf 'kind=ship\n' > "$dir/real-target.meta"
+  ln -s "$dir/real-target.meta" "$dir/home/state/hs-ship.meta"
   out=$(wrapper_from_code "$dir" start hs-ship 2>&1)
   rc=$?
-  expect_code 2 "$rc" "start ship with symlink state/<id>.meta"
+  expect_code 2 "$rc" "start ship with symlink-to-regular-file state/<id>.meta"
+  cmp -s "$dir/backlog.before" "$dir/home/data/backlog.md" || fail "refused symlink-meta start mutated backlog.md"
   rm -f "$dir/home/state/hs-ship.meta"
+
+  # Directory at state/<id>.meta must also be refused with backlog byte-identical.
+  mkdir "$dir/home/state/hs-ship.meta"
+  out=$(wrapper_from_code "$dir" start hs-ship 2>&1)
+  rc=$?
+  expect_code 2 "$rc" "start ship with directory state/<id>.meta"
+  cmp -s "$dir/backlog.before" "$dir/home/data/backlog.md" || fail "refused directory-meta start mutated backlog.md"
+  rmdir "$dir/home/state/hs-ship.meta"
+
+  # Unreadable backlog.md and malformed .tasks.toml fail closed (exit 2) leaving backlog.md byte-identical.
+  chmod 000 "$dir/home/data/backlog.md"
+  out=$(wrapper_from_code "$dir" start hs-ship 2>&1)
+  rc=$?
+  chmod 600 "$dir/home/data/backlog.md"
+  expect_code 2 "$rc" "start with unreadable backlog.md"
+  cmp -s "$dir/backlog.before" "$dir/home/data/backlog.md" || fail "unreadable backlog start mutated backlog.md"
+
+  printf '[malformed ===\n' > "$dir/home/.tasks.toml"
+  out=$(wrapper_from_code "$dir" start hs-ship 2>&1)
+  rc=$?
+  rm -f "$dir/home/.tasks.toml"
+  expect_code 2 "$rc" "start with malformed .tasks.toml"
+  cmp -s "$dir/backlog.before" "$dir/home/data/backlog.md" || fail "malformed .tasks.toml start mutated backlog.md"
+
+  # Symlinked data/backlog.md on start exits 2 leaving target backlog byte-identical.
+  mv "$dir/home/data/backlog.md" "$dir/real-start-backlog.md"
+  ln -s "$dir/real-start-backlog.md" "$dir/home/data/backlog.md"
+  out=$(wrapper_from_code "$dir" start hs-ship 2>&1)
+  rc=$?
+  rm -f "$dir/home/data/backlog.md"
+  mv "$dir/real-start-backlog.md" "$dir/home/data/backlog.md"
+  expect_code 2 "$rc" "start with symlinked backlog.md"
+  cmp -s "$dir/backlog.before" "$dir/home/data/backlog.md" || fail "symlinked backlog start mutated backlog.md"
+
+  # Generic non-NOT_FOUND tasks-axi show probe error fails closed (exit 2) leaving backlog byte-identical.
+  mkdir -p "$dir/probe-err-bin"
+  cat > "$dir/probe-err-bin/tasks-axi" <<'AXI_ERR'
+#!/usr/bin/env bash
+echo 'error: "I/O failure reading backlog"' >&2
+echo 'code: IO_ERROR' >&2
+exit 1
+AXI_ERR
+  chmod +x "$dir/probe-err-bin/tasks-axi"
+  out=$(PATH="$dir/probe-err-bin:$PATH" wrapper_from_code "$dir" start hs-ship 2>&1)
+  rc=$?
+  expect_code 2 "$rc" "start with non-NOT_FOUND probe failure"
+  cmp -s "$dir/backlog.before" "$dir/home/data/backlog.md" || fail "probe-error start mutated backlog.md"
+
+  # Absent task id passes guard_start (not_found) so tasks-axi emits its own unknown-id error leaving backlog unchanged.
+  out=$(wrapper_from_code "$dir" start no-such-task-id 2>&1)
+  rc=$?
+  [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ] || fail "expected tasks-axi unknown-id exit (not 0 or 2), got $rc: $out"
+  assert_contains "$out" "not found in this backlog" "absent id did not reach tasks-axi not-found error"
+  cmp -s "$dir/backlog.before" "$dir/home/data/backlog.md" || fail "absent-id start mutated backlog.md"
+
+  # Lock custody: (a) removing .meta while start waits on held .control-<id>.lock or .meta-<id>.lock refuses exit 2,
+  # and (b) both locks remain held while tasks-axi start executes.
+  for lock_path in "$dir/home/state/.control-hs-ship.lock" "$dir/home/state/.meta-hs-ship.lock"; do
+    printf 'kind=ship\n' > "$dir/home/state/hs-ship.meta"
+    (
+      # shellcheck source=bin/fm-wake-lib.sh
+      FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" . "$ROOT/bin/fm-wake-lib.sh"
+      fm_lock_acquire_wait "$lock_path" || exit 1
+      touch "$dir/lock.ready"
+      sleep 0.35
+      rm -f "$dir/home/state/hs-ship.meta"
+      fm_lock_release "$lock_path"
+    ) &
+    holder_pid=$!
+    while [ ! -f "$dir/lock.ready" ]; do sleep 0.02; done
+    rm -f "$dir/lock.ready"
+    out=$(wrapper_from_code "$dir" start hs-ship 2>&1)
+    rc=$?
+    wait "$holder_pid" || fail "lock holder failed for $lock_path"
+    expect_code 2 "$rc" "start ship after .meta removed under held $(basename "$lock_path")"
+    cmp -s "$dir/backlog.before" "$dir/home/data/backlog.md" || fail "contended lock refusal mutated backlog.md"
+  done
+
+  # Verify both locks remain held DURING tasks-axi start execution (not released right after guard_start).
+  real_tasks_axi=$(command -v tasks-axi)
+  mkdir -p "$dir/lockcheck-bin"
+  cat > "$dir/lockcheck-bin/tasks-axi" <<AXI_HOLD
+#!/usr/bin/env bash
+if [ "\${1:-}" = start ]; then
+  [ -d "$dir/home/state/.control-hs-ship.lock" ] || { echo "control lock missing during start" >&2; exit 9; }
+  [ -d "$dir/home/state/.meta-hs-ship.lock" ] || { echo "meta lock missing during start" >&2; exit 9; }
+fi
+exec "$real_tasks_axi" "\$@"
+AXI_HOLD
+  chmod +x "$dir/lockcheck-bin/tasks-axi"
+
+  # Sensitivity control: without guard_start, direct tasks-axi start mutates hs-ship to In flight (caught by cmp -s).
+  cp "$dir/home/data/backlog.md" "$dir/sens-backlog.md"
+  tasks-axi start hs-ship --file "$dir/sens-backlog.md" >/dev/null 2>&1 || fail "sensitivity tasks-axi start failed"
+  ! cmp -s "$dir/backlog.before" "$dir/sens-backlog.md" || fail "sensitivity control failed to detect backlog transition"
+
+  # Positive paths: regular meta (home state + caller-relative FM_STATE_OVERRIDE) and meta-less captain/program/task/no-kind rows.
   printf 'kind=ship\n' > "$dir/home/state/hs-ship.meta"
-  wrapper_from_code "$dir" start hs-ship >/dev/null || fail "start ship with state/<id>.meta was refused"
+  PATH="$dir/lockcheck-bin:$PATH" wrapper_from_code "$dir" start hs-ship >/dev/null \
+    || fail "start ship with regular state/<id>.meta failed or dropped locks before transition"
+  mkdir -p "$dir/code/rel-state"
+  printf 'kind=scout\n' > "$dir/code/rel-state/hs-scout.meta"
+  (cd "$dir/code" && FM_HOME="$dir/home" FM_STATE_OVERRIDE="rel-state" "$WRAPPER" start hs-scout >/dev/null) \
+    || fail "start scout with caller-relative FM_STATE_OVERRIDE was refused"
   wrapper_from_code "$dir" add hs-cap "captain call" --kind captain >/dev/null || fail "add captain was refused"
   wrapper_from_code "$dir" start hs-cap >/dev/null || fail "start captain without meta was refused"
   wrapper_from_code "$dir" add hs-prog "program work" --kind program >/dev/null || fail "add program was refused"
   wrapper_from_code "$dir" start hs-prog >/dev/null || fail "start program without meta was refused"
-  pass "fm-tasks-axi.sh refuses add --start and meta-less/symlink ship/scout start while valid starts pass through"
+  wrapper_from_code "$dir" add hs-task "plain task kind" --kind task >/dev/null || fail "add task was refused"
+  wrapper_from_code "$dir" start hs-task >/dev/null || fail "start task without meta was refused"
+  pass "fm-tasks-axi.sh refuses add --start and meta-less/symlink/dir/unreadable/malformed/probe-error starts with byte-identical backlog"
 }
 
 test_wrapper_single_home() {
