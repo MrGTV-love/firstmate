@@ -53,7 +53,9 @@ resolve_anchor_pid_for_session_write() {  # [<explicit-pid>] [<ancestry>]
     anchor=$(_fm_harness_outermost_pid "$ancestry" 2>/dev/null || true)
   fi
   if [ -z "$anchor" ] && [ -n "${PI_TERMINAL_OWNER_PID:-}" ] && fm_session_pid_alive "$PI_TERMINAL_OWNER_PID"; then
-    anchor=$PI_TERMINAL_OWNER_PID
+    case $'\n'"$(fm_posture_ancestor_pids "$ancestry")"$'\n' in
+      *$'\n'"$PI_TERMINAL_OWNER_PID"$'\n'*) anchor=$PI_TERMINAL_OWNER_PID ;;
+    esac
   fi
   if [ -z "$anchor" ] && [ -n "${PPID:-}" ] && fm_session_pid_alive "$PPID"; then
     anchor=$PPID
@@ -200,7 +202,7 @@ case "$cmd" in
           if [ -n "$explicit_pid" ]; then
             rm -f "$sess_dir/pid-$explicit_pid.env"
           else
-            clear_pids="$$"$'\n'"$ancestry"$'\n'"${PI_TERMINAL_OWNER_PID:-}"$'\n'"${PPID:-}"
+            clear_pids=$(fm_posture_ancestor_pids "$ancestry")
             while IFS= read -r cpid; do
               [ -n "$cpid" ] || continue
               case "$cpid" in *[!0-9]*) continue ;; esac

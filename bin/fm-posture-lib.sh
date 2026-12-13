@@ -97,12 +97,8 @@ finally:
     printf -v "$_fmp_out" '%s' "$_fmp_buf"
     return 0
   fi
-  if [ -L "$_fmp_file" ] || [ ! -f "$_fmp_file" ] || [ ! -r "$_fmp_file" ]; then
-    return 2
-  fi
-  _fmp_buf=$(cat "$_fmp_file" 2>/dev/null) || return 2
-  printf -v "$_fmp_out" '%s' "$_fmp_buf"
-  return 0
+  # Fail closed when descriptor-bound O_NOFOLLOW | O_NONBLOCK + fstat is unavailable.
+  return 2
 }
 
 # Returns 0 when a valid mode was read into FM_POSTURE_CONFIG_VALUE, 1 when the
@@ -218,6 +214,24 @@ _fm_posture_harness_pids() {
     [ "$pid" -ge 1 ] || break
   done
   [ "$printed" -eq 1 ]
+}
+
+# Collect verified ancestor PIDs ($$, harness ancestry, and up to 16 ppid hops).
+fm_posture_ancestor_pids() {  # [<harness-ancestry>]
+  local ancestry=${1:-} out="$$" walk_pid="${PPID:-}" hops=0 next_ppid
+  if [ -n "$ancestry" ]; then
+    out="$out"$'\n'"$ancestry"
+  fi
+  while [ -n "$walk_pid" ] && [ "$hops" -lt 16 ]; do
+    case "$walk_pid" in ''|*[!0-9]*|0|1) break ;; esac
+    out="$out"$'\n'"$walk_pid"
+    next_ppid=$(LC_ALL=C ps -o ppid= -p "$walk_pid" 2>/dev/null || true)
+    next_ppid=${next_ppid//[[:space:]]/}
+    [ -n "$next_ppid" ] && [ "$next_ppid" != "$walk_pid" ] || break
+    walk_pid=$next_ppid
+    hops=$((hops + 1))
+  done
+  printf '%s\n' "$out"
 }
 
 _fm_posture_read_env_record() {  # <file>
@@ -345,25 +359,11 @@ _fm_posture_match_session_override() {  # <sessions-dir> [<payload-session-id>]
     fi
   fi
 
-  # 3. Match live PID + UTC lstart across current process, harness ancestry, and up to 16 ancestor hops.
+  # 3. Match live PID + UTC lstart strictly across verified process ancestry (up to 16 hops).
   [ "$has_pid_rec" -eq 1 ] || return 1
 
-  local candidates="$$" walk_pid="${PPID:-}" hops=0 next_ppid
-  if [ -n "$ancestry" ]; then
-    candidates="$candidates"$'\n'"$ancestry"
-  fi
-  while [ -n "$walk_pid" ] && [ "$hops" -lt 16 ]; do
-    case "$walk_pid" in ''|*[!0-9]*|0|1) break ;; esac
-    candidates="$candidates"$'\n'"$walk_pid"
-    next_ppid=$(LC_ALL=C ps -o ppid= -p "$walk_pid" 2>/dev/null || true)
-    next_ppid=${next_ppid//[[:space:]]/}
-    [ -n "$next_ppid" ] && [ "$next_ppid" != "$walk_pid" ] || break
-    walk_pid=$next_ppid
-    hops=$((hops + 1))
-  done
-  if [ -n "${PI_TERMINAL_OWNER_PID:-}" ]; then
-    candidates="$candidates"$'\n'"$PI_TERMINAL_OWNER_PID"
-  fi
+  local candidates
+  candidates=$(fm_posture_ancestor_pids "$ancestry")
 
   local seen=" "
   while IFS= read -r cpid; do

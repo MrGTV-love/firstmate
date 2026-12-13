@@ -98,7 +98,10 @@ function readRegularFileNoFollow(
 ): { status: "ok"; text: string } | { status: "absent" | "invalid" } {
   let fd: number;
   try {
-    fd = openSync(filePath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+    fd = openSync(
+      filePath,
+      fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0),
+    );
   } catch (err: unknown) {
     const code = (err as { code?: string } | undefined)?.code;
     return code === "ENOENT" ? { status: "absent" } : { status: "invalid" };
@@ -306,12 +309,7 @@ function matchSessionOverride(
   }
 
   if (validPidRecords.size === 0) return undefined;
-  const candidatePids = [...ancestorPids];
-  const ownerNum = Number.parseInt(process.env.PI_TERMINAL_OWNER_PID ?? "", 10);
-  if (Number.isInteger(ownerNum) && ownerNum > 1 && !candidatePids.includes(ownerNum)) {
-    candidatePids.push(ownerNum);
-  }
-  for (const pid of candidatePids) {
+  for (const pid of ancestorPids) {
     const matched = validPidRecords.get(pid);
     if (matched) return matched;
   }

@@ -1,20 +1,14 @@
 #!/usr/bin/env bash
-# Behavior specification for bin/fm-posture.sh and bin/fm-posture-lib.sh:
-# selectable home-level posture (supervisor | repair-slot | direct-dev),
-# launch env override (FM_POSTURE), isolated mid-session conversation and
-# PID+lstart overrides, leaked foreign-checkout FM_HOME isolation, and the
-# 3-line authoritative posture header.
+# Behavior specification for bin/fm-posture.sh and bin/fm-posture-lib.sh.
 set -u
-
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-
+# shellcheck source=bin/fm-posture-lib.sh
+. "$ROOT/bin/fm-posture-lib.sh"
 unset FM_ROOT_OVERRIDE FM_STATE_OVERRIDE FM_DATA_OVERRIDE FM_CONFIG_OVERRIDE FM_PROJECTS_OVERRIDE
 unset FM_POSTURE FM_SUPERVISOR FM_NON_SUPERVISOR CLAUDE_BG_SESSION_CREDENTIAL FM_TASK_ID
-
 TMP_ROOT=$(fm_test_tmproot fm-posture)
-POSTURE_CLI="$ROOT/bin/fm-posture.sh"
-POSTURE_LIB="$ROOT/bin/fm-posture-lib.sh"
+POSTURE_CLI="$ROOT/bin/fm-posture.sh"; POSTURE_LIB="$ROOT/bin/fm-posture-lib.sh"
 fm_git_identity fmtest fmtest@example.invalid
 
 make_checkout() {  # <dir> [with_state]
@@ -46,35 +40,23 @@ clean_posture_env() {
 }
 
 test_home_level_policy_lifecycle_and_header() {
-  local home="$TMP_ROOT/home-lifecycle" fresh="$TMP_ROOT/fresh-clone" dev="$TMP_ROOT/dev-co"
-  local out rc
-
-  make_checkout "$home" 1
-  make_checkout "$fresh" 0
-  make_checkout "$dev" 1
-  : > "$dev/.fm-dev-checkout"
-
-  # Default initialized home -> supervisor; fresh clone without state/ -> inert; .fm-dev-checkout -> inert.
+  local home="$TMP_ROOT/home-lifecycle" fresh="$TMP_ROOT/fresh-clone" dev="$TMP_ROOT/dev-co" out rc
+  make_checkout "$home" 1; make_checkout "$fresh" 0; make_checkout "$dev" 1; : > "$dev/.fm-dev-checkout"
   out=$(clean_posture_env "$POSTURE_CLI" get --root "$home")
   expect_code 0 $? "get default initialized home"
   assert_equals "supervisor" "$out" "initialized home without config/home-posture defaults to supervisor"
-
   out=$(clean_posture_env "$POSTURE_CLI" get --root "$fresh")
   expect_code 0 $? "get uninitialized fresh clone"
   assert_equals "inert" "$out" "fresh clone without state/ defaults to inert"
-
   out=$(clean_posture_env "$POSTURE_CLI" get --root "$dev")
   expect_code 0 $? "get .fm-dev-checkout"
   assert_equals "inert" "$out" ".fm-dev-checkout without config/home-posture stays inert"
-
-  # Set repair-slot, direct-dev, supervisor, and back to default.
   clean_posture_env "$POSTURE_CLI" set repair-slot --root "$home" >/dev/null
   expect_code 0 $? "set repair-slot"
   assert_equals "repair-slot" "$(cat "$home/config/home-posture")" "config/home-posture written as repair-slot"
   out=$(clean_posture_env "$POSTURE_CLI" get --root "$home" --json)
   assert_contains "$out" '"posture":"repair-slot"' "json reports repair-slot"
   assert_contains "$out" '"source":"root-config"' "json reports root-config source"
-
   local home_canon expected_repair_hdr expected_dev_hdr
   home_canon=$(cd -P "$home" && pwd -P)
   expected_repair_hdr=$(printf '%s\n%s\n%s' \
@@ -85,51 +67,34 @@ test_home_level_policy_lifecycle_and_header() {
     "FIRSTMATE POSTURE: direct-dev (home=$home_canon, source=root-config)" \
     "Role: Direct engineering session - NO Firstmate fleet supervision. Do NOT acquire fleet locks, drain wakes, arm watchers, or address the user as captain." \
     "Writes: Writing and committing directly in this checkout are permitted. Switch session: bin/fm-posture.sh session <repair-slot|supervisor|clear>.")
-
-  # Exact 3-line header in repair-slot mode.
   out=$(clean_posture_env "$POSTURE_CLI" header --root "$home")
   assert_equals "$expected_repair_hdr" "$out" "repair-slot header matches exact adopted 3-line oracle"
-
   clean_posture_env "$POSTURE_CLI" set direct-dev --root "$home" >/dev/null
   expect_code 0 $? "set direct-dev"
   assert_equals "direct-dev" "$(clean_posture_env "$POSTURE_CLI" get --root "$home")" "get returns direct-dev"
   out=$(clean_posture_env "$POSTURE_CLI" header --root "$home")
   assert_equals "$expected_dev_hdr" "$out" "direct-dev header matches exact adopted 3-line oracle"
-
-  # Invalid mode fails with exit 2 without corrupting config/home-posture.
-  rc=0
-  clean_posture_env "$POSTURE_CLI" set bogus-mode --root "$home" >/dev/null 2>&1 || rc=$?
+  rc=0; clean_posture_env "$POSTURE_CLI" set bogus-mode --root "$home" >/dev/null 2>&1 || rc=$?
   expect_code 2 "$rc" "invalid mode exits 2"
   assert_equals "direct-dev" "$(clean_posture_env "$POSTURE_CLI" get --root "$home")" "invalid set preserves prior config"
-
-  # Symlinked config/home-posture is rejected with exit 2 and preserved untouched on both set <mode> and set default.
-  rm -f "$home/config/home-posture"
-  printf 'repair-slot\n' > "$TMP_ROOT/sym-target-posture"
+  rm -f "$home/config/home-posture"; printf 'repair-slot\n' > "$TMP_ROOT/sym-target-posture"
   ln -s "$TMP_ROOT/sym-target-posture" "$home/config/home-posture"
-  rc=0
-  clean_posture_env "$POSTURE_CLI" set direct-dev --root "$home" >/dev/null 2>&1 || rc=$?
+  rc=0; clean_posture_env "$POSTURE_CLI" set direct-dev --root "$home" >/dev/null 2>&1 || rc=$?
   expect_code 2 "$rc" "set <mode> on symlinked config/home-posture exits 2"
   [ -L "$home/config/home-posture" ] || fail "set <mode> replaced symlinked config/home-posture"
   assert_equals "repair-slot" "$(cat "$TMP_ROOT/sym-target-posture")" "symlink target untouched after set <mode>"
-  rc=0
-  clean_posture_env "$POSTURE_CLI" set default --root "$home" >/dev/null 2>&1 || rc=$?
+  rc=0; clean_posture_env "$POSTURE_CLI" set default --root "$home" >/dev/null 2>&1 || rc=$?
   expect_code 2 "$rc" "set default on symlinked config/home-posture exits 2"
   [ -L "$home/config/home-posture" ] || fail "set default removed symlinked config/home-posture"
   rm -f "$home/config/home-posture"
-
-  # Supervisor and default emit 0 header lines.
   clean_posture_env "$POSTURE_CLI" set supervisor --root "$home" >/dev/null
   out=$(clean_posture_env "$POSTURE_CLI" header --root "$home")
   [ -z "$out" ] || fail "supervisor posture must emit empty header, got: $out"
-
   clean_posture_env "$POSTURE_CLI" set default --root "$home" >/dev/null
   assert_absent "$home/config/home-posture" "set default removes config/home-posture"
   assert_equals "supervisor" "$(clean_posture_env "$POSTURE_CLI" get --root "$home")" "default restores supervisor"
-
-  # AGENTS.md role-selection preamble honors FIRSTMATE POSTURE headers.
   assert_contains "$(cat "$ROOT/AGENTS.md")" "FIRSTMATE POSTURE: repair-slot" "AGENTS.md defines repair-slot role selection"
   assert_contains "$(cat "$ROOT/AGENTS.md")" "FIRSTMATE POSTURE: direct-dev" "AGENTS.md defines direct-dev role selection"
-
   pass "fm-posture: home-level policy get/set/default and 3-line posture header"
 }
 
@@ -863,22 +828,52 @@ JS
   assert_contains "$shell_json" '"posture":"repair-slot"' "O_NOFOLLOW rejects symlinked pid override"
   assert_absent "$repo/state/posture-sessions/pid-$$.env" "symlinked pid override unlinked on read"
 
-  # Live non-ancestor PID with birth mismatch is rejected and automatically unlinked on read:
+  # Live non-ancestor PID: birth mismatch unlinks; valid live birth + inherited PI_TERMINAL_OWNER_PID never hijacks another session:
   sleep 60 &
-  local live_bg_pid=$!
-  printf 'posture=direct-dev\nanchor_pid=%s\npid_identity=Thu Jan 1 00:00:00 1970\n' "$live_bg_pid" \
-    > "$repo/state/posture-sessions/pid-$live_bg_pid.env"
+  local live_bg_pid=$! bg_birth self_birth no_py_bin="$TMP_ROOT/no-py-bin" fifo_repo="$TMP_ROOT/fifo-repo"
+  printf 'posture=direct-dev\nanchor_pid=%s\npid_identity=Thu Jan 1 00:00:00 1970\n' "$live_bg_pid" > "$repo/state/posture-sessions/pid-$live_bg_pid.env"
   parity_check "live-non-ancestor-birth-mismatch"
   assert_contains "$shell_json" '"posture":"repair-slot"' "live non-ancestor birth mismatch rejected"
   assert_absent "$repo/state/posture-sessions/pid-$live_bg_pid.env" "live non-ancestor birth-mismatched pid file unlinked on read"
-  kill "$live_bg_pid" 2>/dev/null || true
-  wait "$live_bg_pid" 2>/dev/null || true
+  bg_birth=$(fm_posture_pid_birth "$live_bg_pid")
+  printf 'posture=direct-dev\nanchor_pid=%s\npid_identity=%s\n' "$live_bg_pid" "$bg_birth" > "$repo/state/posture-sessions/pid-$live_bg_pid.env"
+  parity_check "non-ancestor-owner-pid" "other-conv" "PI_TERMINAL_OWNER_PID=$live_bg_pid"
+  assert_contains "$shell_json" '"posture":"repair-slot"' "inherited non-ancestor PI_TERMINAL_OWNER_PID never applies foreign pid override"
+  clean_posture_env PI_TERMINAL_OWNER_PID="$live_bg_pid" "$POSTURE_CLI" session clear --root "$repo" --session-id "other-conv" >/dev/null
+  [ -f "$repo/state/posture-sessions/pid-$live_bg_pid.env" ] || fail "session clear deleted non-ancestor pid override"
+  rm -f "$repo/state/posture-sessions/pid-$live_bg_pid.env"
+  kill "$live_bg_pid" 2>/dev/null || true; wait "$live_bg_pid" 2>/dev/null || true
+  self_birth=$(fm_posture_pid_birth "$$")
+  printf 'posture=direct-dev\nanchor_pid=%s\npid_identity=%s\n' "$$" "$self_birth" > "$repo/state/posture-sessions/pid-$$.env"
+  parity_check "verified-ancestor-owner-pid" "" "PI_TERMINAL_OWNER_PID=$$"
+  assert_contains "$shell_json" '"posture":"direct-dev"' "verified ancestor PI_TERMINAL_OWNER_PID applies pid override"
+  rm -f "$repo/state/posture-sessions/pid-$$.env"
 
-  # PI_SESSION_ID without PI_TERMINAL_OWNER_PID is untrusted in BOTH shell and TS:
+  # PI_SESSION_ID without PI_TERMINAL_OWNER_PID is untrusted; missing python3 fails closed (no cat TOCTOU); FIFO config fails closed without blocking:
   printf 'posture=direct-dev\nconv_id=unowned\n' > "$repo/state/posture-sessions/conv-unowned.env"
   parity_check "unowned-pi-session-id" "" "PI_SESSION_ID=unowned"
-  assert_contains "$shell_json" '"posture":"repair-slot"' "PI_SESSION_ID without PI_TERMINAL_OWNER_PID ignored across shell and TS"
+  assert_contains "$shell_json" '"posture":"repair-slot"' "PI_SESSION_ID without PI_TERMINAL_OWNER_PID ignored"
   rm -f "$repo/state/posture-sessions/conv-unowned.env"
+  mkdir -p "$no_py_bin"
+  for tool in bash cat cd dirname grep kill mkdir mv ps pwd rm sed tr uname; do
+    [ -x "/bin/$tool" ] && ln -sf "/bin/$tool" "$no_py_bin/$tool"
+    [ -x "/usr/bin/$tool" ] && ln -sf "/usr/bin/$tool" "$no_py_bin/$tool"
+  done
+  out=$(clean_posture_env PATH="$no_py_bin" "$POSTURE_CLI" get --json --root "$repo")
+  assert_contains "$out" '"posture":"inert"' "shell fails closed without python3 O_NOFOLLOW reader"
+  assert_contains "$out" '"source":"invalid-config"' "missing python3 reports invalid-config"
+  make_checkout "$fifo_repo" 1
+  mkfifo "$fifo_repo/config/home-posture"
+  out=$(clean_posture_env "$POSTURE_CLI" get --json --root "$fifo_repo")
+  assert_contains "$out" '"posture":"inert"' "shell rejects FIFO config nonblocking"
+  out=$(clean_posture_env node --experimental-strip-types - "$ROOT" "$fifo_repo" <<'JS'
+import { pathToFileURL } from "node:url";
+const [root, dir] = process.argv.slice(2);
+const mod = await import(pathToFileURL(`${root}/.pi/extensions/lib/fm-operational-input.ts`).href);
+console.log(JSON.stringify(mod.resolveFirstmatePosture(dir, dir)));
+JS
+  )
+  assert_contains "$out" '"posture":"inert"' "TS rejects FIFO config with O_NONBLOCK without hanging"
 
   # Unmarked non-git directory containing AGENTS.md + bin/ + state/ resolves inert in BOTH shell and TS:
   local non_git_dir="$TMP_ROOT/unmarked-non-git"
