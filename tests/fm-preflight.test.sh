@@ -42,8 +42,9 @@ make_preflight_repo() {
     fm-guard-sites.py \
     fm-guard-lint.sh \
     fm-guard-registry-lib.sh fm-guard-refcheck.sh fm-guard-event.sh fm-pr-guards.sh fm-fast-guards.sh fm-prepush-check.sh \
-    fm-test-size-guard.sh fm-size-ratchet.py fm_size_ratchet_baseline.py fm-sweep-config-lint.py fm-defaults-lint.py fm-correct-lint.py
+    fm-test-size-guard.sh fm-size-ratchet.py fm-sweep-config-lint.py fm-defaults-lint.py fm-correct-lint.py
   do [ -e "$ROOT/bin/$f" ] && cp -p "$ROOT/bin/$f" "$dir/bin/$f"; done
+  fm_test_copy_py_modules "$dir/bin"
   cat > "$dir/bin/sample-guard.sh" <<'SH'
 #!/usr/bin/env bash
 sample_check() {
@@ -91,6 +92,7 @@ SH
   printf '{"schema_version":1,"defaults":[]}\n' > "$dir/docs/defaults/registry.json"
   printf '# Fixture\n' > "$dir/README.md"
   printf '# Agents\n' > "$dir/AGENTS.md"
+  printf '__pycache__/\n' > "$dir/.gitignore"
   gitc "$dir" init -q -b main
   gitc "$dir" add -A
   python3 "$dir/bin/fm-size-ratchet.py" refresh-baseline --root "$dir" >/dev/null 2>&1 || true
@@ -660,7 +662,7 @@ PY
 test_closure_hash_receipts_and_verify_head() {
   local repo="$TMP_ROOT/r3/repo" rec_out="$TMP_ROOT/r3/rec-outside" out rc
   make_preflight_repo "$repo"
-  printf '.ignored-records/\n' > "$repo/.gitignore"
+  printf '.ignored-records/\n' >> "$repo/.gitignore"
   mkdir -p "$repo/docs/supervision-protocols"
   printf 'protocol v1\n' > "$repo/docs/supervision-protocols/omp.md"
   printf '# Scripts\n' > "$repo/docs/scripts.md"
