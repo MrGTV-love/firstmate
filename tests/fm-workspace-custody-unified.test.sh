@@ -590,6 +590,7 @@ PY
     # shellcheck disable=SC1090
     source "$mp_funcs"
     export CUSTODY_PY="$stub_bin/fm_workspace_custody.py"
+    # shellcheck disable=SC2034
     FM_MP_NESTED=("$real_inj/a/b" "$real_inj/a__b")
     preserve_all "$real_inj" "$inj_dest"
   ) || fail "preserve_all failed on sibling a/b and a__b nested copies"
@@ -598,8 +599,9 @@ PY
   [ "$(cat "$inj_dest/nested-a_u_ub/.claude/bug-evidence/proof.txt")" = "payload-dunder" ] \
     || fail "a__b preserved payload missing or overwritten"
   grep -q "  .claude/bug-evidence/proof.txt$" "$inj_dest/nested-a_sb/SHA256SUMS" \
-    && grep -q "  .claude/bug-evidence/proof.txt$" "$inj_dest/nested-a_u_ub/SHA256SUMS" \
-    || fail "independent SHA256SUMS manifests missing for nested-a_sb and nested-a_u_ub"
+    || fail "SHA256SUMS manifest missing for nested-a_sb"
+  grep -q "  .claude/bug-evidence/proof.txt$" "$inj_dest/nested-a_u_ub/SHA256SUMS" \
+    || fail "SHA256SUMS manifest missing for nested-a_u_ub"
 
   kill "$live_pid" 2>/dev/null || true
   wait "$live_pid" 2>/dev/null || true
