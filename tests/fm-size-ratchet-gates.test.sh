@@ -176,12 +176,18 @@ PY
     'd["files"]["bin/extra.sh"] = 100' \
     'd["files"].clear()' \
     'd["schema"] = "wrong"' \
-    'd["policy"]["cap_prod"] = 900'; do
+    'del d["schema"]' \
+    'd["policy"]["cap_prod"] = 900' \
+    'RAW:{corrupt'; do
     gitg "$boot" checkout -q -f -B bad_boot add_ratchet
     python3 - "$boot/docs/guards/size-ratchet.baseline.json" "$bad_boot" <<'PY'
 import json, sys
 from pathlib import Path
-p = Path(sys.argv[1]); d = json.loads(p.read_text()); exec(sys.argv[2]); p.write_text(json.dumps(d) + "\n")
+p = Path(sys.argv[1]); op = sys.argv[2]
+if op.startswith("RAW:"):
+    p.write_text(op[4:])
+else:
+    d = json.loads(p.read_text()); exec(op); p.write_text(json.dumps(d) + "\n")
 PY
     gitg "$boot" add . && gitg "$boot" commit -q -m "bad boot"
     run_both_gates "$boot" main 1 "C06 invalid bootstrap ($bad_boot)"

@@ -44,7 +44,15 @@ EXCLUDED_PATTERNS = (
     "*_generated.*",
 )
 GEN_HEADER_RE = re.compile(
-    r"^(?:@generated\b|(?:code|file|this file is)\s+(?:auto-?)?generated\b|auto-?generated\b|generated\s+by\b|do not edit\b.*\bgenerated\b)",
+    r"^(?:do not edit\b[.,:;!\-\s]+)?(?:"
+    r"@generated\b"
+    r"|(?:code|file)\s+(?:(?:is|was|has been)\s+)?(?:automatically\s+|auto-?)?generated\b"
+    r"|this\s+(?:file|code|module|script)\s+(?:is|was|has been)\s+(?:automatically\s+|auto-?)?generated\b"
+    r"|this\s+is\s+(?:an?\s+)?(?:automatically\s+|auto-?)?generated\b"
+    r"|(?:automatically\s+|auto-?)generated\b"
+    r"|generated\s+(?:by|from)\b"
+    r"|do not edit\b.*\bgenerated\b"
+    r")",
     re.IGNORECASE,
 )
 
