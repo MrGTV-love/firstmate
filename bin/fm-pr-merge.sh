@@ -2396,16 +2396,18 @@ github_snapshot_stacked_children() {
   base_ref=${FM_PR_GITHUB_BASE:-main}
   [ "$FM_PR_GITHUB_HEAD_REF" != "$base_ref" ] || return 0
   if ! json=$(gh pr list --repo "$PR_OWNER/$PR_REPO" --state open --base "$FM_PR_GITHUB_HEAD_REF" \
-    --json url,headRefName 2>/dev/null) || [ -z "$json" ]; then
+    --limit 100 --json url,headRefName 2>/dev/null) || [ -z "$json" ]; then
     FM_PR_GITHUB_STACKED_SNAPSHOT_OK=false
     return 0
   fi
   if ! rows=$(printf '%s' "$json" | jq -r '
-    if type == "array" then
-      .[] | select(type == "object" and (.url // "") != "")
-          | ((.url // "") + "\t" + (.headRefName // ""))
+    if (type == "array" and (length < 100) and all(.[];
+          type == "object"
+          and ((.url | type) == "string") and ((.url | length) > 0)
+          and ((.headRefName | type) == "string") and ((.headRefName | length) > 0))) then
+      .[] | (.url + "\t" + .headRefName)
     else
-      error("not an array")
+      error("invalid or truncated")
     end' 2>/dev/null); then
     FM_PR_GITHUB_STACKED_SNAPSHOT_OK=false
     return 0
@@ -3131,6 +3133,9 @@ case "$PROVIDER" in
           outcome_landed=true
           printf 'actionable: the merge command for %s failed, but the pull request reads back as state=%s, merged=%s, isInMergeQueue=%s\n' \
             "$URL" "$FM_PR_GITHUB_STATE" "$FM_PR_GITHUB_MERGED" "$FM_PR_GITHUB_QUEUED" >&2
+          if [ "$FM_PR_GITHUB_MERGED" = true ]; then
+            github_notify_stacked_children
+          fi
           if [ "$TASKLESS" = true ] && [ "$FM_PR_GITHUB_MERGED" = true ]; then
             FM_PR_MERGE_AUTHORITY=external
             report_merge_outcome
