@@ -1914,7 +1914,8 @@ def _extract_session_served_models_and_prompts(jsonl_bytes):
 
     for entry in entries:
         etype = entry.get("type")
-        msg = entry.get("message") if isinstance(entry.get("message"), dict) else {}
+        msg = entry.get("data" if etype == "user/message" else "message")
+        msg = msg if isinstance(msg, dict) else {}
         if etype == "user" or msg.get("role") == "user":
             content = msg.get("content")
             if isinstance(content, str):
@@ -1944,8 +1945,6 @@ def _extract_session_served_models_and_prompts(jsonl_bytes):
                 has_missing_model = True
             elif nm:
                 served.add(nm)
-            if isinstance(entry.get("prompt"), str):
-                prompts.append(entry["prompt"])
         elif etype == "assistant/message":
             saw_model_field = True
             src = ((entry.get("data") or {}).get("message") or {}).get("source") or {}
@@ -1957,8 +1956,9 @@ def _extract_session_served_models_and_prompts(jsonl_bytes):
                 has_missing_model = True
             elif nm:
                 served.add(nm)
-        if isinstance(entry.get("prompt"), str):
-            prompts.append(entry["prompt"])
+        sent = entry.get("content" if etype == "USER_INPUT" else "prompt")
+        if isinstance(sent, str):
+            prompts.append(sent)
 
     if not saw_model_field or has_missing_model or not served:
         return None, None, "session-record.jsonl lacks authenticated non-<synthetic> served model entries"
@@ -3477,6 +3477,10 @@ def _copy_if_regular(src, dest, mode=0o444):
     return raw, hashlib.sha256(raw).hexdigest()
 
 
+def _stage_closure_round(staging, check_bytes, round1_inputs, rr=None):
+    return (rr or load_runner_module()).review_staging.stage_closure_round(staging, check_bytes, round1_inputs)
+
+
 def run_pre_code_check(args):
     """Sole supervisor producer of authenticated pre-code-check.md and state/<id>.pre-code-seal.json."""
     _load_extended_stdlib()
@@ -3560,6 +3564,10 @@ def run_pre_code_check(args):
             return {"ok": False, "reason": "--round 2 requires existing Round 1/2 pre-code-check.md"}
         raw_ep, _ = read_regular_file(existing_pre)
         existing_pre_text = raw_ep.decode("utf-8")
+        round1_seal = load_runner_module().review_staging.round1_seal(
+            state_dir / f"{task_id}.pre-code-seal.json", raw_ep, lambda path: strict_json_loads(read_regular_file(path)[0].decode("utf-8")))
+        if round1_seal is None:
+            return {"ok": False, "reason": "--round 2 needs the pre-code-check.md its Round 1 seal recorded; restore that file, run Round 1 again if a Round 2 was cut off while writing it, or take an unresolved finding to the owner"}
 
     staging = state_dir / f"{task_id}.pre-code-staging-{os.getpid()}"
     if os.path.lexists(str(staging)):
@@ -3575,6 +3583,8 @@ def run_pre_code_check(args):
         if eval_bytes is not None:
             _copy_if_regular(record_dir / "eval-plan.json", staging / "eval-plan.json")
             _copy_if_regular(record_dir / "eval-plan.sha256", staging / "eval-plan.sha256")
+        round1_inputs = rr.review_staging.plan_texts(staging)
+        closure_lines = _stage_closure_round(staging, raw_ep, round1_seal.get("round1_inputs"), rr) if round_num == 2 else []
         for sf in staging.iterdir():
             shutil.copy2(sf, scratch / sf.name)
             os.chmod(scratch / sf.name, 0o444)
@@ -3592,6 +3602,7 @@ def run_pre_code_check(args):
             "4. a refusal that often stops good work, or whose remedy would not work as written;",
             "5. a number in the design that stops, caps or delays work and is not in limits.",
             "One that can really happen is blocking. An existing step needs its rehearsal, not a list of its failures.",
+            *closure_lines,
             "Write pre-code-check.md in this directory with leading headers:",
             f"Model: {rev_entry['model']}",
             f"Round: {round_num}/2",
@@ -3672,6 +3683,8 @@ def run_pre_code_check(args):
             "session_receipt_sha256": hashlib.sha256(sess_bytes).hexdigest(),
             **eval_fields,
         }
+        if round_num == 1 and seal_doc["pre_code_verdict"] == "FAIL":
+            seal_doc["round1_inputs"] = round1_inputs
         seal_dest = state_dir / f"{task_id}.pre-code-seal.json"
         _atomic_write_readonly(seal_dest, (json.dumps(seal_doc, indent=2, sort_keys=True) + "\n").encode("utf-8"), mode=0o444)
         return {"ok": True, "seal_path": str(seal_dest), "session_receipt_path": str(sess_dest), "round": round_num, "verdict": seal_doc["pre_code_verdict"]}

@@ -34,6 +34,7 @@ fm-pr-poll-template-update.test.sh
 fm-pr-ready-reconcile.test.sh
 fm-pr-reviewers.test.sh
 fm-pr-state.test.sh
+fm-pre-code-closure.test.sh
 fm-process-plan.test.sh
 fm-review-diff.test.sh
 fm-review-record-captain-word.test.sh
