@@ -5730,6 +5730,15 @@ def flagged_bin_sources():
     return [entry[2:] for entry in raw.split('\0') if len(entry) > 2 and entry[1] == ' ' and entry[0] != 'H']
 
 
+def tracked_bin_symlinks():
+    """Tracked symlinks under bin, whose target edits git diff may not show."""
+    raw = subprocess.run(
+        ['git', '-C', str(ROOT), 'ls-files', '-s', '-z', '--', 'bin'],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    return [entry.split('\t', 1)[1] for entry in raw.split('\0') if entry.startswith('120000 ') and '\t' in entry]
+
+
 def changed_bin_sources(base):
     """Legacy bin source paths that differ from base or are untracked.
 
@@ -5737,8 +5746,8 @@ def changed_bin_sources(base):
     them can only repeat a comparison that already holds. This keeps the guard
     proportional to the edit while preserving the full baseline comparison for
     every changed, added, renamed, and untracked source, including ignored
-    untracked files and tracked paths hidden by index flags that the previous
-    full-tree scan inspected.
+    untracked files, tracked paths hidden by index flags, and tracked symlinks
+    whose targets the previous full-tree scan followed.
     """
     diff = subprocess.run(
         ['git', '-C', str(ROOT), 'diff', '--name-only', '--no-renames', '-z', base, '--', 'bin'],
@@ -5749,8 +5758,9 @@ def changed_bin_sources(base):
         capture_output=True, text=True, check=True,
     ).stdout
     flagged = flagged_bin_sources()
+    links = tracked_bin_symlinks()
     return sorted({
-        path for path in (*diff.split('\0'), *untracked.split('\0'), *flagged)
+        path for path in (*diff.split('\0'), *untracked.split('\0'), *flagged, *links)
         if path and Path(path).suffix in ('.sh', '.py', '.js', '.ts', '.pl')
     })
 

@@ -1183,7 +1183,12 @@ for flag, value in (('--assume-unchanged', '21'), ('--skip-worktree', '22')):
     subprocess.run(['git','-C',str(scan),'update-index',flag,'bin/changed.sh'], check=True)
     assert f'new time limit {value}' in cli('check-literals','--base','HEAD',expected=1,tool=edge,cwd=scan).stdout, flag
     subprocess.run(['git','-C',str(scan),'update-index','--no-'+flag[2:],'bin/changed.sh'], check=True)
-    changed.write_text('#!/bin/bash\nCHANGED_TIMEOUT=20\n')
+changed.write_text('#!/bin/bash\nCHANGED_TIMEOUT=20\n')
+link = scan / 'bin/link.sh'; target = tmp / 'link-target.sh'; target.write_text('#!/bin/bash\nOLD=1\n'); link.symlink_to(target)
+subprocess.run(['git','-C',str(scan),'add','bin/link.sh'], check=True)
+subprocess.run(['git','-C',str(scan),'-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','link'], check=True)
+target.write_text('#!/bin/bash\nLINK_TIMEOUT=24\n')
+assert 'new time limit 24' in cli('check-literals','--base','HEAD',expected=1,tool=edge,cwd=scan).stdout
 print('ok - sample-count limits, retention, progress, leader exit, progress stops, pipeline imports and literal guard')
 
 # Per-key slot gate: at most FM_TEST_KEY_SLOTS concurrent copies of one test.* key, a clear
