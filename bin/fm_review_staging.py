@@ -75,32 +75,55 @@ def plan_texts(staging):
     return {name: (staging / name).read_bytes().decode("utf-8", "surrogateescape") for name in PLAN_FILES if (staging / name).is_file()}
 
 
-def round1_seal(seal_path, check_bytes, load):
-    """Return the Round 1 seal that recorded check_bytes, {} when there is no seal, or None when it does not match; load reads a regular JSON file."""
+def prior_seal(seal_path, check_bytes, load):
+    """Return the seal of the last round run if it recorded check_bytes, {} when there is no seal, or None when it does not match; load reads a regular JSON file."""
     if not os.path.lexists(str(seal_path)):
         return {}
     try:
         seal = load(seal_path)
     except (OSError, ValueError):
         return None
-    recorded = isinstance(seal, dict) and seal.get("round") == 1 and seal.get("pre_code_check_sha256")
+    recorded = isinstance(seal, dict) and seal.get("pre_code_check_sha256")
     return seal if recorded == hashlib.sha256(check_bytes).hexdigest() else None
 
 
-def stage_closure_round(staging, check_bytes, round1_inputs):
-    """Stage the Round 1 review and return the Round 2 prompt lines, which narrow the review only when the changed plan lines are staged too."""
+def next_round_refusal(round_num, seal, parsed, plan_sha, eval_sha, record_dir):
+    """Why pre-code Round round_num (2 or later) may not run, or None. Rounds are not capped (owner rulings 2026-12-06: no cap on work
+    still making progress, no owner ask for a review-round cap); Round N runs on the record and seal of Round N-1 once case-plan.json,
+    design.md or eval-plan.json differs from the Plan, Design and Eval-Plan digests Round N-1 recorded. One rule for every seal: a
+    contract.md change alone is not counted, because no record or older seal holds the contract's digest; the author notes it in
+    design.md. seal is prior_seal's answer ({} when the state folder holds none); parsed is parse_pre_code_headers(..., return_meta=True)."""
+    why, _, _, prior = parsed
+    if seal is None:
+        return (f"--round {round_num} needs the pre-code-check.md its Round {round_num - 1} seal recorded; "
+                "restore that file, or run Round 1 again if a round was cut off while writing it")
+    if not prior.get("digests"):
+        return "pre-code-check.md does not read as rounds: " + "; ".join(why)
+    if prior["round"] != round_num - 1:
+        return f"pre-code-check.md ends at Round {prior['round']}, so the next round is --round {prior['round'] + 1}"
+    design = record_dir / "design.md"
+    if prior["digests"] == (plan_sha, hashlib.sha256(design.read_bytes()).hexdigest() if design.is_file() else "", eval_sha or ""):
+        return (f"no reviewer was started: case-plan.json, design.md and eval-plan.json are unchanged since Round {round_num - 1}. "
+                "Answer its findings in case-plan.json or design.md (or say in design.md why a finding does not hold, or what a contract.md "
+                f"change answers), then run --round {round_num} again")
+    return None
+
+
+def stage_closure_round(staging, check_bytes, prior_inputs, prev=1):
+    """Stage the earlier reviews and return the prompt lines of the round after Round prev, which narrow the review only when the plan lines
+    changed since Round prev are staged too (Round prev's FAIL seal keeps its inputs)."""
     (staging / "prior-findings.md").write_bytes(check_bytes)
-    prior = "prior-findings.md holds the Round 1 review. Mark each Round 1 blocking finding MET or NOT MET."
-    if not isinstance(round1_inputs, dict):
-        return [f"{prior} The plan lines changed since Round 1 are unavailable, so review the whole plan."]
+    prior = f"prior-findings.md holds every earlier round's review. Mark each Round {prev} blocking finding MET or NOT MET."
+    if not isinstance(prior_inputs, dict):
+        return [f"{prior} The plan lines changed since Round {prev} are unavailable, so review the whole plan."]
     diff, now = [], plan_texts(staging)
     for name in PLAN_FILES:
-        before, after = (texts.get(name, "").splitlines(True) for texts in (round1_inputs, now))
-        for line in difflib.unified_diff(before, after, f"round1/{name}", f"round2/{name}"):
+        before, after = (texts.get(name, "").splitlines(True) for texts in (prior_inputs, now))
+        for line in difflib.unified_diff(before, after, f"round{prev}/{name}", f"round{prev + 1}/{name}"):
             diff.append(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n")
     (staging / "plan-changes.diff").write_bytes(("".join(diff) or "no lines changed\n").encode("utf-8", "surrogateescape"))
     return [
-        f"This is the closure round. {prior} plan-changes.diff holds every plan line changed since Round 1.",
+        f"This is the closure round. {prior} plan-changes.diff holds every plan line changed since Round {prev}.",
         "Use Verdict: FAIL only when one is NOT MET or a changed line adds a blocking gap. Put anything else under Notes with Verdict: PASS WITH NOTES.",
         "The numbered questions above are about the changed lines only in this round.",
     ]

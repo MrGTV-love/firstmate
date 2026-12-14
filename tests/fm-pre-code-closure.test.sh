@@ -77,13 +77,13 @@ SH
     [ "$RC" -eq 0 ] || fail "Round 1 must run: $OUT"
     cp "$rec/pre-code-check.md" "$cdir/round1.md"
   }
-  cl_refused() {  # <what>: Round 2 must refuse and start no reviewer
+  cl_refused() {  # <what> [<refusal text>]: Round 2 must refuse and start no reviewer
     local before
     before=$(grep -c . "$cdir/calls")
     cl_round 2 PASS
     [ "$(grep -c . "$cdir/calls")" -eq "$before" ] || fail "no reviewer may start for $1"
     [ "$RC" -ne 0 ] || fail "Round 2 must refuse $1, got: $OUT"
-    assert_contains "$OUT" "Round 1 seal" "the refusal of $1 must name the Round 1 seal"
+    assert_contains "$OUT" "${2:-Round 1 seal}" "the refusal of $1 must say why"
   }
   cl_full() {  # <label>: Round 2 gets the findings but is not narrowed, because it cannot see what changed
     [ "$RC" -eq 0 ] || fail "Round 2 must run without a Round 1 copy ($1): $OUT"
@@ -125,9 +125,9 @@ SH
   cl_diff '-line two'
   cl_diff '+line two, now safe'
   ! grep -q '^[-+]line one' "$cdir/seen/plan-changes.diff" || fail "an unedited line must not show as changed"
-  "$JQ_BIN" -e '.round1_inputs["design.md"] == "# D\nline one\nline two\n"' "$cdir/seal.ok" >/dev/null || fail "a Round 1 FAIL seal must keep the reviewed text"
-  "$JQ_BIN" -e 'has("round1_inputs") | not' "$seal" >/dev/null || fail "a PASS WITH NOTES seal must not keep the reviewed text"
-  cl_refused "a Round 2 that already ran"
+  "$JQ_BIN" -e '.round_inputs["design.md"] == "# D\nline one\nline two\n"' "$cdir/seal.ok" >/dev/null || fail "a Round 1 FAIL seal must keep the reviewed text"
+  "$JQ_BIN" -e 'has("round_inputs") | not' "$seal" >/dev/null || fail "a PASS WITH NOTES seal must not keep the reviewed text"
+  cl_refused "a Round 2 that already ran" "ends at Round 2, so the next round is --round 3"
 
   # Refusals: each starts no reviewer, and the original record then lets Round 2 run.
   cl_fresh
@@ -144,14 +144,18 @@ SH
   rm -f "$seal"; cp "$cdir/seal.ok" "$seal"; chmod 000 "$seal"; cl_refused "an unreadable seal"
   rm -f "$seal"; cp "$cdir/seal.ok" "$seal"
   cl_round 2 PASS
+  [ "$RC" -ne 0 ] && assert_contains "$OUT" "unchanged since Round 1" "an unchanged plan must start no Round 2 reviewer"
+  printf '# D\nline one\nline two, answered\n' > "$rec/design.md"
+  cl_round 2 PASS
   [ "$RC" -eq 0 ] || fail "the restored Round 1 record must let Round 2 run: $OUT"
-  "$JQ_BIN" -e 'has("round1_inputs") | not' "$seal" >/dev/null || fail "a PASS seal must not keep the reviewed text"
+  "$JQ_BIN" -e 'has("round_inputs") | not' "$seal" >/dev/null || fail "a PASS seal must not keep the reviewed text"
 
   # A Round 2 stopped between its two writes leaves a record the seal does not match; a new Round 1 clears it.
   cl_fresh
   printf '\nRound: 2/2\nVerdict: PASS\n' >> "$rec/pre-code-check.md"
   cl_refused "a half-written Round 2"
   for part in '1 FAIL' '2 PASS'; do
+    [ "${part% *}" = 1 ] || printf '# D\nline one\nline two, answered\n' > "$rec/design.md"  # a round runs only on a changed plan
     cl_round "${part% *}" "${part#* }"
     [ "$RC" -eq 0 ] || fail "a new Round 1 must clear a half-written Round 2 (round ${part% *}): $OUT"
   done
@@ -159,11 +163,13 @@ SH
   # No Round 1 copy of the files: an older seal, a state folder that holds no seal, then an
   # accepted Round 1 whose plan was replaced afterwards.
   cl_fresh
-  "$JQ_BIN" 'del(.round1_inputs)' "$seal" > "$cdir/seal.old"
+  "$JQ_BIN" 'del(.round_inputs)' "$seal" > "$cdir/seal.old"
   rm -f "$seal"; cp "$cdir/seal.old" "$seal"
+  printf '# D\nline one\nline two, answered\n' > "$rec/design.md"  # a round runs only on a changed plan
   cl_round 2 PASS; cl_full "older seal"
   cl_fresh
   mkdir -p "$cdir/staged/state"
+  printf '# D\nline one\nline two, answered\n' > "$rec/design.md"
   cl_round 2 PASS "$cdir/staged/state"; cl_full "no seal"
   # A caller that gives each round a new state folder and carries the Round 1 seal into it gets the closure round.
   cl_fresh
@@ -181,9 +187,10 @@ SH
 
   # Diff file sets: added, removed, several files with no final newline, and nothing changed.
   cl_fresh; rm -f "$rec/contract.md" "$rec/pre-code-check.md" "$seal"; cl_round 1 FAIL
-  printf -- '- C1: added\n' > "$rec/contract.md"; cl_round 2 PASS
+  # A contract change is noted in design.md (a contract change alone does not count as progress; see below).
+  printf -- '- C1: added\n' > "$rec/contract.md"; printf 'C1 added.\n' >> "$rec/design.md"; cl_round 2 PASS
   cl_diff '+- C1: added'
-  cl_fresh; rm -f "$rec/contract.md"; cl_round 2 PASS
+  cl_fresh; rm -f "$rec/contract.md"; printf 'C1 removed.\n' >> "$rec/design.md"; cl_round 2 PASS
   cl_diff '-- C1: first'
   cl_fresh
   printf '# D\nline one\nno final newline' > "$rec/design.md"
@@ -194,8 +201,15 @@ SH
   cl_diff '\ No newline at end of file'
   cl_diff '+- C1: second'
   cl_diff "+$(cat "$rec/case-plan.json")"
-  cl_fresh; cl_round 2 PASS
-  cl_diff 'no lines changed'
+  # Nothing changed: no reviewer starts. A contract.md change alone is not counted, with or without kept texts (no record or older
+  # seal holds the contract's digest); the refusal says to note it in design.md, which then lets the round run and shows both lines.
+  cl_fresh; cl_refused "an unchanged plan" "unchanged since Round 1"
+  printf -- '- C1: first, answered\n' > "$rec/contract.md"; cl_refused "a contract.md change alone" "what a contract.md change answers"
+  "$JQ_BIN" 'del(.round_inputs)' "$seal" > "$cdir/seal.notexts"; rm -f "$seal"; cp "$cdir/seal.notexts" "$seal"
+  cl_refused "a contract.md change alone on a seal that kept no texts" "what a contract.md change answers"
+  printf '# D\nline one\nline two\nC1 is answered in contract.md.\n' > "$rec/design.md"; cl_round 2 PASS
+  [ "$RC" -eq 0 ] || fail "a design note on a contract change must let Round 2 run: $OUT"
+  cl_full "seal without texts after a noted contract change"
   # A byte that is not UTF-8 must not stop either round, and the diff must carry it unchanged.
   cl_fresh; rm -f "$rec/pre-code-check.md" "$seal"; printf '# D\ncaf\351 one\n' > "$rec/design.md"; cl_round 1 FAIL
   [ "$RC" -eq 0 ] || fail "Round 1 must run on a plan file that is not UTF-8: $OUT"
@@ -286,8 +300,10 @@ SH
     rm -f "$home/state/t-read.pre-code-seal.json" "$rec/pre-code-check.md"
     tr_round "$model" 1 FAIL
     rm -f "$cdir/seal.r1"; cp "$home/state/t-read.pre-code-seal.json" "$cdir/seal.r1"; cp "$rec/pre-code-check.md" "$cdir/check.r1"
+    printf 'Answer for %s: the Round 1 finding is answered.\n' "$model" >> "$rec/design.md"  # a round runs only on a changed plan
     : > "$cdir/recorded"; tr_round "$model" 2 PASS; rm "$cdir/recorded"
     [ "$RC" -ne 0 ] || fail "a $model Round 2 without the prompt that was sent must be refused, got: $OUT"
+    assert_contains "$OUT" "missing prompt-digest binding" "the $model Round 2 refusal must name the missing prompt"
     cmp -s "$home/state/t-read.pre-code-seal.json" "$cdir/seal.r1" || fail "a refused $model Round 2 must leave the Round 1 seal as it was"
     cmp -s "$rec/pre-code-check.md" "$cdir/check.r1" || fail "a refused $model Round 2 must leave the Round 1 record as it was"
     tr_round "$model" 2 PASS

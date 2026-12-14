@@ -594,16 +594,17 @@ JSON
   [ -f "$home/state/t-r5.pre-code-seal.json" ] || fail "seal missing"
   [ -f "$home/state/t-r5.pre-code-session-r1.jsonl" ] || fail "session receipt missing"
 
-  # 4. Append-only 2-round pre-code-check: Round 1/2 FAIL -> Round 2/2 PASS
+  # 4. Append-only rounds: Round 1 FAIL -> (design answers it) -> Round 2 PASS
   rm -f "$home/state/t-r5.pre-code-seal.json" "$home/state/t-r5.pre-code-session-r"* "$rec/pre-code-check.md"
   printf 'FAIL\n' > "$claude_cfg/mode"
   out=$(CLAUDE_CONFIG_DIR="$claude_cfg" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" PATH="$claude_bin:$PATH" \
     python3 "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r5 --author-models claude-opus-5-5 --round 1 --json) \
     || fail "round 1 failed unexpectedly: $out"
-  grep -qx 'Round: 1/2' "$rec/pre-code-check.md" || fail "round 1 must ask the reviewer for its Round: 1/2 header"
+  grep -qx 'Round: 1' "$rec/pre-code-check.md" || fail "round 1 must ask the reviewer for its Round: 1 header"
   local round1="$cdir/round1.md"
   cp "$rec/pre-code-check.md" "$round1"
   printf 'PASS\n' > "$claude_cfg/mode"
+  printf 'Answer: round 1 finding answered here.\n' >> "$rec/design.md"
   out=$(CLAUDE_CONFIG_DIR="$claude_cfg" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" PATH="$claude_bin:$PATH" \
     python3 "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r5 --author-models claude-opus-5-5 --round 2 --json) \
     || fail "round 2 failed unexpectedly: $out"
@@ -614,7 +615,7 @@ first = open(sys.argv[1]).read().rstrip()
 final = open(sys.argv[2]).read()
 assert final.startswith(first), "round 1 changed"
 rest = final[len(first):].lstrip()
-assert rest.startswith("Model: ") and "\nRound: 2/2\n" in rest.split("\n\n", 1)[0] + "\n", rest[:200]
+assert rest.startswith("Model: ") and "\nRound: 2\n" in rest.split("\n\n", 1)[0] + "\n", rest[:200]
 PY
 
   # Implement bin/guard.py AFTER sealed_epoch
@@ -650,7 +651,7 @@ JSON
   out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
     python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --scope strict --config-file "$cfg" --require-seal 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "missing seal under --require-seal must refuse"
-  pass "R5 run-pre-code-check clean/ignored custody, removed seal, 2-round headers, and sealed timing verification hold"
+  pass "R5 run-pre-code-check clean/ignored custody, removed seal, appended round headers, and sealed timing verification hold"
 }
 
 test_R5b_single_round_reviews_with_and_without_a_round_header() {
@@ -680,7 +681,7 @@ test_R5b_single_round_reviews_with_and_without_a_round_header() {
     out=$(CLAUDE_CONFIG_DIR="$claude_cfg" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" PATH="$claude_bin:$PATH" \
       python3 "$GATE" run-pre-code-check --record-dir "$rec" --repo-dir "$repo" --base "$base" --task-id t-r5b --author-models claude-opus-5-5 --json) \
       || fail "single $mode round failed: $out"
-    grep -qx 'Round: 1/2' "$rec/pre-code-check.md" || fail "a single $mode round must carry Round: 1/2"
+    grep -qx 'Round: 1' "$rec/pre-code-check.md" || fail "a single $mode round must carry Round: 1"
     sealed_ep=$("$JQ_BIN" -r '.sealed_epoch' "$home/state/t-r5b.pre-code-seal.json")
     printf 'def check(x):\n    return bool(x)\n' > "$repo/bin/guard.py"
     rgit "$repo" add bin/guard.py
@@ -696,7 +697,7 @@ test_R5b_single_round_reviews_with_and_without_a_round_header() {
       > "$rec/readiness.json"
     out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
       python3 "$GATE" check --auto --json --record-dir "$rec" --repo-dir "$repo" --base "$base" --head "$head" --scope strict --config-file "$cfg" --require-seal) \
-      || fail "a sealed single $mode round carrying Round: 1/2 must pass check: $out"
+      || fail "a sealed single $mode round carrying Round: 1 must pass check: $out"
   done
   # A single-round review written before this change has no Round header and still parses.
   python3 - "$GATE" "$rec" <<'PY' || fail "a single round without a Round header must still parse"
@@ -709,8 +710,12 @@ legacy = rec / "legacy-pre-code-check.md"
 legacy.write_text(f"Model: openai-codex/gpt-6.1-terra\nVerdict: PASS\nPlan-SHA256: {psha}\nDesign-SHA256: {dsha}\n\nok\n")
 reasons, models, *_ = g.parse_pre_code_headers(legacy, psha, rec / "design.md")
 assert not reasons and models, reasons
+# A round written while review stopped at two rounds says Round: 1/2 and still parses.
+legacy.write_text(f"Model: openai-codex/gpt-6.1-terra\nRound: 1/2\nVerdict: PASS\nPlan-SHA256: {psha}\nDesign-SHA256: {dsha}\n\nok\n")
+reasons, models, *_ = g.parse_pre_code_headers(legacy, psha, rec / "design.md")
+assert not reasons and models, reasons
 PY
-  pass "R5b a single PASS or PASS WITH NOTES round carries Round: 1/2 and passes the sealed check; a headerless single round still parses"
+  pass "R5b a single PASS or PASS WITH NOTES round carries Round: 1 and passes the sealed check; a headerless or Round: 1/2 single round still parses"
 }
 
 test_R7_hook_surface_and_R8_prepush() {
