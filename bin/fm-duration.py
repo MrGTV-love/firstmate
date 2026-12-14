@@ -5727,14 +5727,15 @@ def changed_bin_sources(base):
     Unchanged files have an identical original/current literal set, so scanning
     them can only repeat a comparison that already holds. This keeps the guard
     proportional to the edit while preserving the full baseline comparison for
-    every changed, added, renamed, and untracked source.
+    every changed, added, renamed, and untracked source, including ignored
+    untracked files that the previous full-tree scan inspected.
     """
     diff = subprocess.run(
         ['git', '-C', str(ROOT), 'diff', '--name-only', '--no-renames', '-z', base, '--', 'bin'],
         capture_output=True, text=True, check=True,
     ).stdout
     untracked = subprocess.run(
-        ['git', '-C', str(ROOT), 'ls-files', '--others', '--exclude-standard', '-z', '--', 'bin'],
+        ['git', '-C', str(ROOT), 'ls-files', '--others', '-z', '--', 'bin'],
         capture_output=True, text=True, check=True,
     ).stdout
     return sorted({

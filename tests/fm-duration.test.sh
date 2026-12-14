@@ -1133,6 +1133,13 @@ untracked = repo / 'bin/new.sh'
 untracked.write_text('#!/bin/bash\nNEW_TIMEOUT=9\n')
 assert 'new time limit 9' in cli('check-literals','--base','HEAD',expected=1,tool=guard).stdout
 untracked.unlink()
+(repo / '.gitignore').write_text('bin/ignored/\n')
+ignored = repo / 'bin/ignored/local.sh'
+ignored.parent.mkdir()
+ignored.write_text('#!/bin/bash\nIGNORED_TIMEOUT=13\n')
+assert 'new time limit 13' in cli('check-literals','--base','HEAD',expected=1,tool=guard).stdout
+ignored.unlink()
+(repo / '.gitignore').unlink()
 source.write_text('#!/bin/bash\n# relocated existing limit\nEXISTING_TIMEOUT=15\nNEW_TIMEOUT=12\n')
 assert 'new time limit 12' in cli('check-literals','--base','HEAD',expected=1,tool=guard).stdout
 source.write_text('#!/bin/bash\nEXISTING_TIMEOUT=15\n# measured: value=12 date=2026-10-12 host=fixture margin=3\nNEW_TIMEOUT=12\n')
