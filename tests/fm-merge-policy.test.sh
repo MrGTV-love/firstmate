@@ -64,6 +64,10 @@ print(ar.try_dod_registry_carryover(h, "task-x1", sys.argv[2], sys.argv[3], sys.
 ' "$ar_py" "$url" "$sha" "$(cat "$case_dir/github-base")" 2>/dev/null || true
 }
 
+mp_forge_merges() {
+  case "$1" in gh-std|gh-repair) grep -c '^pr merge ' "$2/gh.log" || true ;; gitlab) grep -cF ' mr merge ' "$2/glab.log" || true ;; forgejo) grep -cF '/merge' "$2/tea.log" || true ;; esac
+}
+
 mp_setup_repair_checkout() {
   local case_dir=$1 rel_path=${2:-bin/fm-duration.py} fail_guard=${3:-0}
   local wt="$case_dir/wt"
@@ -624,16 +628,16 @@ PY
   expect_code 0 "$rc" "c04-repair-cw: qualifying PASS must merge on direct --repair-lane ($out)"
   expect_code 1 "$(grep -c '^pr merge ' "$case_dir/gh.log" || true)" "c04-repair-cw: 1 forge merge on PASS"
 
-  # 6. Multi-forge (GitLab + Forgejo) + GitHub corrupt override fails closed across all 4 routes
+  # 6. Multi-forge (GitLab + Forgejo) + GitHub corrupt override fails closed at enforce_merge_policy across all 4 routes, and compliant gh-std merges when restored
   for forge in gh-std gh-repair gitlab forgejo; do
     case "$forge" in
-      gh-std) case_dir=$(make_case "c04-$forge"); add_gh_mocks "$case_dir" "$(git -C "$case_dir/wt" rev-parse HEAD)"; pc_url=$MP_URL ;;
+      gh-std) case_dir=$(make_case "c04-$forge"); h1=$(git -C "$case_dir/wt" rev-parse HEAD); add_gh_mocks "$case_dir" "$h1"; pc_url=$MP_URL ;;
       gh-repair) case_dir=$(make_case "c04-$forge"); mp_setup_repair_checkout "$case_dir" "bin/fm-test-size-guard.sh" 0; add_gh_mocks "$case_dir" "$(git -C "$case_dir/wt" rev-parse HEAD)"; pc_url=$MP_URL ;;
       gitlab) case_dir=$(make_gitlab_case "c04-$forge"); h1=$("$JQ_BIN" -r .sha "$case_dir/mr.json"); pc_url=$mr_url ;;
       forgejo) case_dir=$(make_forgejo_case "c04-$forge"); h1=$("$JQ_BIN" -r .head.sha "$case_dir/pr.json"); pc_url=$f_url ;;
     esac
     : > "$case_dir/explicit-review"; mkdir -p "$case_dir/home/config"; printf '{corrupt-policy\n' > "$case_dir/home/config/merge-policy.json"
-    if [ "$forge" = gitlab ] || [ "$forge" = forgejo ]; then
+    if [ "$forge" != gh-repair ]; then
       auto_report "$case_dir/rep.md" "$h1" PASS 'Protected class: no - ok'
       auto_record_external "$case_dir" "$case_dir/rep.md" PASS "$AUTO_SONNET" '{"all":["gpt-5.1-codex"]}' '["all"]' "$pc_url" "$h1"
     fi
@@ -641,7 +645,15 @@ PY
     if [ "$forge" = gh-repair ]; then out=$(run_pr_merge "$case_dir" task-x1 "$pc_url" --repair-lane 2>&1) || rc=$?
     else out=$(run_pr_merge "$case_dir" task-x1 "$pc_url" 2>&1) || rc=$?; fi
     [ "$rc" -ne 0 ] || fail "c04-$forge: corrupt merge-policy.json must fail closed"
+    case "$out" in *"refusing merge (merge-policy):"*) ;; *) fail "c04-$forge: expected merge-policy refusal, got: $out" ;; esac
+    expect_code 0 "$(mp_forge_merges "$forge" "$case_dir")" "c04-$forge: corrupt policy must produce 0 forge merges"
+    if [ "$forge" = gh-std ]; then
+      rm -f "$case_dir/home/config/merge-policy.json"; rc=0; out=$(run_pr_merge "$case_dir" task-x1 "$pc_url" 2>&1) || rc=$?
+      expect_code 0 "$rc" "c04-gh-std: compliant seeded PASS must merge once corrupt override is removed ($out)"
+      expect_code 1 "$(mp_forge_merges gh-std "$case_dir")" "c04-gh-std: expected 1 forge merge once policy restored"
+    fi
   done
+  pass "R2/C04-corrupt-forges: corrupt merge-policy.json refused by merge-policy with 0 forge merges across gh-std/gh-repair/gitlab/forgejo, and compliant gh-std merges when restored"
   # 7. GitLab & Forgejo hold_on_protected_class=true refuses Protected class: yes directly
   for forge in gl-pc fj-pc; do
     if [ "$forge" = gl-pc ]; then
@@ -855,17 +867,11 @@ PY
   AUTO_BIN="$mut_root/bin" auto_step "$c5"
   expect_code 0 "$(auto_calls "$c5")" "D5 fault control skips review despite repair_lane.require_independent_review_pass=true"
 
-  # D6 fault across ALL 4 fm-pr-merge.sh call paths: fail-open enforce-pr gate lets corrupt override merge
-  cp "$ROOT/bin/fm-pr-merge.sh" "$mut_root/bin/fm-pr-merge.sh"
-  cat > "$mut_root/bin/fm_merge_policy.py" <<'PY'
-#!/usr/bin/env python3
-import sys
-if "enforce-pr" in sys.argv:
-    raise SystemExit(0)
-raise SystemExit(0)
-PY
-  chmod +x "$mut_root/bin/fm_merge_policy.py"
-  local d6_url
+  # D6 fault across ALL 4 fm-pr-merge.sh call paths: keep real fm_merge_policy.py, mutate only mut/bin/fm-pr-merge.sh enforce_merge_policy error propagation to fail open
+  cp "$ROOT/bin/fm_merge_policy.py" "$mut_root/bin/fm_merge_policy.py"; cp "$ROOT/bin/fm-pr-merge.sh" "$mut_root/bin/fm-pr-merge.sh"
+  python3 -c 'import pathlib, re, sys; p = pathlib.Path(sys.argv[1]); s = p.read_text(encoding="utf-8"); m, n = re.subn(r"(?m)^(\s*enforce_merge_policy\b[^\n]*?)\s*\|\|.*$", r"\1 || true", s); assert n >= 2, n; p.write_text(m, encoding="utf-8")' "$mut_root/bin/fm-pr-merge.sh"
+  chmod +x "$mut_root/bin/fm-pr-merge.sh"
+  local d6_url d6_out
   for forge in gh-std gh-repair gitlab forgejo; do
     case "$forge" in
       gh-std) case_dir=$(make_case "d6-$forge"); h1=$(git -C "$case_dir/wt" rev-parse HEAD); add_gh_mocks "$case_dir" "$h1"; d6_url=$MP_URL ;;
@@ -878,11 +884,23 @@ PY
       auto_report "$case_dir/rep.md" "$h1" PASS 'Protected class: no - ok'
       auto_record_external "$case_dir" "$case_dir/rep.md" PASS "$AUTO_SONNET" '{"all":["gpt-5.1-codex"]}' '["all"]' "$d6_url" "$h1"
     fi
-    rc=0
-    if [ "$forge" = gh-repair ]; then PR_MERGE="$mut_root/bin/fm-pr-merge.sh" run_pr_merge "$case_dir" task-x1 "$d6_url" --repair-lane >/dev/null 2>&1 || rc=$?
-    else PR_MERGE="$mut_root/bin/fm-pr-merge.sh" run_pr_merge "$case_dir" task-x1 "$d6_url" >/dev/null 2>&1 || rc=$?; fi
-    [ "$rc" -eq 0 ] || fail "D6 fault control ($forge): omitting || return should flip corrupt-override refusal to exit 0 (got $rc)"
+    # Unmutated bin/fm-pr-merge.sh must refuse via merge-policy with 0 forge merges
+    rc=0; if [ "$forge" = gh-repair ]; then d6_out=$(run_pr_merge "$case_dir" task-x1 "$d6_url" --repair-lane 2>&1) || rc=$?; else d6_out=$(run_pr_merge "$case_dir" task-x1 "$d6_url" 2>&1) || rc=$?; fi
+    [ "$rc" -ne 0 ] || fail "D6 baseline ($forge): unmutated fm-pr-merge.sh must refuse corrupt policy"
+    case "$d6_out" in *"refusing merge (merge-policy):"*) ;; *) fail "D6 baseline ($forge): expected merge-policy refusal, got: $d6_out" ;; esac
+    expect_code 0 "$(mp_forge_merges "$forge" "$case_dir")" "D6 baseline ($forge): unmutated refusal must produce 0 forge merges"
+    # Fail-open mutated mut/bin/fm-pr-merge.sh runs real fm_merge_policy.py (which still reports refusal) but swallows exit status and merges
+    rc=0; if [ "$forge" = gh-repair ]; then d6_out=$(PR_MERGE="$mut_root/bin/fm-pr-merge.sh" run_pr_merge "$case_dir" task-x1 "$d6_url" --repair-lane 2>&1) || rc=$?; else d6_out=$(PR_MERGE="$mut_root/bin/fm-pr-merge.sh" run_pr_merge "$case_dir" task-x1 "$d6_url" 2>&1) || rc=$?; fi
+    [ "$rc" -eq 0 ] || fail "D6 fault control ($forge): fail-open enforce_merge_policy propagation should flip refusal to exit 0 (got $rc: $d6_out)"
+    case "$d6_out" in *"refusing merge (merge-policy):"*) ;; *) fail "D6 fault control ($forge): real fm_merge_policy.py did not run: $d6_out" ;; esac
+    expect_code 1 "$(mp_forge_merges "$forge" "$case_dir")" "D6 fault control ($forge): fail-open mutation must erroneously produce 1 forge merge"
   done
+  case_dir=$(make_case d6-gh-std-ok); h1=$(git -C "$case_dir/wt" rev-parse HEAD); add_gh_mocks "$case_dir" "$h1"; : > "$case_dir/explicit-review"
+  auto_report "$case_dir/rep.md" "$h1" PASS 'Protected class: no - ok'; auto_record_external "$case_dir" "$case_dir/rep.md" PASS "$AUTO_SONNET" '{"all":["gpt-5.1-codex"]}' '["all"]' "$MP_URL" "$h1"
+  rc=0; d6_out=$(run_pr_merge "$case_dir" task-x1 "$MP_URL" 2>&1) || rc=$?
+  expect_code 0 "$rc" "D6 compliant gh-std must merge cleanly under unmutated bin/fm-pr-merge.sh ($d6_out)"
+  expect_code 1 "$(mp_forge_merges gh-std "$case_dir")" "D6 compliant gh-std must produce 1 forge merge"
+  pass "R2/C07-d6-failopen: real fm_merge_policy.py refuses corrupt policy with 0 merges unmutated, compliant gh-std merges with 1 merge, and fail-open shell propagation in mut/bin/fm-pr-merge.sh erroneously merges all 4 forge paths"
   pass "R2/C07: atomic 1-to-1 fault controls D1-D7 verified across loader, evaluator, auto-review, carryover, repair-lane, all 4 forge paths, and enforcement plane"
 }
 
