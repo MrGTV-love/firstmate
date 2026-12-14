@@ -966,16 +966,28 @@ EOF
   pass "fm-pr-guards.sh single-scan --sites-json and fm-prepush-check.sh <lint_closure_sha256>.ok receipt reuse/invalidation hold"
 }
 
-# R5 (C4): Workflow-level manifest coverage, doc-audience, and live-repo preflight verification (no raw source grepping per CV-09).
+# R5 (C4): Workflow-level manifest coverage, doc-audience, sharded registry preflight, and live-repo verification.
 test_docs_manifests_and_coverage() {
-  local out rc
+  local out rc sub="$TMP_ROOT/sharded-preflight" repo
   out=$(cd "$ROOT" && bash bin/fm-test-run.sh --check-coverage 2>&1); rc=$?
   expect_code 0 "$rc" "fm-test-run.sh --check-coverage must exit 0: $out"
   out=$(cd "$ROOT" && bash bin/fm-doc-audience-check.sh --root "$ROOT" 2>&1); rc=$?
   expect_code 0 "$rc" "fm-doc-audience-check.sh must exit 0: $out"
   out=$("$PREFLIGHT" check --root "$ROOT" --base HEAD 2>&1); rc=$?
   expect_code 0 "$rc" "fm-preflight.sh check must exit 0 on live checkout: $out"
-  pass "manifest coverage, doc-audience, and live preflight checks pass"
+  repo="$sub/repo"; make_preflight_repo "$repo"; mkdir -p "$repo/docs/guards/registry"
+  printf '{"schema_version":1,"system":"firstmate","spec":"docs/guard-spec.md","audited":1,"excluded":[],"beyond_audit_retired":[]}\n' >"$repo/docs/guards/registry/_meta.json"
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); open(sys.argv[2],"w").write(json.dumps(d["guards"][0],indent=2)+"\n")' "$repo/docs/guards/registry.json" "$repo/docs/guards/registry/sample-guard.json" && rm -f "$repo/docs/guards/registry.json" && gitc "$repo" add -A && gitc "$repo" commit -qm "sharded-base"
+  out=$("$repo/bin/fm-preflight.sh" check --root "$repo" --base HEAD 2>&1); rc=$?; expect_code 0 "$rc" "sharded preflight clean pass failed: $out"
+  python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["remedy"]="prose only"; open(p,"w").write(json.dumps(d))' "$repo/docs/guards/registry/sample-guard.json"
+  out=$("$repo/bin/fm-preflight.sh" check --root "$repo" --base HEAD 2>&1); rc=$?; expect_code 1 "$rc" "sharded preflight must reject invalid touched shard R2: $out"; assert_contains "$out" "VIOLATION R2" "sharded R2"
+  gitc "$repo" checkout -q -- docs/guards/registry/sample-guard.json
+  printf '\necho "REFUSED: unmapped-sharded-site" >&2\n' >>"$repo/bin/sample-guard.sh"
+  out=$("$repo/bin/fm-preflight.sh" check --root "$repo" --base HEAD 2>&1); rc=$?; expect_code 1 "$rc" "sharded preflight must reject unmapped S1 site: $out"; assert_contains "$out" "VIOLATION S1" "sharded S1"
+  gitc "$repo" checkout -q -- bin/sample-guard.sh
+  python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["sites"].append({"file":"bin/sample-guard.sh","match":"deny("}); open(p,"w").write(json.dumps(d))' "$repo/docs/guards/registry/sample-guard.json"
+  out=$("$repo/bin/fm-preflight.sh" check --root "$repo" --base HEAD 2>&1); rc=$?; expect_code 1 "$rc" "sharded preflight must reject fragile S3 site marker: $out"; assert_contains "$out" "VIOLATION S3" "sharded S3"
+  pass "manifest coverage, doc-audience, sharded preflight (pass/R2/S1/S3), and live preflight checks pass"
 }
 
 fm_test_run_cases \

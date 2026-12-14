@@ -196,9 +196,60 @@ function validateTriggerObject(entry, { stem = null, hasCatalog = false, interna
   return { compiled: { id, pattern: entry.pattern, flags, skills }, rawEntry: entry };
 }
 
+const NOFOLLOW_FLAG = fs.constants.O_NOFOLLOW ?? 0;
+const DIR_FLAG = fs.constants.O_DIRECTORY ?? 0;
+
+function statDirectoryNoFollow(dirPath) {
+  let fd;
+  try {
+    fd = fs.openSync(dirPath, fs.constants.O_RDONLY | DIR_FLAG | NOFOLLOW_FLAG);
+    const st = fs.fstatSync(fd);
+    if (!st.isDirectory()) return { error: 'invalid_layout' };
+    return { stat: st };
+  } catch (err) {
+    if (err && (err.code === 'ELOOP' || err.code === 'EMLINK')) return { error: 'symlink' };
+    if (err && err.code === 'ENOTDIR') {
+      const lst = lstatOrNull(dirPath);
+      return { error: lst && lst.isSymbolicLink() ? 'symlink' : 'invalid_layout' };
+    }
+    return { error: 'unreadable' };
+  } finally {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch {}
+    }
+  }
+}
+
+function readRegularFileNoFollow(filePath, resolvedFmRoot, ancestorParts, expectedDirPath, expectedDirStat) {
+  let fd;
+  try {
+    // Open atomically with O_NOFOLLOW and validate the opened descriptor (no lstat->open TOCTOU race).
+    fd = fs.openSync(filePath, fs.constants.O_RDONLY | NOFOLLOW_FLAG);
+    const fst = fs.fstatSync(fd);
+    if (!fst.isFile()) return { error: 'invalid_layout' };
+    if (checkAncestorSymlinks(resolvedFmRoot, ancestorParts) === 'invalid') return { error: 'symlink' };
+    const dirCheck = statDirectoryNoFollow(expectedDirPath);
+    if (dirCheck.error) return { error: dirCheck.error };
+    if (dirCheck.stat.dev !== expectedDirStat.dev || dirCheck.stat.ino !== expectedDirStat.ino) {
+      return { error: 'symlink' };
+    }
+    const raw = fs.readFileSync(fd, 'utf8');
+    return { raw };
+  } catch (err) {
+    if (err && (err.code === 'ELOOP' || err.code === 'EMLINK')) return { error: 'symlink' };
+    if (err && err.code === 'EISDIR') return { error: 'invalid_layout' };
+    return { error: 'unreadable' };
+  } finally {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch {}
+    }
+  }
+}
+
 export function loadMandatoryTriggerTable(fmRoot = DEFAULT_FM_ROOT) {
   const resolvedFmRoot = path.resolve(fmRoot);
-  const baseDir = path.join(resolvedFmRoot, '.agents', 'skills', 'agent-skill-trigger-index');
+  const ancestorParts = ['.agents', 'skills', 'agent-skill-trigger-index'];
+  const baseDir = path.join(resolvedFmRoot, ...ancestorParts);
   const monoPath = path.join(baseDir, 'triggers.json');
   const shardDirPath = path.join(baseDir, 'triggers.d');
   const fallback = (reason, usedPath = shardDirPath) => ({
@@ -208,7 +259,7 @@ export function loadMandatoryTriggerTable(fmRoot = DEFAULT_FM_ROOT) {
   });
 
   try {
-    const ancestorOk = checkAncestorSymlinks(resolvedFmRoot, ['.agents', 'skills', 'agent-skill-trigger-index']);
+    const ancestorOk = checkAncestorSymlinks(resolvedFmRoot, ancestorParts);
     if (ancestorOk === 'invalid') return fallback('symlink');
     const stMono = lstatOrNull(monoPath);
     const stDir = lstatOrNull(shardDirPath);
@@ -221,8 +272,8 @@ export function loadMandatoryTriggerTable(fmRoot = DEFAULT_FM_ROOT) {
     const seenLower = new Set();
 
     if (stDir) {
-      if (stDir.isSymbolicLink()) return fallback('symlink', shardDirPath);
-      if (!stDir.isDirectory()) return fallback('invalid_layout', shardDirPath);
+      const dirCheck = statDirectoryNoFollow(shardDirPath);
+      if (dirCheck.error) return fallback(dirCheck.error, shardDirPath);
       let names;
       try {
         names = fs.readdirSync(shardDirPath).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
@@ -238,19 +289,11 @@ export function loadMandatoryTriggerTable(fmRoot = DEFAULT_FM_ROOT) {
         const stem = name.slice(0, -5);
         if (!TRIGGER_STEM_RE.test(stem)) return fallback('invalid_id', shardDirPath);
         const filePath = path.join(shardDirPath, name);
-        const fst = lstatOrNull(filePath);
-        if (!fst) return fallback('unreadable', shardDirPath);
-        if (fst.isSymbolicLink()) return fallback('symlink', shardDirPath);
-        if (!fst.isFile()) return fallback('invalid_layout', shardDirPath);
-        let raw;
-        try {
-          raw = fs.readFileSync(filePath, 'utf8');
-        } catch {
-          return fallback('unreadable', shardDirPath);
-        }
+        const readRes = readRegularFileNoFollow(filePath, resolvedFmRoot, ancestorParts, shardDirPath, dirCheck.stat);
+        if (readRes.error) return fallback(readRes.error, shardDirPath);
         let parsed;
         try {
-          parsed = strictJsonParse(raw);
+          parsed = strictJsonParse(readRes.raw);
         } catch {
           return fallback('parse_error', shardDirPath);
         }
@@ -270,13 +313,13 @@ export function loadMandatoryTriggerTable(fmRoot = DEFAULT_FM_ROOT) {
       return { path: shardDirPath, content_sha256: sha256Text(digestPayload), triggers: compiled };
     }
 
-    if (stMono.isSymbolicLink() || !stMono.isFile()) return fallback('absent', monoPath);
-    let raw;
-    try {
-      raw = fs.readFileSync(monoPath, 'utf8');
-    } catch {
-      return fallback('unreadable', monoPath);
+    const baseDirCheck = statDirectoryNoFollow(baseDir);
+    if (baseDirCheck.error) return fallback(baseDirCheck.error, monoPath);
+    const monoRes = readRegularFileNoFollow(monoPath, resolvedFmRoot, ancestorParts, baseDir, baseDirCheck.stat);
+    if (monoRes.error) {
+      return fallback(monoRes.error === 'unreadable' ? 'unreadable' : 'absent', monoPath);
     }
+    const raw = monoRes.raw;
     let parsed;
     try {
       parsed = strictJsonParse(raw);

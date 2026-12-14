@@ -313,23 +313,27 @@ def atomic_write_json(target: str, payload: dict) -> None:
         raise
 
 
-def touched_guard_ids(root: str, merge_base: str, reg: dict) -> Tuple[List[str], Set[str]]:
-    now_by_id: Dict[str, List[str]] = {}
-    for g in reg.get("guards", []):
-        if isinstance(g, dict) and isinstance(g.get("id"), str):
-            now_by_id.setdefault(g["id"], []).append(json.dumps(g, sort_keys=True))
-    base_show = git_run(root, "show", f"{merge_base}:docs/guards/registry.json")
-    was_by_id: Dict[str, List[str]] = {}
-    base_guards: List[dict] = []
-    if base_show.returncode == 0:
-        try:
-            base_reg = json.loads(base_show.stdout)
-            base_guards = [g for g in (base_reg.get("guards") or []) if isinstance(g, dict)]
-            for g in base_guards:
-                if isinstance(g.get("id"), str):
-                    was_by_id.setdefault(g["id"], []).append(json.dumps(g, sort_keys=True))
-        except ValueError:
-            was_by_id, base_guards = {}, []
+def _load_guard_reg_mod(root: str):
+    for base in (root, os.environ.get("FM_PREFLIGHT_DEFAULT_ROOT", root)):
+        cand = os.path.join(base, "bin", "fm_guard_registry.py")
+        if os.path.isfile(cand):
+            spec = importlib.util.spec_from_file_location("fm_guard_registry", cand)
+            if spec and spec.loader:
+                mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod); return mod
+    raise RuntimeError("bin/fm_guard_registry.py not found")
+
+
+def touched_guard_ids(root: str, merge_base: str, reg: dict, reg_mod) -> Tuple[List[str], Set[str]]:
+    def _group(doc: dict) -> Dict[str, List[str]]:
+        baa, out = set(doc.get("beyond_audit_active") or []), {}
+        for g in doc.get("guards") or []:
+            if isinstance(g, dict) and isinstance(g.get("id"), str):
+                norm = reg_mod._canonicalize_guard_entry(g, baa)
+                out.setdefault(norm["id"], []).append(json.dumps(norm, sort_keys=True))
+        return out
+    base_reg = reg_mod.load_guard_registry_git(root, merge_base, allow_missing=True, allow_monolith_duplicates=True)
+    base_guards = [g for g in (base_reg.get("guards") or []) if isinstance(g, dict)] if isinstance(base_reg, dict) else []
+    now_by_id, was_by_id = _group(reg), (_group(base_reg) if isinstance(base_reg, dict) else {})
     touched = [gid for gid in sorted(set(now_by_id) | set(was_by_id)) if sorted(now_by_id.get(gid, [])) != sorted(was_by_id.get(gid, []))]
     tset, site_files = set(touched), set()
     for g in list(reg.get("guards", [])) + base_guards:
@@ -502,17 +506,17 @@ def validate_touched_guards_r1_r9(root: str, reg: dict, touched_ids: Sequence[st
 
 
 def check_guard_sites_and_registry(root: str, merge_base: str, changed: Set[str]) -> List[str]:
-    reg_path, sites_py, guard_lint_sh = os.path.join(root, "docs", "guards", "registry.json"), os.path.join(root, "bin", "fm-guard-sites.py"), os.path.join(root, "bin", "fm-guard-lint.sh")
-    if not (os.path.isfile(reg_path) and os.path.isfile(sites_py)):
+    reg_json, reg_dir = os.path.join(root, "docs", "guards", "registry.json"), os.path.join(root, "docs", "guards", "registry")
+    sites_py, guard_lint_sh = os.path.join(root, "bin", "fm-guard-sites.py"), os.path.join(root, "bin", "fm-guard-lint.sh")
+    if not os.path.isfile(sites_py) or not (os.path.lexists(reg_json) or os.path.lexists(reg_dir)):
         return []
     sites_problems: List[str] = []
     try:
-        reg = json.loads(Path(reg_path).read_text(encoding="utf-8"))
-        if not isinstance(reg, dict) or not isinstance(reg.get("guards"), list):
-            raise ValueError("missing guards array")
+        reg_mod = _load_guard_reg_mod(root)
+        reg = reg_mod.load_guard_registry(root, allow_monolith_duplicates=True)
+        touched_ids, touched_site_files = touched_guard_ids(root, merge_base, reg, reg_mod)
     except Exception as exc:
-        return [f"registry.json invalid: {exc}"]
-    touched_ids, touched_site_files = touched_guard_ids(root, merge_base, reg)
+        return [f"guard registry invalid: {exc}"]
     if touched_ids:
         sites_problems.extend(validate_touched_guards_r1_r9(root, reg, touched_ids))
     scan_candidates = sorted(p for p in (changed | touched_site_files) if os.path.isfile(os.path.join(root, p)) and not p.startswith("tests/"))
@@ -520,7 +524,7 @@ def check_guard_sites_and_registry(root: str, merge_base: str, changed: Set[str]
         only_f, frag_f = os.path.join(tmpd, "only.txt"), os.path.join(tmpd, "fragile.txt")
         Path(only_f).write_text("\n".join(scan_candidates) + ("\n" if scan_candidates else ""), encoding="utf-8")
         Path(frag_f).write_text("\n".join(touched_ids) + ("\n" if touched_ids else ""), encoding="utf-8")
-        sres = subprocess.run([sys.executable, sites_py, "--root", root, "--registry", reg_path, "--only-files", only_f, "--touched-since", merge_base, "--check-fragile-guards", frag_f], capture_output=True, text=True)
+        sres = subprocess.run([sys.executable, sites_py, "--root", root, "--only-files", only_f, "--touched-since", merge_base, "--check-fragile-guards", frag_f], capture_output=True, text=True)
         if sres.returncode != 0:
             sites_problems.append(f"fm-guard-sites.py failed (exit {sres.returncode}): {sres.stderr.strip()}")
         else:

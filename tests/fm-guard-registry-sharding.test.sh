@@ -44,12 +44,22 @@ fm_shard_seed_guard_repo() {  # <dir> [sharded|monolith]
 
 test_S1_live_sharded_guard_parity_and_merge_tree() {
   local base_ref work="$TMP/s1-work"
-  base_ref=$(git -C "$ROOT" merge-base origin/main HEAD 2>/dev/null || git -C "$ROOT" rev-parse HEAD)
+  if [ -n "${FM_SHARD_PARITY_BASE:-}" ]; then
+    base_ref="$FM_SHARD_PARITY_BASE"
+  elif git -C "$ROOT" rev-parse --verify --quiet 'origin/main^{commit}' >/dev/null 2>&1; then
+    base_ref=$(git -C "$ROOT" merge-base origin/main HEAD) || fail "cannot resolve merge-base origin/main HEAD"
+  elif git -C "$ROOT" rev-parse --verify --quiet 'HEAD~1^{commit}' >/dev/null 2>&1; then
+    base_ref=$(git -C "$ROOT" rev-parse HEAD~1)
+  else
+    fail "cannot resolve usable baseline commit for guard parity check (refusing silent skip)"
+  fi
+  git -C "$ROOT" rev-parse --verify --quiet "${base_ref}^{commit}" >/dev/null 2>&1 \
+    || fail "guard parity baseline ref '$base_ref' is not a valid commit"
   [ ! -e "$ROOT/docs/guards/registry.json" ] || fail "monolithic docs/guards/registry.json must be deleted"
   [ -d "$ROOT/docs/guards/registry" ] || fail "sharded docs/guards/registry/ directory missing"
   [ -f "$ROOT/docs/guards/registry/_meta.json" ] || fail "docs/guards/registry/_meta.json missing"
 
-  # Parity check against origin/main monolith (when origin/main still holds monolith) + structural checks.
+  # Unconditional parity check against resolved base (monolith pre-cutover OR sharded post-cutover; never silently skipped).
   "$PY_BIN" - "$ROOT" "$REG_BIN" "$base_ref" <<'PY' || fail "S1 parity check failed"
 import json, re, subprocess, sys
 from pathlib import Path
@@ -72,17 +82,28 @@ for p in sorted((root / "docs/guards/registry").iterdir()):
     obj = gr.strict_json_loads(p.read_text(encoding="utf-8"))
     assert obj["id"] == p.stem, f"stem mismatch: {p.name} vs {obj.get('id')}"
 
-base_show = subprocess.run(["git", "-C", str(root), "show", f"{base_ref}:docs/guards/registry.json"], capture_output=True, text=True)
-if base_show.returncode == 0:
-    base_doc = json.loads(base_show.stdout)
-    base_baa = set(base_doc.get("beyond_audit_active", []))
-    base_by_id = {g["id"]: {**g, "beyond_audit": bool(g.get("beyond_audit") is True or g["id"] in base_baa)} for g in base_doc["guards"]}
-    now_by_id = {g["id"]: {**g, "beyond_audit": bool(g.get("beyond_audit") is True)} for g in loaded["guards"]}
+base_doc = gr.load_guard_registry_git(root, base_ref, allow_monolith_duplicates=True)
+assert base_doc is not None and isinstance(base_doc.get("guards"), list) and len(base_doc["guards"]) >= 214
+base_baa = set(base_doc.get("beyond_audit_active", []))
+base_by_id = {g["id"]: {**g, "beyond_audit": bool(g.get("beyond_audit") is True or g["id"] in base_baa)} for g in base_doc["guards"]}
+now_by_id = {g["id"]: {**g, "beyond_audit": bool(g.get("beyond_audit") is True)} for g in loaded["guards"]}
+base_has_mono = subprocess.run(["git", "-C", str(root), "cat-file", "-e", f"{base_ref}:docs/guards/registry.json"], capture_output=True).returncode == 0
+if base_has_mono:
     assert set(base_by_id).issubset(now_by_id), f"missing baseline guards: {set(base_by_id) - set(now_by_id)}"
     assert len(loaded["guards"]) == len(base_doc["guards"]) + 2, f"expected {len(base_doc['guards']) + 2}, got {len(loaded['guards'])}"
     for gid, bg in base_by_id.items():
         assert json.dumps(bg, sort_keys=True) == json.dumps(now_by_id[gid], sort_keys=True), f"parity mismatch on {gid}"
+else:
+    assert "guard-registry-shard-integrity" in now_by_id and "trigger-registry-shard-integrity" in now_by_id
 PY
+
+  # Broken-baseline negative control: passing an unresolvable baseline must fail the real suite loudly (never silently skip).
+  if [ -z "${FM_SHARD_PARITY_BASE:-}" ]; then
+    local bad_rc=0
+    FM_SHARD_PARITY_BASE=deadbeefdeadbeefdeadbeefdeadbeefdeadbeef \
+      bash "$ROOT/tests/fm-guard-registry-sharding.test.sh" >/dev/null 2>&1 || bad_rc=$?
+    [ "$bad_rc" -ne 0 ] || fail "broken guard parity baseline must fail loudly"
+  fi
 
   # Unsorted monolith order, unregistered_ids preservation, and dangling beyond_audit_active detection (Note 6).
   "$PY_BIN" - "$ROOT" "$work" <<'PY' || fail "Note 6 edge-case checks failed"

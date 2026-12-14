@@ -9,7 +9,7 @@ set -eu
 # shellcheck source=tests/fm-guard-lint-helpers.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fm-guard-lint-helpers.sh"
 
-command -v node >/dev/null 2>&1 || { printf 'skip: node not found\n'; exit 0; }
+command -v node >/dev/null 2>&1 || fail "node is required to verify bin/fm-skill-triggers.mjs (refusing silent skip)"
 
 TMP=$(fm_test_tmproot fm-trigger-registry-sharding) || exit 1
 trap 'fm_test_cleanup' EXIT
@@ -43,7 +43,17 @@ fm_shard_seed_trigger_repo() {  # <dir> [sharded|monolith]
 
 test_S1_live_trigger_shards_fallback_drift_and_merge_tree() {
   local base_ref work="$TMP/s1-trig"
-  base_ref=$(git -C "$ROOT" merge-base origin/main HEAD 2>/dev/null || git -C "$ROOT" rev-parse HEAD)
+  if [ -n "${FM_SHARD_PARITY_BASE:-}" ]; then
+    base_ref="$FM_SHARD_PARITY_BASE"
+  elif git -C "$ROOT" rev-parse --verify --quiet 'origin/main^{commit}' >/dev/null 2>&1; then
+    base_ref=$(git -C "$ROOT" merge-base origin/main HEAD) || fail "cannot resolve merge-base origin/main HEAD"
+  elif git -C "$ROOT" rev-parse --verify --quiet 'HEAD~1^{commit}' >/dev/null 2>&1; then
+    base_ref=$(git -C "$ROOT" rev-parse HEAD~1)
+  else
+    fail "cannot resolve usable baseline commit for trigger parity check (refusing silent skip)"
+  fi
+  git -C "$ROOT" rev-parse --verify --quiet "${base_ref}^{commit}" >/dev/null 2>&1 \
+    || fail "trigger parity baseline ref '$base_ref' is not a valid commit"
   [ ! -e "$ROOT/.agents/skills/agent-skill-trigger-index/triggers.json" ] || fail "triggers.json must be deleted"
   [ -d "$ROOT/.agents/skills/agent-skill-trigger-index/triggers.d" ] || fail "triggers.d/ directory missing"
 
@@ -72,15 +82,13 @@ for tid, row in gr.TRIGGERS_ROW_MAP.items():
     assert gr.FALLBACK_DESIGN_TRIGGERS[row][1] == by_id[tid]["flags"], f"fallback flags drift on {row}/{tid}"
 assert re.search(gr.FALLBACK_DESIGN_TRIGGERS["guard"][0], "Edit .agents/skills/agent-skill-trigger-index/triggers.d/foo.json", re.I)
 
-base_show = subprocess.run(["git", "-C", str(root), "show", f"{base_ref}:.agents/skills/agent-skill-trigger-index/triggers.json"], capture_output=True, text=True)
-if base_show.returncode == 0:
-    base_doc = json.loads(base_show.stdout)
-    assert len(base_doc["triggers"]) == 16
-    for bt in base_doc["triggers"]:
-        nt = by_id[bt["id"]]
-        assert nt["flags"] == bt["flags"] and nt["skills"] == bt["skills"]
-        if bt["id"] != "guard-design-gate":
-            assert nt["pattern"] == bt["pattern"]
+base_doc = gr.load_triggers_git(root, base_ref)
+assert base_doc is not None and len(base_doc["triggers"]) == 16
+for bt in base_doc["triggers"]:
+    nt = by_id[bt["id"]]
+    assert nt["flags"] == bt["flags"] and nt["skills"] == bt["skills"]
+    if bt["id"] != "guard-design-gate":
+        assert nt["pattern"] == bt["pattern"]
 PY
 
   # Note 3 JS fallback drift check + prompt activation check on triggers.d/foo.json.
@@ -289,6 +297,96 @@ except gr.RegistryError:
 PY
   done
 
+  # Concurrent O_NOFOLLOW symlink-replacement race & non-regular descriptor boundary test for JS loader.
+  local rdir="$corpus/race-nofollow" ext_secret="$corpus/race-outside.json"
+  fm_shard_seed_trigger_repo "$rdir" sharded
+  printf '{"schema":"fm-mandatory-triggers.v1","id":"stale-wake","pattern":"\\\\boutside-secret-marker:","flags":"i","skills":["stuck-crewmate-recovery"]}\n' >"$ext_secret"
+  "$NODE_BIN" - "$ROOT" "$rdir" "$ext_secret" <<'JS' || fail "JS O_NOFOLLOW symlink-replacement race test failed"
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+(async () => {
+  const [root, rdir, extSecret] = process.argv.slice(2);
+  const { loadMandatoryTriggerTable } = await import(pathToFileURL(path.join(root, 'bin/fm-skill-triggers.mjs')).href);
+  const shard = path.join(rdir, '.agents/skills/agent-skill-trigger-index/triggers.d/stale-wake.json');
+  const origBytes = fs.readFileSync(shard, 'utf8');
+  const okRes = loadMandatoryTriggerTable(rdir);
+  assert.ok(!okRes.content_sha256.startsWith('fallback:'), `expected clean load, got ${okRes.content_sha256}`);
+  assert.equal(okRes.triggers.find((t) => t.id === 'stale-wake').pattern, '\\bstale:');
+  // Swap regular shard for symlink right after readdirSync (simulating TOCTOU race): O_NOFOLLOW must reject it!
+  const realReaddir = fs.readdirSync;
+  let swapped = false;
+  fs.readdirSync = function wrappedReaddir(p, ...rest) {
+    const res = realReaddir.call(fs, p, ...rest);
+    if (!swapped && String(p).endsWith('triggers.d')) {
+      swapped = true;
+      fs.unlinkSync(shard);
+      fs.symlinkSync(extSecret, shard);
+    }
+    return res;
+  };
+  try {
+    const raced = loadMandatoryTriggerTable(rdir);
+    assert.equal(raced.content_sha256, 'fallback:symlink', `O_NOFOLLOW must reject swapped shard symlink, got ${raced.content_sha256}`);
+    assert.ok(!JSON.stringify(raced.triggers).includes('outside-secret-marker'), 'swapped symlink target content must never be read');
+  } finally {
+    fs.readdirSync = realReaddir;
+    try { fs.unlinkSync(shard); } catch {}
+    fs.writeFileSync(shard, origBytes);
+  }
+  // Same TOCTOU swap on legacy monolith triggers.json between lstatSync and openSync(O_NOFOLLOW).
+  const monoRoot = path.join(path.dirname(rdir), 'race-mono');
+  const monoDir = path.join(monoRoot, '.agents/skills/agent-skill-trigger-index');
+  fs.mkdirSync(monoDir, { recursive: true });
+  const monoFile = path.join(monoDir, 'triggers.json');
+  const monoExt = path.join(path.dirname(rdir), 'race-mono-outside.json');
+  const validMono = JSON.stringify({
+    schema: 'fm-mandatory-triggers.v1',
+    triggers: [
+      { id: 'guard-design-gate', pattern: 'a', flags: '', skills: ['guard-design'] },
+      { id: 'eval-design-gate', pattern: 'b', flags: '', skills: ['eval-design'] },
+      { id: 'hook-design-gate', pattern: 'c', flags: '', skills: ['hook-design'] },
+      { id: 'guard-hook-audit-scout', pattern: 'd', flags: '', skills: ['guard-design', 'hook-audit'] },
+      { id: 'stale-wake', pattern: '\\bmono-secret:', flags: 'i', skills: ['stuck-crewmate-recovery'] },
+    ],
+  });
+  fs.writeFileSync(monoFile, validMono);
+  fs.writeFileSync(monoExt, validMono);
+  const realLstat = fs.lstatSync;
+  let monoSwapped = false;
+  fs.lstatSync = function wrappedMonoLstat(p, ...rest) {
+    const st = realLstat.call(fs, p, ...rest);
+    if (!monoSwapped && String(p) === monoFile) {
+      monoSwapped = true;
+      fs.unlinkSync(monoFile);
+      fs.symlinkSync(monoExt, monoFile);
+    }
+    return st;
+  };
+  try {
+    const monoRaced = loadMandatoryTriggerTable(monoRoot);
+    assert.equal(monoRaced.content_sha256, 'fallback:absent', `monolith O_NOFOLLOW must reject swapped symlink, got ${monoRaced.content_sha256}`);
+    assert.ok(!JSON.stringify(monoRaced.triggers).includes('mono-secret'), 'swapped monolith symlink target content must never be read');
+  } finally {
+    fs.lstatSync = realLstat;
+  }
+})();
+JS
+
+  # Negative controls: missing node on PATH and unresolvable FM_SHARD_PARITY_BASE must fail loudly (never silently exit 0).
+  local nonode_bin="$corpus/nonode-bin" nonode_rc=0 badbase_rc=0
+  mkdir -p "$nonode_bin"
+  ln -s "$(command -v bash)" "$nonode_bin/bash"
+  ln -s "$(command -v dirname)" "$nonode_bin/dirname"
+  ln -s "$(command -v git)" "$nonode_bin/git"
+  PATH="$nonode_bin" bash "$ROOT/tests/fm-trigger-registry-sharding.test.sh" >/dev/null 2>&1 || nonode_rc=$?
+  [ "$nonode_rc" -ne 0 ] || fail "missing node on PATH must fail fm-trigger-registry-sharding.test.sh loudly"
+  if [ -z "${FM_SHARD_PARITY_BASE:-}" ]; then
+    FM_SHARD_PARITY_BASE=deadbeefdeadbeefdeadbeefdeadbeefdeadbeef \
+      bash "$ROOT/tests/fm-trigger-registry-sharding.test.sh" >/dev/null 2>&1 || badbase_rc=$?
+    [ "$badbase_rc" -ne 0 ] || fail "broken FM_SHARD_PARITY_BASE must fail fm-trigger-registry-sharding.test.sh loudly"
+  fi
   # DP-js-cache-inval: index.v1.json cache invalidates when a shard inside triggers.d/ is edited.
   cdir="$corpus/cache-inval"; fm_shard_seed_trigger_repo "$cdir" sharded
   "$NODE_BIN" - "$ROOT" "$cdir" "$TMP/idx-cache.json" <<'JS' || fail "JS cache invalidation test failed"
