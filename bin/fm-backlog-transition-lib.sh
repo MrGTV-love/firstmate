@@ -97,6 +97,16 @@ if ! declare -F fm_pr_url_parse >/dev/null 2>&1; then
   # shellcheck source=bin/fm-pr-lib.sh disable=SC1091
   . "$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)/fm-pr-lib.sh"
 fi
+if [ -r "$_FM_BACKLOG_TRANSITION_LIB_DIR/fm-backlog-custody-lib.sh" ]; then
+  # shellcheck source=bin/fm-backlog-custody-lib.sh
+  . "$_FM_BACKLOG_TRANSITION_LIB_DIR/fm-backlog-custody-lib.sh"
+elif [ -n "${FM_ROOT_OVERRIDE:-}" ] && [ -r "$FM_ROOT_OVERRIDE/bin/fm-backlog-custody-lib.sh" ]; then
+  # shellcheck disable=SC1091
+  . "$FM_ROOT_OVERRIDE/bin/fm-backlog-custody-lib.sh"
+elif [ -n "${FM_ROOT:-}" ] && [ -r "$FM_ROOT/bin/fm-backlog-custody-lib.sh" ]; then
+  # shellcheck disable=SC1091
+  . "$FM_ROOT/bin/fm-backlog-custody-lib.sh"
+fi
 
 # Latched only after a row read stops for no progress, never elapsed duration.
 # fm_backlog_row_show runs inside a
@@ -295,8 +305,8 @@ fm_backlog_authorized_root() {  # <authorized-data-dir>
 
 # Any adapter selection or exemption derived from a home's `.tasks.toml` is only
 # as safe as that file, so validate it before reading it.
-fm_backlog_config_present() {  # <root> <authorized-root>
-  local root=$1 authorized_root=$2 tasks_config="$1/.tasks.toml"
+fm_backlog_config_present() {  # <root> [authorized-root]
+  local root=$1 authorized_root=${2:-$1} tasks_config="$1/.tasks.toml"
   if [ -e "$tasks_config" ] || [ -L "$tasks_config" ]; then
     # Leave a dangling config symlink for the backend resolver to diagnose as
     # unreadable; reject an existing special file through the home-bound
@@ -521,8 +531,8 @@ fm_backlog_row_list() {  # <resolved-data-dir> [flag...]
 # answer - addressing, the bound (status 124, so the caller can latch a wedged
 # backend), the backend, or a row count that does not match what was parsed - and
 # the caller then probes each record exactly as it did before.
-fm_backlog_row_states() {  # <data-dir>
-  local data=$1 out secs=${FM_BACKLOG_ROW_TIMEOUT_SECS:-$((15 * 60))} line expected='' declared='' in_tasks=0 parsed=0 id rest rows='' status
+fm_backlog_row_states() {  # <data-dir> [--with-kind]
+  local data=$1 with_kind=${2:-} out secs=${FM_BACKLOG_ROW_TIMEOUT_SECS:-$((15 * 60))} line expected='' declared='' in_tasks=0 has_kind_col=0 parsed=0 id rest state_field kind_field rows='' status
   local -a args=()
   case "$secs" in ''|*[!0-9]*) secs=$((15 * 60)) ;; esac
   [ "$secs" -gt 0 ] 2>/dev/null || secs=$((15 * 60))
@@ -549,6 +559,10 @@ fm_backlog_row_states() {  # <data-dir>
         declared=${line#'tasks['}
         declared=${declared%%']'*}
         case "$declared" in ''|*[!0-9]*) return 1 ;; esac
+        case "$line" in
+          *'"{id,state,kind,'*|*'{id,state,kind,'*|*'{id,state,kind}:') has_kind_col=1 ;;
+          *) has_kind_col=0 ;;
+        esac
         in_tasks=1
         ;;
       '  '*,*,*)
@@ -558,9 +572,19 @@ fm_backlog_row_states() {  # <data-dir>
         id=${id%%,*}
         case "$id" in \"*\") id=${id#\"}; id=${id%\"} ;; esac
         case "$id" in ''|.*|*[!A-Za-z0-9._-]*) return 1 ;; esac
-        rest=${rest%%,*}
-        [ -n "$rest" ] || return 1
-        rows="${rows}${id}:${rest}"$'\n'
+        state_field=${rest%%,*}
+        [ -n "$state_field" ] || return 1
+        if [ "$with_kind" = --with-kind ]; then
+          kind_field=
+          if [ "$has_kind_col" = 1 ] && [ "$rest" != "$state_field" ]; then
+            kind_field=${rest#*,}
+            kind_field=${kind_field%%,*}
+            case "$kind_field" in \"*\") kind_field=${kind_field#\"}; kind_field=${kind_field%\"} ;; esac
+          fi
+          rows="${rows}${id}:${state_field}:${kind_field}"$'\n'
+        else
+          rows="${rows}${id}:${state_field}"$'\n'
+        fi
         parsed=$((parsed + 1))
         ;;
       *) in_tasks=0 ;;
@@ -1057,6 +1081,8 @@ fm_backlog_record_present() {
   fi
   return 0
 }
+
+fm_backlog_worker_meta_valid() { _fm_backlog_worker_meta_valid_impl "$@"; }
 
 fm_backlog_record_remove() {
   local path=$1 label=$2 root=$3

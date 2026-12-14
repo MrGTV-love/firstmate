@@ -80,8 +80,12 @@ If you have changed away from the firstmate home in an interactive shell, invoke
 | `fm-guard-metrics.sh`    | Compute per-guard and per-rule opportunities, fires, override rate, refusal-to-bypass ratio, clear cost, and the retirement verdict |
 | `fm-guard-workarounds.py` | Report read-only evidence of base-merge-only head changes ([spec](guard-spec.md#instrumentation)) |
 | `fm-guard-readiness.py`  | Validate Strict-tier pre-review guard readiness records (hashed case plan, pre-code different-family check, contract-criteria trace, and decision-point fault coverage) before first review dispatch and independent review verification |
+| `fm-process-plan.py`     | Check that a case plan designs its process and its limits, and print an example that passes; `fm-guard-readiness.py run-pre-code-check` runs it before it starts a reviewer |
 | `fm-supervision-liveness-lib.sh` | Shared supervision verdict, owner table, and reason vocabulary for the guards, inbox readiness, and the watchdog |
 | `fm-primary-scope-lib.sh` | Shared checkout-vs-home and supervisor-hook eligibility gate (`fm_supervisor_hook_active`) for tracked hooks |
+| `fm-posture.sh`          | Inspect or change home-level posture (`config/home-posture`: `supervisor`, `repair-slot`, `direct-dev`, `default`) and session-isolated overrides (`state/posture-sessions/`) |
+| `fm-posture-lib.sh`      | Shared posture precedence and `ps -o lstart=` session-override resolver for tracked hooks and scripts |
+| `fm-preflight.sh`        | Run sub-second working-tree static preflight (`registry.json` `S1`-`S3`, `bash -n`, size-ratchet, fast lints) and verify code-closure Merkle receipts (`closure-hash`, `record-receipt`, `verify-head`) |
 | `fm-init-home.sh`        | Initialize a directory as an operational primary home (`.fm-primary-home` and `state/`) |
 | `fm-session-lock-lib.sh` | Shared session-lock ownership from harness ancestry, a trusted Claude session id, a tagged native DSH Web session id, or an agy rewaker's secret-bound delegate in a `config/agy-async` home, for fm-lock.sh and the Claude Stop auto-arm, plus the read-only lock inspection behind `fm-lock.sh status` and `fm-inbox.sh ready` |
 | `fm-claude-fast-lock-lib.sh` | Claude-hook-only fast path to the `fm-session-lock-lib.sh` ownership verdict, falling back to that library before any mutation |

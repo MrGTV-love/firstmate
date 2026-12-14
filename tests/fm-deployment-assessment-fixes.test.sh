@@ -245,15 +245,15 @@ da_seed_plan_policy_repo() {
     "$ROOT/bin/fm-tool.sh" "$ROOT/bin/fm-tools.tsv" "$ROOT/bin/fm-tools-lib.sh" \
     "$ROOT/bin/fm-duration.py" \
     "$ROOT/bin/fm-defaults-lint.py" "$ROOT/bin/fm-correct-lint.py" "$ROOT/bin/fm-sweep-config-lint.py" \
-    "$ROOT/bin/fm-test-size-guard.sh" \
+    "$ROOT/bin/fm-test-size-guard.sh" "$ROOT/bin/fm-size-ratchet.py" \
     "$ROOT/bin/fm-guard-sites.py" "$ROOT/bin/fm-guard-registry-lib.sh" \
-    "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" \
-    "$dst/bin/"
+    "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$dst/bin/"
+  fm_test_copy_py_modules "$dst/bin"
   for f in bin/fm-lint-workflows.sh bin/fm-guard-lint.sh bin/fm-guard-refcheck.sh bin/fm-doc-audience-check.sh bin/fm-test-run.sh tests/fm-test-run-splits.test.sh; do
     printf '#!/usr/bin/env bash\nexit 0\n' > "$dst/$f"
   done
   printf '{"schema_version":1,"defaults":[]}\n' > "$dst/docs/defaults/registry.json"
-  cp "$ROOT/docs/guards/registry.json" "$dst/docs/guards/registry.json"
+  cp "$ROOT/docs/guards/registry.json" "$ROOT/docs/guards/size-ratchet.baseline.json" "$dst/docs/guards/"
   cat > "$dst/bin/stub-actionlint.sh" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = "-version" ]; then echo "1.7.12"; fi

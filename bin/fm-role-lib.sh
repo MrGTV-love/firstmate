@@ -234,18 +234,121 @@ fm_role_git_common_dir() {
 # fm_role_publication_target <git-dir> [<mode>] - the repository the task's
 # delivery names as its publication target, normalized to host/owner/repo or
 # path:<abs>. Mode no-mistakes publishes through the no-mistakes pipeline,
-# whose pull request destination is the origin remote alone (its init help says
-# it opens pull requests against origin, and its init refuses a fork whose
-# parent an upstream remote names rather than resolve the parent), so only
-# origin counts here; fm_role_nm_registration_check then refuses when the
-# pipeline's own registration names another repository. Any other mode, or none,
-# publishes through gh and keeps the first of upstream, github, origin that is
-# configured, in the order gh prefers. Empty when the repo has no such remote.
+# whose pull request destination is the origin remote alone, so only origin
+# counts here after verifying local git config is readable. Any other mode, or
+# none, publishes through gh and honors remote.<name>.gh-resolved (failing
+# closed on unreadable/malformed config, conflicting targets, missing URLs, or
+# malformed slugs), falling back to upstream, github, origin only when no
+# non-false gh-resolved entry is configured on a valid local config.
 fm_role_publication_target() {
-  local dir=$1 mode=${2:-} remote url="" remotes
+  local dir=$1 mode=${2:-} remote url="" remotes raw rc=0 val rname ident resolved=""
+  local r_url r_ident r_host
   case $mode in
-  no-mistakes) remotes=origin ;;
-  *) remotes='upstream github origin' ;;
+  no-mistakes)
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
+      git -C "$dir" config --includes --list >/dev/null 2>&1 || return 0
+    remotes=origin
+    ;;
+  *)
+    raw=$(python3 - "$dir" <<'PY'
+import os, subprocess, sys
+d = sys.argv[1]
+env = os.environ.copy()
+env["GIT_CONFIG_GLOBAL"] = "/dev/null"
+env["GIT_CONFIG_SYSTEM"] = "/dev/null"
+chk = subprocess.run(["git", "-C", d, "config", "--includes", "--null", "--list"], env=env, capture_output=True)
+if chk.returncode != 0:
+    sys.exit(2)
+p = subprocess.run(
+    ["git", "-C", d, "config", "--includes", "--null", "--get-regexp", r"^remote\..*\.gh-resolved$"],
+    env=env, capture_output=True,
+)
+if p.returncode >= 2:
+    sys.exit(2)
+if p.returncode == 1:
+    sys.exit(1)
+last_by_remote = {}
+order = []
+for rec in p.stdout.split(b"\x00"):
+    if not rec:
+        continue
+    if b"\n" not in rec:
+        # Valueless boolean key (e.g. `gh-resolved` with no `= value`) fails closed.
+        sys.exit(2)
+    k_b, v_b = rec.split(b"\n", 1)
+    k = k_b.decode("utf-8", errors="replace").strip()
+    v = v_b.decode("utf-8", errors="replace").strip()
+    if not (k.startswith("remote.") and k.endswith(".gh-resolved")):
+        sys.exit(2)
+    rname = k[len("remote."):-len(".gh-resolved")]
+    if not rname or "\t" in rname or "\n" in rname:
+        sys.exit(2)
+    if rname not in last_by_remote:
+        order.append(rname)
+    last_by_remote[rname] = v
+for r in order:
+    print(f"{r}\t{last_by_remote[r]}")
+PY
+    ) || rc=$?
+    if [ "$rc" -ge 2 ]; then
+      return 0
+    elif [ "$rc" -eq 0 ]; then
+      while IFS=$'\t' read -r rname val || [ -n "$rname" ]; do
+        [ -n "$rname" ] || continue
+        if [ "$val" = "false" ]; then
+          continue
+        fi
+        if [ -z "$val" ]; then
+          return 0
+        fi
+        if [ "$val" = "base" ]; then
+          GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
+            git -C "$dir" config --includes --get "remote.$rname.url" >/dev/null 2>&1 || return 0
+          url=$(git -C "$dir" remote get-url "$rname" 2>/dev/null) || return 0
+          [ -n "$url" ] || return 0
+          ident=$(fm_role_remote_identity "$url" "$dir")
+          [ -n "$ident" ] || return 0
+        else
+          case $val in
+          /*|*/|*//*|*.git|*/*/*/*)
+            return 0
+            ;;
+          */*/*)
+            ident=$(fm_role_scope_norm "$val")
+            fm_role_scope_valid "$ident" || return 0
+            ;;
+          */*)
+            r_host="github.com"
+            if r_url=$(GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null git -C "$dir" config --includes --get "remote.$rname.url" 2>/dev/null) && [ -n "$r_url" ]; then
+              r_ident=$(fm_role_remote_identity "$r_url" "$dir")
+              case $r_ident in
+                local/*|path:*|"") ;;
+                */*/*) r_host=${r_ident%%/*} ;;
+              esac
+            fi
+            ident=$(fm_role_scope_norm "$r_host/$val")
+            fm_role_scope_valid "$ident" || return 0
+            ;;
+          *)
+            return 0
+            ;;
+          esac
+        fi
+        if [ -z "$resolved" ]; then
+          resolved=$ident
+        elif [ "$resolved" != "$ident" ]; then
+          return 0
+        fi
+      done <<EOF
+$raw
+EOF
+      if [ -n "$resolved" ]; then
+        printf '%s\n' "$resolved"
+        return 0
+      fi
+    fi
+    remotes='upstream github origin'
+    ;;
   esac
   for remote in $remotes; do
     if url=$(git -C "$dir" remote get-url "$remote" 2>/dev/null) && [ -n "$url" ]; then
@@ -256,6 +359,7 @@ fm_role_publication_target() {
   [ -n "$url" ] || return 0
   fm_role_remote_identity "$url" "$dir"
 }
+
 
 # fm_role_nm_registered_urls <project-dir> <db> - read-only: print the
 # upstream_url of every registration whose working path is the project's

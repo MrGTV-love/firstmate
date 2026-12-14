@@ -127,6 +127,22 @@ def load_runner_module():
     return _RUNNER_MODULE[0]
 
 
+def process_plan_refusal(plan_obj):
+    """Why a plan's process or limits is not designed, every gap at once, or None; bin/fm-process-plan.py owns the rules."""
+    owner = BIN / "fm-process-plan.py"
+    try:
+        spec = importlib.util.spec_from_file_location("fm_process_plan", owner)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        gaps = module.plan_gaps(plan_obj)
+    except Exception as exc:
+        return (f"{owner} could not judge this plan ({type(exc).__name__}: {exc}); this is a fault in the check, not in the plan. "
+                "Fix it on main in its own PR, then run this command again on the unchanged plan")
+    if not gaps:
+        return None
+    return "no reviewer was started, because the plan's process or limits has gaps: " + "; ".join(gaps) + f". To see a plan that passes, run: python3 {owner} example"
+
+
 def derive_model_family(model_id):
     mod = load_record_module()
     try:
@@ -3499,6 +3515,9 @@ def run_pre_code_check(args):
     sha_bytes, _ = read_regular_file(record_dir / "case-plan.sha256")
     if sha_bytes.decode("utf-8").split()[0].lower() != plan_sha:
         return {"ok": False, "reason": "case-plan.sha256 mismatch"}
+    undesigned = process_plan_refusal(plan_obj)
+    if undesigned:
+        return {"ok": False, "reason": undesigned}
 
     eval_bytes = eval_sha = eval_plan_obj = None
     eval_fields = {}
@@ -3566,6 +3585,13 @@ def run_pre_code_check(args):
             f"Eval-Plan-SHA256: {eval_sha}" if eval_sha else "",
             f"Design-SHA256: {design_sha}" if design_sha else "",
             "Review staged case-plan.json, eval-plan.json (if present), design.md, and contract.md.",
+            "A script has checked that process and limits are complete in form. Look for what it cannot know:",
+            "1. a step the work needs, landing and recovery included, that process leaves out, or one this change alters that is not marked new;",
+            "2. a way a step marked new can fail that its fails leaves out;",
+            "3. an existing step whose observed does not show it run through to the next step, or met a refusal that nothing cleared;",
+            "4. a refusal that often stops good work, or whose remedy would not work as written;",
+            "5. a number in the design that stops, caps or delays work and is not in limits.",
+            "One that can really happen is blocking. An existing step needs its rehearsal, not a list of its failures.",
             "Write pre-code-check.md in this directory with leading headers:",
             f"Model: {rev_entry['model']}",
             f"Round: {round_num}/2",

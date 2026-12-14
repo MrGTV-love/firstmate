@@ -91,13 +91,24 @@ case "$LOCK_ATTEMPTS" in ''|*[!0-9]*|0) LOCK_ATTEMPTS=50 ;; esac
 
 # shellcheck source=bin/fm-hook-host-lib.sh
 . "$SCRIPT_DIR/fm-hook-host-lib.sh"
-if fm_is_non_supervisor_session; then
-  [ -t 0 ] || cat >/dev/null 2>&1 || true
-  exit 0
-fi
-
 # shellcheck source=bin/fm-primary-scope-lib.sh
 . "$SCRIPT_DIR/fm-primary-scope-lib.sh"
+
+PAYLOAD=$(cat 2>/dev/null || true)
+[ -n "$PAYLOAD" ] || exit 0
+command -v jq >/dev/null 2>&1 || exit 0
+
+PAYLOAD_SID=
+fm_posture_payload_session_id_to PAYLOAD_SID "$PAYLOAD"
+fm_supervisor_hook_active "$FM_ROOT" "$FM_HOME" "$STATE" "$PAYLOAD_SID" || exit 0
+if [ -n "${FM_POSTURE_EFFECTIVE_HOME:-}" ]; then
+  FM_HOME=$FM_POSTURE_EFFECTIVE_HOME
+  STATE=$FM_POSTURE_EFFECTIVE_STATE
+  OWNER="$STATE/.cursor-park-owner"
+  OWNER_LOCK="$STATE/.cursor-park-owner.lock"
+  BUDGET_FILE="$STATE/.turnend-cursor-blocks"
+fi
+
 # shellcheck source=bin/fm-supervision-lib.sh
 . "$SCRIPT_DIR/fm-supervision-lib.sh"
 # shellcheck source=bin/fm-wake-lib.sh
@@ -112,10 +123,6 @@ GRACE=${FM_GUARD_GRACE:-$(fm_poll_derived_grace)}
 # shellcheck source=bin/fm-operational-input.sh
 . "$SCRIPT_DIR/fm-operational-input.sh"
 
-PAYLOAD=$(cat 2>/dev/null || true)
-[ -n "$PAYLOAD" ] || exit 0
-command -v jq >/dev/null 2>&1 || exit 0
-
 # A malformed payload is uncertainty, not a reason to park: fail open and let
 # the pull guard report the problem on the next fleet command.
 LOOP_COUNT=$(printf '%s' "$PAYLOAD" | jq -r '
@@ -128,8 +135,6 @@ LOOP_COUNT=$(printf '%s' "$PAYLOAD" | jq -r '
 case "$LOOP_COUNT" in ''|*[!0-9]*) exit 0 ;; esac
 SESSION_ID=$(printf '%s' "$PAYLOAD" | jq -r '.session_id // "unknown"' 2>/dev/null || printf 'unknown')
 case "$SESSION_ID" in ''|*[!A-Za-z0-9._-]*) SESSION_ID=unknown ;; esac
-
-fm_supervisor_hook_active "$FM_ROOT" "$FM_HOME" "$STATE" || exit 0
 
 # Pi-host stand-down: docs/turnend-guard.md owns the PI_CODING_AGENT /
 # CURSOR_AGENT / CURSOR_INVOKED_AS contract summarized in this script's header.

@@ -20,6 +20,13 @@ error messages that name the exact fix:
      .github/workflows/ci.yml (or any ci-main-full rolling-main matrix) unless
      the pull_request line carries a non-expired human-approved exception:
      # correct-lint: allow-pr-matrix reason=<...> expires=<YYYY-MM-DD> approved-by=<human>
+  6. Direct gh pr merge / gh-axi pr merge guard (diff-ratchet): refuses direct
+     merge CLI calls outside bin/fm-pr-merge.sh.
+  7. PR Gate FM_LINUX_FULL_RUNNER guard (always-on): refuses
+     FM_LINUX_FULL_RUNNER anywhere in parsed YAML scalars or keys of
+     .github/workflows/pr-gate.yml or .github/workflows/pr-gate.yaml so PR Gate
+     routes trusted same-repo Linux jobs to literal 'fm-linux' instead of
+     starving the Lima pool via repo-wide FM_LINUX_FULL_RUNNER.
 
 Usage:
   fm-correct-lint.py [--root DIR] [--base REF] [--today YYYY-MM-DD] [-h|--help]
@@ -31,11 +38,21 @@ from __future__ import annotations
 import argparse
 import ast
 import datetime
+import errno
+import json
 import os
 import re
+import shutil
+import signal
+import stat
 import subprocess
 import sys
 from pathlib import Path
+
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+from fm_correct_merge_lint import check_no_direct_gh_pr_merge as _check_no_direct_gh_pr_merge_impl
 
 try:
     import yaml
@@ -377,6 +394,324 @@ def check_no_heavy_pr_matrix_workflow(root: Path, today: datetime.date) -> list[
     return findings
 
 
+def check_no_direct_gh_pr_merge(
+    root: Path,
+    changed_shell: dict[str, set[int]],
+    changed_py: dict[str, set[int]],
+) -> list[str]:
+    return _check_no_direct_gh_pr_merge_impl(root, changed_shell, changed_py)
+
+
+_PR_GATE_RUBY_VALIDATOR = r"""
+require "psych"
+require "json"
+
+class BudgetError < StandardError; end
+class ValidationError < StandardError; end
+
+class WorkflowValidator < Psych::Handler
+  attr_reader :hits
+
+  def initialize
+    @events = 0
+    @depth = 0
+    @start_line = 1
+    @defined_anchors = {}
+    @active_anchors = {}
+    @anchor_stack = []
+    @hits = []
+  end
+
+  def event_location(start_line, _sc, _el, _ec)
+    @start_line = start_line + 1
+  end
+
+  def bump!
+    @events += 1
+    raise BudgetError, "exceeds 50000 YAML events" if @events > 50_000
+  end
+
+  def start_stream(_encoding); bump!; end
+  def end_stream; bump!; end
+
+  def start_document(_version, _tag_directives, _implicit)
+    bump!
+    @defined_anchors.clear
+    @active_anchors.clear
+    @anchor_stack.clear
+  end
+
+  def end_document(_implicit); bump!; end
+
+  def open_container(anchor, tag)
+    bump!
+    raise ValidationError, "explicit YAML tag #{tag} is not permitted" if tag && !tag.empty?
+    @depth += 1
+    raise BudgetError, "exceeds 128 YAML syntactic nesting depth" if @depth > 128
+    if anchor && !anchor.empty?
+      raise ValidationError, "recursive YAML anchor redefinition &#{anchor}" if @active_anchors[anchor]
+      @active_anchors[anchor] = true
+      @anchor_stack.push(anchor)
+    else
+      @anchor_stack.push(nil)
+    end
+  end
+
+  def close_container
+    bump!
+    @depth -= 1
+    a = @anchor_stack.pop
+    if a
+      @active_anchors.delete(a)
+      @defined_anchors[a] = true
+    end
+  end
+
+  def start_mapping(anchor, tag, _implicit, _style); open_container(anchor, tag); end
+  def end_mapping; close_container; end
+  def start_sequence(anchor, tag, _implicit, _style); open_container(anchor, tag); end
+  def end_sequence; close_container; end
+
+  def scalar(value, anchor, tag, _plain, _quoted, _style)
+    bump!
+    raise ValidationError, "explicit YAML tag #{tag} is not permitted" if tag && !tag.empty?
+    if anchor && !anchor.empty?
+      raise ValidationError, "recursive YAML anchor redefinition &#{anchor}" if @active_anchors[anchor]
+      @defined_anchors[anchor] = true
+    end
+    @hits.push([@start_line, value]) if value.include?("FM_LINUX_FULL_RUNNER")
+  end
+
+  def alias(anchor)
+    bump!
+    raise ValidationError, "recursive YAML alias cycle *#{anchor}" if @active_anchors[anchor]
+    raise ValidationError, "undefined YAML alias *#{anchor}" unless @defined_anchors[anchor]
+  end
+end
+
+batch = JSON.parse(STDIN.binmode.read.force_encoding("UTF-8"))
+results = batch.map do |item|
+  fname = item.fetch("name")
+  src = item.fetch("text")
+  begin
+    v = WorkflowValidator.new
+    Psych::Parser.new(v).parse(src)
+    { "name" => fname, "ok" => true, "hits" => v.hits }
+  rescue Psych::Exception, BudgetError, ValidationError, SystemStackError, NoMemoryError, StandardError => e
+    { "name" => fname, "ok" => false, "error" => e.message.to_s }
+  end
+end
+STDOUT.write(JSON.generate({ "results" => results }))
+"""
+
+
+def _safe_close_fd(fd: int | None) -> None:
+    if fd is not None:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def _reap_timed_out_process_group(proc: subprocess.Popen[bytes]) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    for stream in (proc.stdin, proc.stdout, proc.stderr):
+        if stream is not None:
+            try:
+                stream.close()
+            except OSError:
+                pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+    proc.wait()
+
+
+def check_pr_gate_no_full_runner_var(root: Path) -> list[str]:
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    cloexec = getattr(os, "O_CLOEXEC", 0)
+    nonblock = getattr(os, "O_NONBLOCK", 0)
+    dir_flags = os.O_RDONLY | os.O_DIRECTORY | nofollow | cloexec
+    sub_dir_flags = dir_flags | nonblock
+    file_flags = os.O_RDONLY | nofollow | nonblock | cloexec
+    byte_span = 4 * 1024 * 1024
+
+    root_fd: int | None = None
+    dot_github_fd: int | None = None
+    workflows_fd: int | None = None
+    custody_findings: list[str] = []
+    captured_files: list[tuple[str, str]] = []
+
+    try:
+        try:
+            root_fd = os.open(str(root), dir_flags)
+        except OSError as exc:
+            return [f".github/workflows/pr-gate.yml: cannot open workflow directory safely: {exc}"]
+        try:
+            dot_github_fd = os.open(".github", sub_dir_flags, dir_fd=root_fd)
+        except OSError as exc:
+            if exc.errno == errno.ENOENT:
+                return []
+            return [f".github/workflows/pr-gate.yml: cannot open workflow directory safely: {exc}"]
+        try:
+            workflows_fd = os.open("workflows", sub_dir_flags, dir_fd=dot_github_fd)
+        except OSError as exc:
+            if exc.errno == errno.ENOENT:
+                return []
+            return [f".github/workflows/pr-gate.yml: cannot open workflow directory safely: {exc}"]
+
+        for fname in ("pr-gate.yml", "pr-gate.yaml"):
+            try:
+                fd = os.open(fname, file_flags, dir_fd=workflows_fd)
+            except OSError as exc:
+                if exc.errno == errno.ENOENT:
+                    continue
+                custody_findings.append(f".github/workflows/{fname}: cannot open workflow file safely: {exc}")
+                continue
+
+            chunks: list[bytes] = []
+            oversize = False
+            not_regular = False
+            read_err: OSError | None = None
+            try:
+                st = os.fstat(fd)
+                if not stat.S_ISREG(st.st_mode):
+                    not_regular = True
+                else:
+                    total = 0
+                    oversize = st.st_size > byte_span
+                    while not oversize:
+                        chunk = os.read(fd, 65536)
+                        if not chunk:
+                            break
+                        chunks.append(chunk)
+                        total += len(chunk)
+                        if total > byte_span:
+                            oversize = True
+            except OSError as exc:
+                read_err = exc
+            finally:
+                _safe_close_fd(fd)
+
+            if read_err is not None:
+                custody_findings.append(f".github/workflows/{fname}: cannot read workflow file safely: {read_err}")
+                continue
+            if not_regular:
+                custody_findings.append(f".github/workflows/{fname}: workflow path is not a regular file")
+                continue
+            if oversize:
+                custody_findings.append(f".github/workflows/{fname}: exceeds 4194304-byte workflow size limit")
+                continue
+
+            raw_bytes = b"".join(chunks)
+            if b"\x00" in raw_bytes:
+                custody_findings.append(f".github/workflows/{fname}: contains NUL byte in workflow YAML")
+                continue
+            try:
+                text = raw_bytes.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                custody_findings.append(f".github/workflows/{fname}: invalid UTF-8 in workflow YAML: {exc}")
+                continue
+            captured_files.append((fname, text))
+    finally:
+        _safe_close_fd(workflows_fd)
+        _safe_close_fd(dot_github_fd)
+        _safe_close_fd(root_fd)
+
+    if not captured_files:
+        return custody_findings
+
+    ruby_bin = shutil.which("ruby")
+    if not ruby_bin:
+        return custody_findings + [
+            f".github/workflows/{fname}: cannot parse workflow YAML safely: ruby executable not found"
+            for fname, _ in captured_files
+        ]
+
+    payload = json.dumps([{"name": n, "text": t} for n, t in captured_files]).encode("utf-8")
+    try:
+        proc = subprocess.Popen(
+            [ruby_bin, "-rpsych", "-rjson", "-e", _PR_GATE_RUBY_VALIDATOR],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+    except OSError as exc:
+        return custody_findings + [
+            f".github/workflows/{fname}: cannot parse workflow YAML safely: {exc}"
+            for fname, _ in captured_files
+        ]
+
+    try:
+        # measured: value=3.0 date=2026-12-13 host=Mac-Studio margin=7 samples=35 max=0.3855 stopped=0 runaway=hung-ruby-yaml-parser
+        out_bytes, err_bytes = proc.communicate(input=payload, timeout=3.0)
+    except subprocess.TimeoutExpired:
+        _reap_timed_out_process_group(proc)
+        return custody_findings + [
+            f".github/workflows/{fname}: cannot parse workflow YAML safely: ruby parser timed out"
+            for fname, _ in captured_files
+        ]
+
+    if proc.returncode != 0:
+        err_msg = err_bytes.decode("utf-8", errors="replace").strip() or f"ruby exited {proc.returncode}"
+        return custody_findings + [
+            f".github/workflows/{fname}: cannot parse workflow YAML safely: {err_msg}"
+            for fname, _ in captured_files
+        ]
+
+    try:
+        parsed = json.loads(out_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        return custody_findings + [
+            f".github/workflows/{fname}: cannot parse workflow YAML safely: invalid parser JSON ({exc})"
+            for fname, _ in captured_files
+        ]
+
+    results = parsed.get("results") if isinstance(parsed, dict) else None
+    if not isinstance(results, list) or len(results) != len(captured_files):
+        return custody_findings + [
+            f".github/workflows/{fname}: cannot parse workflow YAML safely: malformed parser results payload"
+            for fname, _ in captured_files
+        ]
+
+    findings = list(custody_findings)
+    for (fname, _), entry in zip(captured_files, results):
+        if not isinstance(entry, dict) or entry.get("name") != fname or not isinstance(entry.get("ok"), bool):
+            findings.append(
+                f".github/workflows/{fname}: cannot parse workflow YAML safely: mismatched parser result entry"
+            )
+            continue
+        if not entry["ok"]:
+            detail = entry.get("error") if isinstance(entry.get("error"), str) and entry.get("error") else "invalid YAML"
+            findings.append(f".github/workflows/{fname}: cannot parse workflow YAML safely: {detail}")
+            continue
+        hits = entry.get("hits")
+        if not isinstance(hits, list):
+            findings.append(f".github/workflows/{fname}: cannot parse workflow YAML safely: invalid hits list")
+            continue
+        for hit in hits:
+            if (
+                not isinstance(hit, list)
+                or len(hit) != 2
+                or not (isinstance(hit[0], int) and not isinstance(hit[0], bool) and hit[0] >= 1)
+                or not isinstance(hit[1], str)
+            ):
+                findings.append(f".github/workflows/{fname}: cannot parse workflow YAML safely: malformed hit tuple")
+                break
+            findings.append(
+                f".github/workflows/{fname}:{hit[0]}: references FM_LINUX_FULL_RUNNER, which diverts 24-wide "
+                "ci.yml matrices onto Lima slots when set repo-wide; route trusted same-repo Linux jobs to "
+                "literal 'fm-linux' (github.event_name != 'pull_request' || "
+                "github.event.pull_request.head.repo.full_name == github.repository) or 'ubuntu-latest'"
+            )
+    return findings
+
+
 def resolve_base(root: Path, explicit_base: str | None) -> str:
     if explicit_base:
         base_ref = explicit_base
@@ -435,6 +770,8 @@ def main(argv: list[str] | None = None) -> int:
     findings.extend(check_protected_classes_alignment(root))
     findings.extend(check_review_runner_no_shell_tools(root))
     findings.extend(check_no_heavy_pr_matrix_workflow(root, today))
+    findings.extend(check_no_direct_gh_pr_merge(root, changed_shell, changed_py))
+    findings.extend(check_pr_gate_no_full_runner_var(root))
 
     if findings:
         for item in findings:

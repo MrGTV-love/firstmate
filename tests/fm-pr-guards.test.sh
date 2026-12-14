@@ -72,24 +72,25 @@ test_clean_branch_passes_every_guard() {
   run_guards
   [ "$RC" -eq 0 ] || fail "a clean branch must pass (rc=$RC): $OUT"
   local check
-  for check in size refcheck sweep defaults correct enforce touched; do
+  for check in size ratchet ratchet-baseline refcheck sweep defaults correct enforce touched; do
     expect_in_out "clean branch" "PR_GUARD $check rc=0"
   done
-  expect_in_out "clean branch" "PR_GUARDS_SUMMARY checks=7 failed=0 base=$(gitc rev-parse main)"
+  expect_in_out "clean branch" "PR_GUARDS_SUMMARY checks=9 failed=0 base=$(gitc rev-parse main)"
   pass "a clean branch passes every guard against the default base"
 }
 
-test_oversized_test_file_is_reported_not_failed() {
+test_oversized_test_file_is_advisory_in_size_and_blocked_by_ratchet() {
   reset_topic
   add_oversized_test
   commit_topic "add an oversized test file"
   run_guards --base main
-  [ "$RC" -eq 0 ] || fail "an oversized test file must not fail the guards (rc=$RC): $OUT"
+  [ "$RC" -eq 1 ] || fail "a new oversized test file must fail ratchet while size stays advisory (rc=$RC): $OUT"
   expect_in_out "size advisory" "advisory: tests/fm-fixture-oversized.test.sh: 1005 lines is over the 1000-line target"
   expect_in_out "size advisory" "PR_GUARD size rc=0"
-  expect_in_out "size advisory" "PR_GUARDS_SUMMARY checks=7 failed=0"
+  expect_in_out "ratchet block" "PR_GUARD ratchet rc=1"
+  expect_in_out "size summary" "PR_GUARDS_SUMMARY checks=9 failed=1"
   case "$OUT" in *"advisory: tests/fm-backend-herdr.test.sh"*) fail "an untouched oversized file must not be reported: $OUT" ;; esac
-  pass "an oversized test file the branch adds is reported and every guard passes"
+  pass "size guard stays advisory while size ratchet blocks a new oversized test addition"
 }
 
 test_unmapped_refusal_site_fails() {
@@ -101,7 +102,7 @@ test_unmapped_refusal_site_fails() {
   expect_in_out "unmapped site" "VIOLATION S1 site:bin/fm-fixture-skill-picker.mjs:"
   expect_in_out "unmapped site" "PR_GUARD enforce rc=1"
   expect_in_out "unmapped site" "PR_GUARD touched rc=1"
-  expect_in_out "unmapped site" "PR_GUARDS_SUMMARY checks=7 failed=2"
+  expect_in_out "unmapped site" "PR_GUARDS_SUMMARY checks=9 failed=2"
   pass "a refusal site in a new runtime file that maps to no guard fails"
 }
 
@@ -114,9 +115,21 @@ test_unresolvable_base_is_a_usage_error() {
   pass "an unresolvable base exits 2 before any guard runs"
 }
 
+test_compliant_new_files_and_excluded_fixtures_pass() {
+  reset_topic
+  awk 'BEGIN { print "#!/usr/bin/env bash"; for (i = 1; i < 800; i++) print "# ok " i }' >"$COPY/bin/fm-ok-800.sh"
+  awk 'BEGIN { print "#!/usr/bin/env bash"; for (i = 1; i <= 1050; i++) print "# fix " i }' >"$COPY/tests/fixtures/ok-big.sh"
+  commit_topic "add 800L prod and excluded fixture"
+  run_guards --base main
+  [ "$RC" -eq 0 ] || fail "800L prod and excluded fixture must pass (rc=$RC): $OUT"
+  expect_in_out "compliant" "PR_GUARDS_SUMMARY checks=9 failed=0"
+  pass "800-line production script and oversized fixture pass every PR guard"
+}
+
 fm_test_run_cases \
   test_clean_branch_passes_every_guard \
-  test_oversized_test_file_is_reported_not_failed \
+  test_oversized_test_file_is_advisory_in_size_and_blocked_by_ratchet \
   test_unmapped_refusal_site_fails \
   test_unresolvable_base_is_a_usage_error \
+  test_compliant_new_files_and_excluded_fixtures_pass \
   -- "$@"

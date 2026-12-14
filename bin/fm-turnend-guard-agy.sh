@@ -78,6 +78,19 @@ $ASK_AT_CEILING"
 
 # shellcheck source=bin/fm-primary-scope-lib.sh
 . "$SCRIPT_DIR/fm-primary-scope-lib.sh"
+
+PAYLOAD=$(cat 2>/dev/null || true)
+[ -n "$PAYLOAD" ] || allow_stop
+command -v jq >/dev/null 2>&1 || allow_stop
+
+PAYLOAD_SID=
+fm_posture_payload_session_id_to PAYLOAD_SID "$PAYLOAD"
+fm_supervisor_hook_active "$FM_ROOT" "$FM_HOME" "$STATE" "$PAYLOAD_SID" || allow_stop
+if [ -n "${FM_POSTURE_EFFECTIVE_HOME:-}" ]; then
+  FM_HOME=$FM_POSTURE_EFFECTIVE_HOME
+  STATE=$FM_POSTURE_EFFECTIVE_STATE
+fi
+
 # shellcheck source=bin/fm-supervision-lib.sh
 . "$SCRIPT_DIR/fm-supervision-lib.sh"
 # shellcheck source=bin/fm-wake-lib.sh
@@ -87,12 +100,6 @@ GRACE=${FM_GUARD_GRACE:-$(fm_poll_derived_grace)}
 . "$SCRIPT_DIR/fm-session-lock-lib.sh"
 # shellcheck source=bin/fm-supervision-engine-lib.sh
 . "$SCRIPT_DIR/fm-supervision-engine-lib.sh"
-
-PAYLOAD=$(cat 2>/dev/null || true)
-[ -n "$PAYLOAD" ] || allow_stop
-command -v jq >/dev/null 2>&1 || allow_stop
-
-fm_supervisor_hook_active "$FM_ROOT" "$FM_HOME" "$STATE" || allow_stop
 
 TERM_REASON=$(printf '%s' "$PAYLOAD" | jq -r '.terminationReason // empty' 2>/dev/null || true)
 if [ -n "$TERM_REASON" ] && [ "$TERM_REASON" != "NO_TOOL_CALL" ]; then

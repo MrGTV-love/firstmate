@@ -14,6 +14,7 @@ fm-open-loops-delivery.test.sh
 fm-open-loops-drain.test.sh
 fm-open-loops-episodes.test.sh
 fm-open-loops-inbox.test.sh
+fm-open-loops-orphan.test.sh
 fm-open-loops-silence.test.sh
 fm-open-loops-steer-result.test.sh
 fm-open-loops.test.sh
@@ -25,12 +26,15 @@ fm-pr-degraded-watch.test.sh
 fm-pr-merge-checks.test.sh
 fm-pr-merge-forges.test.sh
 fm-pr-merge-mixed-family.test.sh
+fm-pr-merge-stacked-recovery.test.sh
+fm-pr-merge-stacked.test.sh
 fm-pr-merge-taskless.test.sh
 fm-pr-merge.test.sh
 fm-pr-poll-template-update.test.sh
 fm-pr-ready-reconcile.test.sh
 fm-pr-reviewers.test.sh
 fm-pr-state.test.sh
+fm-process-plan.test.sh
 fm-review-diff.test.sh
 fm-review-record-captain-word.test.sh
 fm-review-record-taskless.test.sh
