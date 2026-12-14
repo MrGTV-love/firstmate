@@ -5721,6 +5721,15 @@ def git(*args):
     return subprocess.run(['git', '-C', str(ROOT), *args], capture_output=True, text=True, check=True).stdout
 
 
+def flagged_bin_sources():
+    """Tracked bin source paths hidden from git diff by index flags."""
+    raw = subprocess.run(
+        ['git', '-C', str(ROOT), 'ls-files', '-v', '-z', '--', 'bin'],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    return [entry[2:] for entry in raw.split('\0') if len(entry) > 2 and entry[1] == ' ' and entry[0] != 'H']
+
+
 def changed_bin_sources(base):
     """Legacy bin source paths that differ from base or are untracked.
 
@@ -5728,7 +5737,8 @@ def changed_bin_sources(base):
     them can only repeat a comparison that already holds. This keeps the guard
     proportional to the edit while preserving the full baseline comparison for
     every changed, added, renamed, and untracked source, including ignored
-    untracked files that the previous full-tree scan inspected.
+    untracked files and tracked paths hidden by index flags that the previous
+    full-tree scan inspected.
     """
     diff = subprocess.run(
         ['git', '-C', str(ROOT), 'diff', '--name-only', '--no-renames', '-z', base, '--', 'bin'],
@@ -5738,8 +5748,9 @@ def changed_bin_sources(base):
         ['git', '-C', str(ROOT), 'ls-files', '--others', '-z', '--', 'bin'],
         capture_output=True, text=True, check=True,
     ).stdout
+    flagged = flagged_bin_sources()
     return sorted({
-        path for path in (*diff.split('\0'), *untracked.split('\0'))
+        path for path in (*diff.split('\0'), *untracked.split('\0'), *flagged)
         if path and Path(path).suffix in ('.sh', '.py', '.js', '.ts', '.pl')
     })
 
