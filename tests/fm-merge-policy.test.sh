@@ -40,6 +40,30 @@ mp_write_policy() {
 JSON
 }
 
+mp_run_pty_merge() {
+  local case_dir=$1 url=$2; shift 2
+  python3 - "$case_dir" "$ROOT" "$url" "$@" <<'PY'
+import os, pty, shlex, subprocess, sys
+cd, root, url, extra = sys.argv[1], sys.argv[2], sys.argv[3], " ".join(shlex.quote(a) for a in sys.argv[4:])
+m, s = pty.openpty()
+cmd = f". '{root}/tests/fm-pr-merge-helpers.sh'; run_pr_merge '{cd}' task-x1 '{url}' {extra}"
+env = {k: v for k, v in os.environ.items() if k not in ("FM_TASK_ID", "FM_AUTONOMOUS_LOOP", "FM_PR_AUTO_REVIEW_ACTIVE", "FM_SUPERVISION_ACTOR")}
+env["FM_TEST_SKIP_ORPHAN_REAP"] = "1"
+p = subprocess.Popen(["bash", "-c", cmd], stdin=s, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+os.close(s); res = p.communicate()[0].decode(); os.close(m); print(res); raise SystemExit(p.returncode)
+PY
+}
+
+mp_dod_carryover() {
+  local ar_py=$1 case_dir=$2 url=$3 sha=$4
+  FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" python3 -c '
+import importlib.util, sys
+sp = importlib.util.spec_from_file_location("ar", sys.argv[1]); ar = importlib.util.module_from_spec(sp); sp.loader.exec_module(ar)
+h = ar.Home()
+print(ar.try_dod_registry_carryover(h, "task-x1", sys.argv[2], sys.argv[3], sys.argv[4], ar.read_meta(h, "task-x1"), ar.Sidecar(h, "task-x1", sys.argv[2]), {"groups": {"ship": [{"model": "gpt-5.1-codex", "family": "openai"}]}}))
+' "$ar_py" "$url" "$sha" "$(cat "$case_dir/github-base")" 2>/dev/null || true
+}
+
 mp_setup_repair_checkout() {
   local case_dir=$1 rel_path=${2:-bin/fm-duration.py} fail_guard=${3:-0}
   local wt="$case_dir/wt"
@@ -158,19 +182,32 @@ pop_home = case_dir / "pop-home"
 pol = mp.load_merge_policy(home_dir=pop_home)
 assert pol.rule_id == "independent-review-and-green-ci-v1" and pol.source_path.endswith("docs/merge-policy.json")
 
-# 3. Copied bin/ without sibling docs/ resolves FM_ROOT_OVERRIDE; WITH corrupt sibling fails closed
+# 3. Copied bin/: absent sibling falls back to FM_ROOT_OVERRIDE; symlinked sibling or FM_ROOT docs fails closed; real sibling loads cleanly; corrupt fails closed
 cop_root = case_dir / "copied-no-docs"
 (cop_root / "bin").mkdir(parents=True)
 for fn in ("fm_merge_policy.py", "fm_review_policy.py"):
     (cop_root / "bin" / fn).write_text((root / "bin" / fn).read_text())
-r_ok = subprocess.run([sys.executable, str(cop_root / "bin" / "fm_merge_policy.py"), "query", "--field", "rule_id"],
-                      env={**os.environ, "FM_ROOT_OVERRIDE": str(root), "FM_HOME": str(pop_home)}, capture_output=True, text=True)
+cop_cmd = [sys.executable, str(cop_root / "bin" / "fm_merge_policy.py"), "query", "--field", "rule_id"]
+r_ok = subprocess.run(cop_cmd, env={**os.environ, "FM_ROOT_OVERRIDE": str(root), "FM_HOME": str(pop_home)}, capture_output=True, text=True)
 assert r_ok.returncode == 0 and r_ok.stdout.strip() == "independent-review-and-green-ci-v1", r_ok.stderr
 
-(cop_root / "docs").mkdir()
+ext_docs = case_dir / "outside-docs"; ext_docs.mkdir()
+(ext_docs / "merge-policy.json").write_text(json.dumps({**ssot, "rule_id": "escaped-outside-v1"}), encoding="utf-8")
+sym_root = case_dir / "sym-fm-root"; sym_root.mkdir(); os.symlink(ext_docs, sym_root / "docs")
+r_sroot = subprocess.run(cop_cmd, env={**os.environ, "FM_ROOT_OVERRIDE": str(sym_root), "FM_HOME": str(pop_home)}, capture_output=True, text=True)
+assert r_sroot.returncode != 0 and "must not be a symlink" in r_sroot.stderr, f"symlinked FM_ROOT docs must fail closed: {r_sroot.stdout} {r_sroot.stderr}"
+
+os.symlink(ext_docs, cop_root / "docs")
+r_ssib = subprocess.run(cop_cmd, env={**os.environ, "FM_ROOT_OVERRIDE": str(root), "FM_HOME": str(pop_home)}, capture_output=True, text=True)
+assert r_ssib.returncode != 0 and "must not be a symlink" in r_ssib.stderr, f"symlinked sibling docs must fail closed: {r_ssib.stdout} {r_ssib.stderr}"
+
+(cop_root / "docs").unlink(); (cop_root / "docs").mkdir()
+(cop_root / "docs" / "merge-policy.json").write_text(json.dumps({**ssot, "rule_id": "full-tree-copy-v1"}), encoding="utf-8")
+r_full = subprocess.run(cop_cmd, env={**os.environ, "FM_ROOT_OVERRIDE": str(root), "FM_HOME": str(pop_home)}, capture_output=True, text=True)
+assert r_full.returncode == 0 and r_full.stdout.strip() == "full-tree-copy-v1", f"real sibling docs must load: {r_full.stderr}"
+
 (cop_root / "docs" / "merge-policy.json").write_text("{corrupt")
-r_bad = subprocess.run([sys.executable, str(cop_root / "bin" / "fm_merge_policy.py"), "query", "--field", "rule_id"],
-                       env={**os.environ, "FM_ROOT_OVERRIDE": str(root), "FM_HOME": str(pop_home)}, capture_output=True, text=True)
+r_bad = subprocess.run(cop_cmd, env={**os.environ, "FM_ROOT_OVERRIDE": str(root), "FM_HOME": str(pop_home)}, capture_output=True, text=True)
 assert r_bad.returncode != 0, "corrupt sibling SSOT must not fall back to FM_ROOT_OVERRIDE"
 
 # 4. CLI evaluate & query coverage
@@ -211,45 +248,25 @@ for name, body in (
     fp.write_text(body, encoding="utf-8")
     assert_fails(name, lambda p=fp: mp.load_merge_policy(policy_path=p))
 
-nul_p = neg_dir / "nul.json"
-nul_p.write_bytes(b'{\x00}')
+nul_p = neg_dir / "nul.json"; nul_p.write_bytes(b'{\x00}')
 assert_fails("nul-bytes", lambda: mp.load_merge_policy(policy_path=nul_p))
-
-sym_target = neg_dir / "real.json"
-sym_target.write_text(json.dumps(ssot))
-sym_p = neg_dir / "sym.json"
-os.symlink(sym_target, sym_p)
+sym_target = neg_dir / "real.json"; sym_target.write_text(json.dumps(ssot))
+sym_p = neg_dir / "sym.json"; os.symlink(sym_target, sym_p)
 assert_fails("symlink-policy", lambda: mp.load_merge_policy(policy_path=sym_p))
-
-hl_p = neg_dir / "hardlink.json"
-os.link(sym_target, hl_p)
+hl_p = neg_dir / "hardlink.json"; os.link(sym_target, hl_p)
 assert_fails("hardlink-policy", lambda: mp.load_merge_policy(policy_path=hl_p))
-
-sym_cfg_h = neg_dir / "sym-cfg-home"
-sym_cfg_h.mkdir()
-(neg_dir / "real-cfg").mkdir()
-os.symlink(neg_dir / "real-cfg", sym_cfg_h / "config")
+sym_cfg_h = neg_dir / "sym-cfg-home"; sym_cfg_h.mkdir(); (neg_dir / "real-cfg").mkdir(); os.symlink(neg_dir / "real-cfg", sym_cfg_h / "config")
 assert_fails("symlink-config-dir", lambda: mp.load_merge_policy(home_dir=sym_cfg_h))
-
-u_p = neg_dir / "unreadable.json"
-u_p.write_text(json.dumps(ssot))
-pre_fd = os.open(str(u_p), os.O_RDONLY)
-os.chmod(u_p, 0o000)
+u_p = neg_dir / "unreadable.json"; u_p.write_text(json.dumps(ssot)); pre_fd = os.open(str(u_p), os.O_RDONLY); os.chmod(u_p, 0o000)
 try:
     assert_fails("chmod-000", lambda: mp.load_merge_policy(policy_path=u_p))
     with __import__("unittest.mock").mock.patch("os.open", side_effect=lambda *a, **k: os.dup(pre_fd)):
         assert_fails("chmod-000-privileged", lambda: mp.load_merge_policy(policy_path=u_p))
 finally:
-    os.close(pre_fd)
-    os.chmod(u_p, 0o600)
-
-fifo_p = neg_dir / "fifo.json"
-os.mkfifo(fifo_p)
+    os.close(pre_fd); os.chmod(u_p, 0o600)
+fifo_p = neg_dir / "fifo.json"; os.mkfifo(fifo_p)
 assert_fails("fifo-policy", lambda: mp.load_merge_policy(policy_path=fifo_p))
-
-cfg_file_h = neg_dir / "cfg-file-home"
-cfg_file_h.mkdir()
-(cfg_file_h / "config").write_text("not-a-dir", encoding="utf-8")
+cfg_file_h = neg_dir / "cfg-file-home"; cfg_file_h.mkdir(); (cfg_file_h / "config").write_text("not-a-dir", encoding="utf-8")
 assert_fails("config-not-dir", lambda: mp.load_merge_policy(home_dir=cfg_file_h))
 
 cfg_000_h = neg_dir / "cfg-000-home"
@@ -301,15 +318,17 @@ PY
   rc_m=0; out=$(run_pr_merge "$case_dir" task-x1 "$MP_URL" 2>&1) || rc_m=$?
   expect_code 0 "$rc_m" "c01-cfg-absent-direct: absent override must load default docs/merge-policy.json and merge ($out)"
   assert_logged_gh_merge "$case_dir" 9 example/repo --squash
+  pass "R1/C01-docs-symlink: symlinked sibling and FM_ROOT docs directories rejected; normal, copied-bin FM_ROOT fallback, and full-tree copy load cleanly"
   pass "R1/C01: SSOT schema, populated/copied fallback, CLI, permission fail-closed, and absent-override positive invariants verified"
 }
 
 test_c02_active_rule_merges_protected_and_missing_line_and_fact_yes() {
-  local case_dir sha mode out rc
-  # Auto-review: Protected class: yes, meta protected=..., missing PASS line, yolo=off, loosens-yes all merge
-  for mode in protected-yes protected-missing loosens-yes; do
+  local case_dir sha mode dmode pcline out rc
+  # Auto-review: Protected class: yes, meta protected=..., missing/malformed PASS lines, yolo=off, loosens-yes all merge
+  for mode in protected-yes protected-missing protected-malformed loosens-yes; do
     case_dir=$(auto_case "c02-$mode")
     [ "$mode" != protected-yes ] || printf 'protected=destructive,security-sensitive\nyolo=off\n' >> "$case_dir/state/task-x1.meta"
+    [ "$mode" != protected-malformed ] || sed -i.bak 's/Protected class: maybe/Protected class: garbage/' "$case_dir/fake-runner.sh"
     auto_mode "$case_dir" "$AUTO_SONNET" "$mode"
     auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
     expect_code 1 "$(auto_merges "$case_dir")" "c02-$mode: active rule must merge PASS + green CI"
@@ -324,18 +343,25 @@ test_c02_active_rule_merges_protected_and_missing_line_and_fact_yes() {
   expect_code 1 "$(auto_merges "$case_dir")" "c02-dod-carry: carryover omitting Protected class merges under active rule"
   expect_code 0 "$(auto_calls "$case_dir")" "c02-dod-carry: no LLM call needed on carryover"
 
-  # Direct fm-pr-merge.sh (no auto-review env vars, yolo=off) merges Protected class: yes + meta protected=destructive
-  case_dir=$(make_case c02-direct-yes)
-  : > "$case_dir/explicit-review"
-  sha=$(git -C "$case_dir/wt" rev-parse HEAD)
-  add_gh_mocks "$case_dir" "$sha"
-  printf 'protected=destructive\nyolo=off\n' >> "$case_dir/state/task-x1.meta"
-  auto_report "$case_dir/rep.md" "$sha" PASS 'Protected class: yes - security-sensitive fixture'
-  auto_record_external "$case_dir" "$case_dir/rep.md" PASS "$AUTO_SONNET" '{"all":["gpt-5.1-codex"]}' '["all"]'
-  rc=0; out=$(run_pr_merge "$case_dir" task-x1 "$MP_URL" 2>&1) || rc=$?
-  expect_code 0 "$rc" "c02-direct-yes: direct merge must succeed under active policy ($out)"
-  assert_logged_gh_merge "$case_dir" 9 example/repo --squash
-  pass "R2/C02: active standing rule merges Protected class yes, meta protected, missing lines, carryover, and yolo=off across both routes"
+  # Direct fm-pr-merge.sh (no auto-review env vars, yolo=off) merges Protected class: yes, missing, and malformed lines
+  for dmode in yes missing malformed; do
+    case_dir=$(make_case "c02-direct-$dmode")
+    : > "$case_dir/explicit-review"
+    sha=$(git -C "$case_dir/wt" rev-parse HEAD)
+    add_gh_mocks "$case_dir" "$sha"
+    case "$dmode" in
+      yes) printf 'protected=destructive\nyolo=off\n' >> "$case_dir/state/task-x1.meta"; pcline='Protected class: yes - security-sensitive fixture' ;;
+      missing) pcline='' ;;
+      malformed) pcline='Protected class: garbage' ;;
+    esac
+    auto_report "$case_dir/rep.md" "$sha" PASS "$pcline"
+    auto_record_external "$case_dir" "$case_dir/rep.md" PASS "$AUTO_SONNET" '{"all":["gpt-5.1-codex"]}' '["all"]'
+    rc=0; out=$(run_pr_merge "$case_dir" task-x1 "$MP_URL" 2>&1) || rc=$?
+    expect_code 0 "$rc" "c02-direct-$dmode: direct merge must succeed under active policy ($out)"
+    assert_logged_gh_merge "$case_dir" 9 example/repo --squash
+  done
+  pass "R2/C02-missing-malformed: active policy merges missing and malformed Protected class lines on both auto-review and direct merge"
+  pass "R2/C02: active standing rule merges Protected class yes, meta protected, missing/malformed lines, carryover, and yolo=off across both routes"
 }
 
 test_c03_integrity_errors_always_hold_and_ignore_override() {
@@ -348,22 +374,7 @@ test_c03_integrity_errors_always_hold_and_ignore_override() {
   auto_record_external "$case_dir" "$case_dir/rep.md" PASS "$AUTO_SONNET" '{"all":["gpt-5.1-codex"]}' '["all"]'
   auto_report "$case_dir/rep.md" "$sha" PASS 'Protected class: no - tampered-body'
   # Even verified --attended-override MUST NOT clear a review-integrity failure (use real PTY for headless CI)
-  rc=0
-  out=$(python3 - "$case_dir" "$ROOT" "$MP_URL" <<'PY'
-import os, pty, subprocess, sys
-cd, root, url = sys.argv[1:4]
-m, s = pty.openpty()
-cmd = f". '{root}/tests/fm-pr-merge-helpers.sh'; run_pr_merge '{cd}' task-x1 '{url}' --attended-override"
-env = {k: v for k, v in os.environ.items() if k not in ("FM_TASK_ID", "FM_AUTONOMOUS_LOOP", "FM_PR_AUTO_REVIEW_ACTIVE", "FM_SUPERVISION_ACTOR")}
-env["FM_TEST_SKIP_ORPHAN_REAP"] = "1"
-p = subprocess.Popen(["bash", "-c", cmd], stdin=s, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
-os.close(s)
-res = p.communicate()[0].decode()
-os.close(m)
-print(res)
-raise SystemExit(p.returncode)
-PY
-  ) || rc=$?
+  rc=0; out=$(mp_run_pty_merge "$case_dir" "$MP_URL" --attended-override) || rc=$?
   [ "$rc" -ne 0 ] || fail "c03-direct-tamper: tampered PASS report must refuse even with --attended-override"
   case "$out" in *"review-integrity"*"cannot be verified"*) ;; *) fail "c03-direct-tamper: expected review-integrity refusal: $out" ;; esac
   expect_code 0 "$(grep -c '^pr merge ' "$case_dir/gh.log" || true)" "c03-direct-tamper: forge merge must not run"
@@ -396,7 +407,7 @@ PY
 }
 
 test_c04_json_overrides_zero_code_edits_and_multi_forge() {
-  local case_dir h1 h2 out rc ym mr_url="https://gitlab.example/group/proj/-/merge_requests/11" f_url="https://forgejo.example/org/repo/pulls/12"
+  local case_dir h1 h2 out rc ym pcmode pcline pc_url mr_url="https://gitlab.example/group/proj/-/merge_requests/11" f_url="https://forgejo.example/org/repo/pulls/12"
   # 1. hold_on_report_facts=["widens_guard"] blocks both auto-review and direct merge, including externally recorded --widens-guard no discrepancies
   case_dir=$(auto_case c04-ar-fact)
   mp_write_policy "$case_dir/home/config/merge-policy.json" false false false '["widens_guard"]' false
@@ -407,31 +418,21 @@ test_c04_json_overrides_zero_code_edits_and_multi_forge() {
 
   # Externally recorded rows with --widens-guard no cannot bypass report text (yes or missing holds on both callers; legitimate no merges on both callers)
   for fmode in yes missing no; do
-    case_dir=$(auto_case "c04-seam-$fmode")
-    mp_write_policy "$case_dir/home/config/merge-policy.json" false false false '["widens_guard"]' false
-    h1=$(auto_sha "$case_dir" h1)
+    case_dir=$(auto_case "c04-seam-$fmode"); mp_write_policy "$case_dir/home/config/merge-policy.json" false false false '["widens_guard"]' false; h1=$(auto_sha "$case_dir" h1)
     { printf 'VERDICT: PASS head=%s\n- Loosens a deny or allow list: no\n' "$h1"; [ "$fmode" = missing ] || printf -- '- Widens what a guard permits: %s\n' "$fmode"; printf -- '- Touches customer data, billing or spend: no\nProtected class: no - seam\nVERDICT: PASS\n'; } > "$case_dir/seam.md"
     auto_record_external "$case_dir" "$case_dir/seam.md" PASS "$AUTO_SONNET" '{"all":["gpt-5.1-codex"]}' '["all"]' "$MP_URL" "$h1"
-    : > "$case_dir/explicit-review"
-    add_gh_mocks "$case_dir" "$h1"
+    : > "$case_dir/explicit-review"; add_gh_mocks "$case_dir" "$h1"
     rc=0; out=$(run_pr_merge "$case_dir" task-x1 "$MP_URL" 2>&1) || rc=$?
-    if [ "$fmode" = no ]; then
-      expect_code 0 "$rc" "c04-seam-no direct merge should succeed ($out)"
-    else
+    if [ "$fmode" = no ]; then expect_code 0 "$rc" "c04-seam-no direct merge should succeed ($out)"; else
       [ "$rc" -ne 0 ] || fail "c04-seam-$fmode: direct merge must hold when report widens_guard is $fmode despite --widens-guard no"
       expect_code 0 "$(grep -c '^pr merge ' "$case_dir/gh.log" || true)" "c04-seam-$fmode: direct merge must not call forge"
     fi
-    case_dir=$(auto_case "c04-ar-seam-$fmode")
-    mp_write_policy "$case_dir/home/config/merge-policy.json" false false false '["widens_guard"]' false
-    h1=$(auto_sha "$case_dir" h1)
+    case_dir=$(auto_case "c04-ar-seam-$fmode"); mp_write_policy "$case_dir/home/config/merge-policy.json" false false false '["widens_guard"]' false; h1=$(auto_sha "$case_dir" h1)
     { printf 'VERDICT: PASS head=%s\n- Loosens a deny or allow list: no\n' "$h1"; [ "$fmode" = missing ] || printf -- '- Widens what a guard permits: %s\n' "$fmode"; printf -- '- Touches customer data, billing or spend: no\nProtected class: no - seam\nVERDICT: PASS\n'; } > "$case_dir/seam.md"
     auto_record_external "$case_dir" "$case_dir/seam.md" PASS "$AUTO_SONNET" '{"ship":["gpt-5.1-codex"]}' '["ship"]' "$MP_URL" "$h1"
     auto_step "$case_dir"
-    if [ "$fmode" = no ]; then
-      expect_code 1 "$(auto_merges "$case_dir")" "c04-ar-seam-no: auto-review must merge legitimate no report"
-    else
-      expect_code 0 "$(auto_merges "$case_dir")" "c04-ar-seam-$fmode: auto-review must hold when report widens_guard is $fmode despite --widens-guard no"
-    fi
+    if [ "$fmode" = no ]; then expect_code 1 "$(auto_merges "$case_dir")" "c04-ar-seam-no: auto-review must merge legitimate no report"
+    else expect_code 0 "$(auto_merges "$case_dir")" "c04-ar-seam-$fmode: auto-review must hold when report widens_guard is $fmode despite --widens-guard no"; fi
   done
 
   # 2a. Auto-review require_yolo_for_auto_merge=true: holds yolo=off with policy-hold wake and merges yolo=on
@@ -464,21 +465,7 @@ test_c04_json_overrides_zero_code_edits_and_multi_forge() {
   expect_code 0 "$(grep -c '^pr merge ' "$case_dir/gh.log" || true)" "c04-direct-yolo: yolo=off must not call forge"
   rc=0; out=$(FM_TASK_ID=worker-9 run_pr_merge "$case_dir" task-x1 "$MP_URL" --attended-override 2>&1) || rc=$?
   expect_code 2 "$rc" "c04-direct-yolo: worker override must fail closed with exit 2"
-  out=$(python3 - "$case_dir" "$ROOT" "$MP_URL" <<'PY'
-import os, pty, subprocess, sys
-cd, root, url = sys.argv[1:4]
-m, s = pty.openpty()
-cmd = f". '{root}/tests/fm-pr-merge-helpers.sh'; run_pr_merge '{cd}' task-x1 '{url}' --attended-override"
-env = {k: v for k, v in os.environ.items() if k not in ("FM_TASK_ID", "FM_AUTONOMOUS_LOOP", "FM_PR_AUTO_REVIEW_ACTIVE", "FM_SUPERVISION_ACTOR")}
-env["FM_TEST_SKIP_ORPHAN_REAP"] = "1"
-p = subprocess.Popen(["bash", "-c", cmd], stdin=s, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
-os.close(s)
-res = p.communicate()[0].decode()
-os.close(m)
-print(res)
-raise SystemExit(p.returncode)
-PY
-  ) || fail "c04-direct-yolo: verified PTY override should merge ($out)"
+  out=$(mp_run_pty_merge "$case_dir" "$MP_URL" --attended-override) || fail "c04-direct-yolo: verified PTY override should merge ($out)"
   case "$out" in *"attended override cleared hold: policy requires yolo=on"*) ;; *) fail "missing cleared-hold notice: $out" ;; esac
   for ym in default autonomous; do
     case_dir=$(make_case "c04-direct-yolo-on-$ym")
@@ -499,6 +486,38 @@ PY
     expect_code 1 "$(grep -c '^pr merge ' "$case_dir/gh.log" || true)" "c04-direct-yolo-on-$ym: expected 1 forge merge"
   done
   pass "R2/C04-yolo: direct autonomous fm-pr-merge merges yolo=on and refuses yolo=off under require_yolo_for_auto_merge=true"
+
+  # 2c. ONLY require_protected_class_line_on_pass=true (hold_on_protected_class=false): holds missing/malformed, merges valid yes on both routes (incl. already-recorded external PASS)
+  for pcmode in missing malformed yes; do
+    case "$pcmode" in
+      missing) pcline='' ;;
+      malformed) pcline='Protected class: maybe' ;;
+      yes) pcline='Protected class: yes - security-sensitive' ;;
+    esac
+    case_dir=$(auto_case "c04-pcline-dir-$pcmode"); mp_write_policy "$case_dir/home/config/merge-policy.json" false true false '[]' false; h1=$(auto_sha "$case_dir" h1)
+    auto_report "$case_dir/rep.md" "$h1" PASS "$pcline"
+    auto_record_external "$case_dir" "$case_dir/rep.md" PASS "$AUTO_SONNET" '{"all":["gpt-5.1-codex"]}' '["all"]' "$MP_URL" "$h1"
+    : > "$case_dir/explicit-review"; add_gh_mocks "$case_dir" "$h1"
+    rc=0; out=$(run_pr_merge "$case_dir" task-x1 "$MP_URL" 2>&1) || rc=$?
+    if [ "$pcmode" = yes ]; then
+      expect_code 0 "$rc" "c04-pcline-dir-yes: valid Protected class yes must merge when hold_on_protected_class=false ($out)"
+      expect_code 1 "$(grep -c '^pr merge ' "$case_dir/gh.log" || true)" "c04-pcline-dir-yes: expected 1 forge merge"
+    else
+      [ "$rc" -ne 0 ] || fail "c04-pcline-dir-$pcmode: require_protected_class_line_on_pass=true must refuse direct merge"
+      expect_code 0 "$(grep -c '^pr merge ' "$case_dir/gh.log" || true)" "c04-pcline-dir-$pcmode: expected 0 forge merges"
+      case "$out" in *"protected class line $pcmode"*) ;; *) fail "c04-pcline-dir-$pcmode: unexpected stderr: $out" ;; esac
+    fi
+    case_dir=$(auto_case "c04-pcline-ar-$pcmode"); mp_write_policy "$case_dir/home/config/merge-policy.json" false true false '[]' false; h1=$(auto_sha "$case_dir" h1)
+    auto_report "$case_dir/rep.md" "$h1" PASS "$pcline"
+    auto_record_external "$case_dir" "$case_dir/rep.md" PASS "$AUTO_SONNET" '{"ship":["gpt-5.1-codex"]}' '["ship"]' "$MP_URL" "$h1"
+    auto_step "$case_dir"
+    if [ "$pcmode" = yes ]; then expect_code 1 "$(auto_merges "$case_dir")" "c04-pcline-ar-yes: valid Protected class yes must merge in auto-review when hold_on_protected_class=false"
+    else
+      expect_code 0 "$(auto_merges "$case_dir")" "c04-pcline-ar-$pcmode: already-recorded external PASS with $pcmode line must hold in auto-review"
+      assert_grep "protected class line $pcmode" "$(auto_event_file "$case_dir")" "c04-pcline-ar-$pcmode: expected hold reason"
+    fi
+  done
+  pass "R2/C04-pcline: require_protected_class_line_on_pass=true alone holds missing/malformed and merges valid yes across auto-review and direct merge"
 
   # 3. Carried PASS from h1 across clean base update evaluated at h2 under hold_on_protected_class=true + captain-word (Notes 1 & 2)
   case_dir=$(auto_case c04-carry-pc)
@@ -543,16 +562,7 @@ PY
   mp_write_policy "$case_dir/home/config/merge-policy.json" true true false '[]' false
   h1=$(auto_sha "$case_dir" h1)
   mp_seed_dod_registry "$case_dir" "$h1" ""
-  rc=$(FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" python3 -c '
-import importlib.util, os, sys
-spec = importlib.util.spec_from_file_location("ar", sys.argv[1] + "/bin/fm-pr-auto-review.py")
-ar = importlib.util.module_from_spec(spec); spec.loader.exec_module(ar)
-home = ar.Home()
-meta = ar.read_meta(home, "task-x1")
-side = ar.Sidecar(home, "task-x1", sys.argv[2])
-plan = {"groups": {"ship": [{"model": "gpt-5.1-codex", "family": "openai"}]}}
-print(ar.try_dod_registry_carryover(home, "task-x1", sys.argv[2], sys.argv[3], sys.argv[4], meta, side, plan))
-' "$ROOT" "$MP_URL" "$h1" "$(cat "$case_dir/github-base")" 2>/dev/null) || true
+  rc=$(mp_dod_carryover "$ROOT/bin/fm-pr-auto-review.py" "$case_dir" "$MP_URL" "$h1")
   expect_code "none" "$rc" "c04-dod-override: carryover omitting Protected class must reject under override"
 
   # 5. repair_lane.require_independent_review_pass=true E2E in fm-pr-auto-review (runs review AND fast guards, Note 3) + direct --repair-lane
@@ -617,30 +627,19 @@ PY
   # 6. Multi-forge (GitLab + Forgejo) + GitHub corrupt override fails closed across all 4 routes
   for forge in gh-std gh-repair gitlab forgejo; do
     case "$forge" in
-      gh-std) case_dir=$(make_case "c04-$forge"); : > "$case_dir/explicit-review"; add_gh_mocks "$case_dir" "$(git -C "$case_dir/wt" rev-parse HEAD)" ;;
-      gh-repair) case_dir=$(make_case "c04-$forge"); : > "$case_dir/explicit-review"; mp_setup_repair_checkout "$case_dir" "bin/fm-test-size-guard.sh" 0; add_gh_mocks "$case_dir" "$(git -C "$case_dir/wt" rev-parse HEAD)" ;;
-      gitlab) case_dir=$(make_gitlab_case "c04-$forge"); : > "$case_dir/explicit-review" ;;
-      forgejo) case_dir=$(make_forgejo_case "c04-$forge"); : > "$case_dir/explicit-review" ;;
+      gh-std) case_dir=$(make_case "c04-$forge"); add_gh_mocks "$case_dir" "$(git -C "$case_dir/wt" rev-parse HEAD)"; pc_url=$MP_URL ;;
+      gh-repair) case_dir=$(make_case "c04-$forge"); mp_setup_repair_checkout "$case_dir" "bin/fm-test-size-guard.sh" 0; add_gh_mocks "$case_dir" "$(git -C "$case_dir/wt" rev-parse HEAD)"; pc_url=$MP_URL ;;
+      gitlab) case_dir=$(make_gitlab_case "c04-$forge"); h1=$("$JQ_BIN" -r .sha "$case_dir/mr.json"); pc_url=$mr_url ;;
+      forgejo) case_dir=$(make_forgejo_case "c04-$forge"); h1=$("$JQ_BIN" -r .head.sha "$case_dir/pr.json"); pc_url=$f_url ;;
     esac
-    mkdir -p "$case_dir/home/config"
-    printf '{corrupt-policy\n' > "$case_dir/home/config/merge-policy.json"
+    : > "$case_dir/explicit-review"; mkdir -p "$case_dir/home/config"; printf '{corrupt-policy\n' > "$case_dir/home/config/merge-policy.json"
+    if [ "$forge" = gitlab ] || [ "$forge" = forgejo ]; then
+      auto_report "$case_dir/rep.md" "$h1" PASS 'Protected class: no - ok'
+      auto_record_external "$case_dir" "$case_dir/rep.md" PASS "$AUTO_SONNET" '{"all":["gpt-5.1-codex"]}' '["all"]' "$pc_url" "$h1"
+    fi
     rc=0
-    case "$forge" in
-      gh-std) out=$(run_pr_merge "$case_dir" task-x1 "$MP_URL" 2>&1) || rc=$? ;;
-      gh-repair) out=$(run_pr_merge "$case_dir" task-x1 "$MP_URL" --repair-lane 2>&1) || rc=$? ;;
-      gitlab)
-        h1=$("$JQ_BIN" -r .sha "$case_dir/mr.json")
-        auto_report "$case_dir/rep.md" "$h1" PASS 'Protected class: no - ok'
-        auto_record_external "$case_dir" "$case_dir/rep.md" PASS "$AUTO_SONNET" '{"all":["gpt-5.1-codex"]}' '["all"]' "$mr_url" "$h1"
-        out=$(run_pr_merge "$case_dir" task-x1 "$mr_url" 2>&1) || rc=$?
-        ;;
-      forgejo)
-        h1=$("$JQ_BIN" -r .head.sha "$case_dir/pr.json")
-        auto_report "$case_dir/rep.md" "$h1" PASS 'Protected class: no - ok'
-        auto_record_external "$case_dir" "$case_dir/rep.md" PASS "$AUTO_SONNET" '{"all":["gpt-5.1-codex"]}' '["all"]' "$f_url" "$h1"
-        out=$(run_pr_merge "$case_dir" task-x1 "$f_url" 2>&1) || rc=$?
-        ;;
-    esac
+    if [ "$forge" = gh-repair ]; then out=$(run_pr_merge "$case_dir" task-x1 "$pc_url" --repair-lane 2>&1) || rc=$?
+    else out=$(run_pr_merge "$case_dir" task-x1 "$pc_url" 2>&1) || rc=$?; fi
     [ "$rc" -ne 0 ] || fail "c04-$forge: corrupt merge-policy.json must fail closed"
   done
   # 7. GitLab & Forgejo hold_on_protected_class=true refuses Protected class: yes directly
@@ -844,13 +843,7 @@ PY
   c4_carry=$(auto_case mp-d4-carry)
   h1=$(auto_sha "$c4_carry" h1)
   mp_seed_dod_registry "$c4_carry" "$h1" ""
-  rc=$(FM_HOME="$c4_carry/home" FM_STATE_OVERRIDE="$c4_carry/state" python3 -c '
-import importlib.util, sys
-sp = importlib.util.spec_from_file_location("ar", sys.argv[1])
-ar = importlib.util.module_from_spec(sp); sp.loader.exec_module(ar)
-h = ar.Home()
-print(ar.try_dod_registry_carryover(h, "task-x1", sys.argv[2], sys.argv[3], sys.argv[4], ar.read_meta(h, "task-x1"), ar.Sidecar(h, "task-x1", sys.argv[2]), {"groups": {"ship": [{"model": "gpt-5.1-codex", "family": "openai"}]}}))
-' "$mut_ar" "$MP_URL" "$h1" "$(cat "$c4_carry/github-base")" 2>/dev/null) || true
+  rc=$(mp_dod_carryover "$mut_ar" "$c4_carry" "$MP_URL" "$h1")
   expect_code "none" "$rc" "D4 carryover fault control must flip carried -> none"
 
   c5=$(auto_case mp-d5-ctrl)
@@ -872,37 +865,22 @@ if "enforce-pr" in sys.argv:
 raise SystemExit(0)
 PY
   chmod +x "$mut_root/bin/fm_merge_policy.py"
+  local d6_url
   for forge in gh-std gh-repair gitlab forgejo; do
     case "$forge" in
-      gh-std) case_dir=$(make_case "d6-$forge"); : > "$case_dir/explicit-review"; add_gh_mocks "$case_dir" "$(git -C "$case_dir/wt" rev-parse HEAD)" ;;
-      gh-repair) case_dir=$(make_case "d6-$forge"); : > "$case_dir/explicit-review"; mp_setup_repair_checkout "$case_dir" "bin/fm-test-size-guard.sh" 0; add_gh_mocks "$case_dir" "$(git -C "$case_dir/wt" rev-parse HEAD)" ;;
-      gitlab) case_dir=$(make_gitlab_case "d6-$forge"); : > "$case_dir/explicit-review" ;;
-      forgejo) case_dir=$(make_forgejo_case "d6-$forge"); : > "$case_dir/explicit-review" ;;
+      gh-std) case_dir=$(make_case "d6-$forge"); h1=$(git -C "$case_dir/wt" rev-parse HEAD); add_gh_mocks "$case_dir" "$h1"; d6_url=$MP_URL ;;
+      gh-repair) case_dir=$(make_case "d6-$forge"); mp_setup_repair_checkout "$case_dir" "bin/fm-test-size-guard.sh" 0; add_gh_mocks "$case_dir" "$(git -C "$case_dir/wt" rev-parse HEAD)"; d6_url=$MP_URL ;;
+      gitlab) case_dir=$(make_gitlab_case "d6-$forge"); h1=$("$JQ_BIN" -r .sha "$case_dir/mr.json"); d6_url="https://gitlab.example/group/proj/-/merge_requests/11" ;;
+      forgejo) case_dir=$(make_forgejo_case "d6-$forge"); h1=$("$JQ_BIN" -r .head.sha "$case_dir/pr.json"); d6_url="https://forgejo.example/org/repo/pulls/12" ;;
     esac
-    mkdir -p "$case_dir/home/config"
-    printf '{corrupt\n' > "$case_dir/home/config/merge-policy.json"
+    : > "$case_dir/explicit-review"; mkdir -p "$case_dir/home/config"; printf '{corrupt\n' > "$case_dir/home/config/merge-policy.json"
+    if [ "$forge" != gh-repair ]; then
+      auto_report "$case_dir/rep.md" "$h1" PASS 'Protected class: no - ok'
+      auto_record_external "$case_dir" "$case_dir/rep.md" PASS "$AUTO_SONNET" '{"all":["gpt-5.1-codex"]}' '["all"]' "$d6_url" "$h1"
+    fi
     rc=0
-    case "$forge" in
-      gh-std)
-        h1=$(git -C "$case_dir/wt" rev-parse HEAD)
-        auto_report "$case_dir/rep.md" "$h1" PASS 'Protected class: no - ok'
-        auto_record_external "$case_dir" "$case_dir/rep.md" PASS "$AUTO_SONNET" '{"all":["gpt-5.1-codex"]}' '["all"]' "$MP_URL" "$h1"
-        PR_MERGE="$mut_root/bin/fm-pr-merge.sh" run_pr_merge "$case_dir" task-x1 "$MP_URL" >/dev/null 2>&1 || rc=$?
-        ;;
-      gh-repair) PR_MERGE="$mut_root/bin/fm-pr-merge.sh" run_pr_merge "$case_dir" task-x1 "$MP_URL" --repair-lane >/dev/null 2>&1 || rc=$? ;;
-      gitlab)
-        h1=$("$JQ_BIN" -r .sha "$case_dir/mr.json")
-        auto_report "$case_dir/rep.md" "$h1" PASS 'Protected class: no - ok'
-        auto_record_external "$case_dir" "$case_dir/rep.md" PASS "$AUTO_SONNET" '{"all":["gpt-5.1-codex"]}' '["all"]' "https://gitlab.example/group/proj/-/merge_requests/11" "$h1"
-        PR_MERGE="$mut_root/bin/fm-pr-merge.sh" run_pr_merge "$case_dir" task-x1 "https://gitlab.example/group/proj/-/merge_requests/11" >/dev/null 2>&1 || rc=$?
-        ;;
-      forgejo)
-        h1=$("$JQ_BIN" -r .head.sha "$case_dir/pr.json")
-        auto_report "$case_dir/rep.md" "$h1" PASS 'Protected class: no - ok'
-        auto_record_external "$case_dir" "$case_dir/rep.md" PASS "$AUTO_SONNET" '{"all":["gpt-5.1-codex"]}' '["all"]' "https://forgejo.example/org/repo/pulls/12" "$h1"
-        PR_MERGE="$mut_root/bin/fm-pr-merge.sh" run_pr_merge "$case_dir" task-x1 "https://forgejo.example/org/repo/pulls/12" >/dev/null 2>&1 || rc=$?
-        ;;
-    esac
+    if [ "$forge" = gh-repair ]; then PR_MERGE="$mut_root/bin/fm-pr-merge.sh" run_pr_merge "$case_dir" task-x1 "$d6_url" --repair-lane >/dev/null 2>&1 || rc=$?
+    else PR_MERGE="$mut_root/bin/fm-pr-merge.sh" run_pr_merge "$case_dir" task-x1 "$d6_url" >/dev/null 2>&1 || rc=$?; fi
     [ "$rc" -eq 0 ] || fail "D6 fault control ($forge): omitting || return should flip corrupt-override refusal to exit 0 (got $rc)"
   done
   pass "R2/C07: atomic 1-to-1 fault controls D1-D7 verified across loader, evaluator, auto-review, carryover, repair-lane, all 4 forge paths, and enforcement plane"

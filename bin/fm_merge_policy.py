@@ -106,7 +106,7 @@ def _lstat_exists(p: Path) -> bool:
         raise MergePolicyError(f"cannot access merge policy path {p}: {exc}") from exc
 
 
-def _dir_ready(d: Path, label: str, allow_symlink: bool = False) -> bool:
+def _dir_ready(d: Path, label: str) -> bool:
     try:
         st = os.lstat(str(d))
     except OSError as exc:
@@ -114,9 +114,7 @@ def _dir_ready(d: Path, label: str, allow_symlink: bool = False) -> bool:
             return False
         raise MergePolicyError(f"cannot access {label} directory {d}: {exc}") from exc
     if stat.S_ISLNK(st.st_mode):
-        if not allow_symlink:
-            raise MergePolicyError(f"{label} directory must not be a symlink: {d}")
-        return True
+        raise MergePolicyError(f"{label} directory must not be a symlink: {d}")
     if not stat.S_ISDIR(st.st_mode) or (st.st_mode & 0o111) == 0:
         raise MergePolicyError(f"{label} directory is not a searchable directory: {d}")
     return True
@@ -133,10 +131,13 @@ def _resolve_policy_path(home_dir: Optional[Union[str, Path]] = None, policy_pat
     if cfg is not None and _dir_ready(cfg, "config") and _lstat_exists(cfg / "merge-policy.json"):
         return cfg / "merge-policy.json"
     sibling = BIN.parent / "docs" / "merge-policy.json"
-    if _dir_ready(sibling.parent, "docs", allow_symlink=True) and _lstat_exists(sibling):
+    if _dir_ready(sibling.parent, "docs") and _lstat_exists(sibling):
         return sibling
     root_env = os.environ.get("FM_ROOT_OVERRIDE") or os.environ.get("FM_ROOT") or ""
-    return (Path(root_env) / "docs" / "merge-policy.json") if root_env else sibling
+    root_doc = (Path(root_env) / "docs" / "merge-policy.json") if root_env else sibling
+    if root_env:
+        _dir_ready(root_doc.parent, "docs")
+    return root_doc
 
 
 def _strict_json_loads(text: str, label: str) -> object:
@@ -254,15 +255,17 @@ def evaluate_merge_policy(facts: MergeFacts, policy: MergePolicy) -> MergeDecisi
             return MergeDecision("refuse", policy.rule_id, tuple(std_refusals), "policy-refuse")
     if facts.report_integrity_errors:
         return MergeDecision("hold", policy.rule_id, tuple(sorted(set(facts.report_integrity_errors))), "review-integrity")
-    owner_holds: List[Tuple[str, str]] = []
-    if policy.standard_lane.hold_on_protected_class:
-        owner_holds.extend(("protected", r) for r in facts.protected_reasons)
-    for fact in policy.standard_lane.hold_on_report_facts:
+    std, owner_holds = policy.standard_lane, []
+    for r in facts.protected_reasons:
+        is_line = r.startswith("protected class line ")
+        if std.require_protected_class_line_on_pass if is_line else std.hold_on_protected_class:
+            owner_holds.append(("policy-hold" if is_line and not std.hold_on_protected_class else "protected", r))
+    for fact in std.hold_on_report_facts:
         if fact in facts.report_facts_yes:
             owner_holds.append(("policy-hold", f"report fact {fact} is yes"))
         elif fact in facts.report_facts_missing:
             owner_holds.append(("policy-hold", f"report fact {fact} is missing or unreadable"))
-    if policy.standard_lane.require_yolo_for_auto_merge and not facts.yolo:
+    if std.require_yolo_for_auto_merge and not facts.yolo:
         owner_holds.append(("policy-hold", "policy requires yolo=on unless attended override or captain word is verified"))
     hold_msgs = tuple(dict.fromkeys(msg for _, msg in owner_holds))
     if not hold_msgs:
@@ -350,10 +353,8 @@ def evaluate_review_ledger(home_dir: Optional[Union[str, Path]], pr_url: str, sh
 
 
 def _bool_arg(val: str) -> bool:
-    if val in ("true", "1", "yes"):
-        return True
-    if val in ("false", "0", "no"):
-        return False
+    if val in ("true", "1", "yes", "false", "0", "no"):
+        return val in ("true", "1", "yes")
     raise argparse.ArgumentTypeError(f"expected boolean, got {val!r}")
 
 
@@ -410,9 +411,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps(asdict(dec)))
             return 0 if dec.action == "merge" else 1
         if args.lane == "repair" and not args.verification.strip():
-            dec = evaluate_merge_policy(MergeFacts(lane="repair", green_ci=args.green_ci,
-                                                   fast_guards_passed=args.fast_guards_passed,
-                                                   attended_override=args.attended), policy)
+            dec = evaluate_merge_policy(MergeFacts(lane="repair", green_ci=args.green_ci, fast_guards_passed=args.fast_guards_passed, attended_override=args.attended), policy)
             if dec.action == "merge":
                 return 0
             if policy.repair_lane.require_independent_review_pass and args.fast_guards_passed and args.green_ci:
