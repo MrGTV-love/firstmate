@@ -231,7 +231,7 @@ PY_EOF
 }
 
 test_reviewer_is_asked_what_a_script_cannot_know() {
-  local ask
+  local ask scope
   pp_home asks
   pp_old_plan > "$W/old.json"
   python3 "$PLAN_CHECK" example | "$JQ_BIN" -s '.[0] + (.[1] | {process, limits})' "$W/old.json" - > "$W/plan.json"
@@ -241,7 +241,14 @@ test_reviewer_is_asked_what_a_script_cannot_know() {
     'refusal that nothing cleared' 'stops good work' 'remedy would not work' 'number in the design' 'is blocking' 'not a list of its failures'; do
     grep -qF "$ask" "$W/prompt" || fail "the reviewer must be asked about '$ask'"
   done
-  pass "the reviewer is asked for missing steps, missing failures, bad refusals and unlisted numbers"
+  # The reviewer asks for the numbers this check accepts, and only those: on 2026-12-13 a reviewer told "a number in
+  # the design that stops, caps or delays work" failed a plan three times for leaving out a number the change did not
+  # touch, which this check would only accept with an owner ruling on a rule nobody changed.
+  scope=$(python3 -c 'import runpy, sys; print(runpy.run_path(sys.argv[1])["LIMITS_SCOPE"])' "$PLAN_CHECK")
+  grep -qF "where limits lists $scope;" "$W/prompt" || fail "the reviewer must be asked for the numbers limits holds ($scope): $(grep -m1 '^5\.' "$W/prompt")"
+  grep -qF 'a number this change leaves as it was is not a finding' "$W/prompt" \
+    || fail "the reviewer must be told an unchanged number is not a finding: $(grep -m1 '^5\.' "$W/prompt")"
+  pass "the reviewer is asked for missing steps, missing failures, bad refusals and the numbers limits must list"
 }
 
 test_fault_in_the_check_is_not_blamed_on_the_plan() {

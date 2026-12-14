@@ -50,6 +50,9 @@ from pathlib import Path
 
 BIN = Path(__file__).resolve().parent
 TIME_UNITS = {"ms", "s", "min", "h"}
+# What limits must list. bin/fm-guard-readiness.py puts this text in the design reviewer's brief, so the reviewer
+# and this check ask for the same numbers.
+LIMITS_SCOPE = "every number this change adds or alters that stops, caps or delays work"
 
 EXAMPLE = {
     "required_cases": [
@@ -175,7 +178,7 @@ def process_gaps(plan):
 def limit_gaps(plan, today):
     limits = plan.get("limits")
     if not isinstance(limits, list):
-        return ["limits is missing: list every number this change adds or alters that stops, caps or delays work, or [] when there are none"]
+        return [f"limits is missing: list {LIMITS_SCOPE}, or [] when there are none"]
     gaps = []
     for number, limit in enumerate(limits, 1):
         if not isinstance(limit, dict):
