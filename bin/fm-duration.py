@@ -5721,15 +5721,38 @@ def git(*args):
     return subprocess.run(['git', '-C', str(ROOT), *args], capture_output=True, text=True, check=True).stdout
 
 
-def sources(base):
+def changed_bin_sources(base):
+    """Legacy bin source paths that differ from base or are untracked.
+
+    Unchanged files have an identical original/current literal set, so scanning
+    them can only repeat a comparison that already holds. This keeps the guard
+    proportional to the edit while preserving the full baseline comparison for
+    every changed, added, renamed, and untracked source.
+    """
+    diff = subprocess.run(
+        ['git', '-C', str(ROOT), 'diff', '--name-only', '--no-renames', '-z', base, '--', 'bin'],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    untracked = subprocess.run(
+        ['git', '-C', str(ROOT), 'ls-files', '--others', '--exclude-standard', '-z', '--', 'bin'],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    return sorted({
+        path for path in (*diff.split('\0'), *untracked.split('\0'))
+        if path and Path(path).suffix in ('.sh', '.py', '.js', '.ts', '.pl')
+    })
+
+
+def sources(base, paths=None):
     process = None
     if base:
         process = subprocess.Popen(['git', '-C', str(ROOT), 'cat-file', '--batch'], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     try:
-        for path in sorted((ROOT / 'bin').rglob('*')):
+        candidates = sorted((ROOT / 'bin').rglob('*')) if paths is None else [ROOT / path for path in paths]
+        for path in candidates:
             if not path.is_file() or path.suffix not in ('.sh', '.py', '.js', '.ts', '.pl'):
                 continue
-            relative = str(path.relative_to(ROOT))
+            relative = path.relative_to(ROOT).as_posix()
             previous = ''
             if process:
                 process.stdin.write((base + ':' + relative + '\n').encode())
@@ -5777,7 +5800,7 @@ def check_literals(base, report):
     base = git('rev-parse', '--verify', base + '^{commit}').strip()
     moved = moved_limits()
     failures = []
-    for relative, current, original in sources(base):
+    for relative, current, original in sources(base, changed_bin_sources(base)):
         previous = collections.Counter((statement, value) for _, statement, value, _ in literals(original))
         previous.update({(statement, value): count for (path, statement, value), count in moved.items() if path == relative})
         for line, statement, value, annotated in literals(current):

@@ -1128,6 +1128,11 @@ source.write_text('#!/bin/bash\nEXISTING_TIMEOUT=15\n')
 subprocess.run(['git','init','-q',str(repo)], check=True)
 subprocess.run(['git','-C',str(repo),'add','.'], check=True)
 subprocess.run(['git','-C',str(repo),'-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','baseline'], check=True)
+cli('check-literals','--base','HEAD',tool=guard)
+untracked = repo / 'bin/new.sh'
+untracked.write_text('#!/bin/bash\nNEW_TIMEOUT=9\n')
+assert 'new time limit 9' in cli('check-literals','--base','HEAD',expected=1,tool=guard).stdout
+untracked.unlink()
 source.write_text('#!/bin/bash\n# relocated existing limit\nEXISTING_TIMEOUT=15\nNEW_TIMEOUT=12\n')
 assert 'new time limit 12' in cli('check-literals','--base','HEAD',expected=1,tool=guard).stdout
 source.write_text('#!/bin/bash\nEXISTING_TIMEOUT=15\n# measured: value=12 date=2026-10-12 host=fixture margin=3\nNEW_TIMEOUT=12\n')
