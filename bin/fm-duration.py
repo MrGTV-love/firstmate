@@ -5722,47 +5722,21 @@ def git(*args):
 
 
 def flagged_bin_sources():
-    """Tracked bin source paths hidden from git diff by index flags."""
-    raw = subprocess.run(
-        ['git', '-C', str(ROOT), 'ls-files', '-v', '-z', '--', 'bin'],
-        capture_output=True, text=True, check=True,
-    ).stdout
-    return [entry[2:] for entry in raw.split('\0') if len(entry) > 2 and entry[1] == ' ' and entry[0] != 'H']
+    """Tracked bin paths hidden from git diff by index flags."""
+    return [e[2:] for e in git('ls-files', '-v', '-z', '--', 'bin').split('\0') if len(e) > 2 and e[1] == ' ' and e[0] != 'H']
 
 
 def tracked_bin_symlinks():
-    """Tracked symlinks under bin, whose target edits git diff may not show."""
-    raw = subprocess.run(
-        ['git', '-C', str(ROOT), 'ls-files', '-s', '-z', '--', 'bin'],
-        capture_output=True, text=True, check=True,
-    ).stdout
-    return [entry.split('\t', 1)[1] for entry in raw.split('\0') if entry.startswith('120000 ') and '\t' in entry]
+    """Tracked bin symlinks whose target edits git diff may not show."""
+    return [e.split('\t', 1)[1] for e in git('ls-files', '-s', '-z', '--', 'bin').split('\0') if e.startswith('120000 ') and '\t' in e]
 
 
 def changed_bin_sources(base):
-    """Legacy bin source paths that differ from base or are untracked.
-
-    Unchanged files have an identical original/current literal set, so scanning
-    them can only repeat a comparison that already holds. This keeps the guard
-    proportional to the edit while preserving the full baseline comparison for
-    every changed, added, renamed, and untracked source, including ignored
-    untracked files, tracked paths hidden by index flags, and tracked symlinks
-    whose targets the previous full-tree scan followed.
-    """
-    diff = subprocess.run(
-        ['git', '-C', str(ROOT), 'diff', '--name-only', '--no-renames', '-z', base, '--', 'bin'],
-        capture_output=True, text=True, check=True,
-    ).stdout
-    untracked = subprocess.run(
-        ['git', '-C', str(ROOT), 'ls-files', '--others', '-z', '--', 'bin'],
-        capture_output=True, text=True, check=True,
-    ).stdout
-    flagged = flagged_bin_sources()
-    links = tracked_bin_symlinks()
-    return sorted({
-        path for path in (*diff.split('\0'), *untracked.split('\0'), *flagged, *links)
-        if path and Path(path).suffix in ('.sh', '.py', '.js', '.ts', '.pl')
-    })
+    """Changed, untracked, index-flagged, or symlinked legacy bin sources."""
+    diff = git('diff', '--name-only', '--no-renames', '-z', base, '--', 'bin')
+    untracked = git('ls-files', '--others', '-z', '--', 'bin')
+    paths = (*diff.split('\0'), *untracked.split('\0'), *flagged_bin_sources(), *tracked_bin_symlinks())
+    return sorted({p for p in paths if p and Path(p).suffix in ('.sh', '.py', '.js', '.ts', '.pl')})
 
 
 def sources(base, paths=None):
