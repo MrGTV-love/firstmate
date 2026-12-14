@@ -1746,7 +1746,7 @@ test_branch_default_on_heartbeat_afk_and_fallback() {
   home="$TMP_ROOT/gating-home"
   mkdir -p "$home/state" "$home/config" "$broken/bin"
   install_pi_branch_extension_fixture "$repo"
-  cp "$ROOT/bin/fm-branch-outcome.sh" "$ROOT/bin/fm-classify-lib.sh" "$ROOT/bin/fm-status-record-lib.sh" \
+  cp "$ROOT/bin/fm-branch-outcome.sh" "$ROOT/bin/fm-branch-outcome-steps-lib.sh" "$ROOT/bin/fm-classify-lib.sh" "$ROOT/bin/fm-status-record-lib.sh" \
     "$ROOT/bin/fm-status-decision-lib.sh" "$ROOT/bin/fm-status-event-lib.sh" \
     "$ROOT/bin/fm-status-wake-lib.sh" "$ROOT/bin/fm-status-io-lib.sh" "$ROOT/bin/fm-file-identity-lib.sh" "$ROOT/bin/fm-status-cap-lib.sh" "$ROOT/bin/fm-utc-lib.sh" \
     "$ROOT/bin/fm-lease.sh" "$ROOT/bin/fm-lease-lib.sh" "$ROOT/bin/fm-timeout-lib.sh" \
