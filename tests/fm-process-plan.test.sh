@@ -162,29 +162,72 @@ test_unrehearsed_step_passes_once_it_is_run() {
   pass "a step nobody ran is refused, and running it and recording the result clears the refusal"
 }
 
-test_finding_is_answered_in_round_2_or_stops_the_work() {
-  local verdict
+test_rounds_run_while_findings_are_answered_and_stop_without_progress() {
+  local verdict before seal
   pp_home finding
-  pp_strict_reviewer
+  seal="$W/home/state/t-pp.pre-code-seal.json"
+  # This stand-in fails a plan until design.md holds two answers, and keeps a copy of the earlier reviews and plan changes it was shown.
+  sed -i.bak "s/printf 'Verdict: PASS\\\\n'/if [ \"\\\$(grep -c '^Answer:' design.md)\" -ge 2 ]; then printf 'Verdict: PASS\\\\n'; else printf 'Verdict: FAIL\\\\n'; fi/" "$W/bin/claude"
+  grep -q "Verdict: FAIL" "$W/bin/claude" || fail "the strict stand-in was not set up"
+  sed -i.bak "s#^echo run >> #rm -f '$W/seen-findings' '$W/seen-diff'; [ ! -f prior-findings.md ] || cat prior-findings.md > '$W/seen-findings'; [ ! -f plan-changes.diff ] || cat plan-changes.diff > '$W/seen-diff'; echo run >> #" "$W/bin/claude"
   pp_old_plan > "$W/old.json"
   python3 "$PLAN_CHECK" example | "$JQ_BIN" -s '.[0] + (.[1] | {process, limits})' "$W/old.json" - > "$W/plan.json"
   pp_gate "$W/plan.json" --round 1
-  verdict=$("$JQ_BIN" -r '"\(.round) \(.pre_code_verdict)"' "$W/home/state/t-pp.pre-code-seal.json")
+  verdict=$("$JQ_BIN" -r '"\(.round) \(.pre_code_verdict)"' "$seal")
   [ "$verdict" = "1 FAIL" ] || fail "the first review must be recorded as a FAIL, got: $verdict"
+  grep -qx 'Round: 1' "$REC/pre-code-check.md" || fail "round 1 must carry its Round: 1 header: $(head -3 "$REC/pre-code-check.md")"
+  [ ! -f "$W/seen-findings" ] || fail "round 1 has no earlier rounds to show"
+  # A record and seal written while review stopped at two rounds: Round: 1/2, and a seal with no copy of the plan.
+  sed -i.bak 's/^Round: 1$/Round: 1\/2/' "$REC/pre-code-check.md"
+  # shellcheck disable=SC2016 # $s is jq's own variable.
+  "$JQ_BIN" --arg s "$(shasum -a 256 "$REC/pre-code-check.md" | cut -d ' ' -f 1)" 'del(.round_inputs) | .pre_code_check_sha256 = $s' "$seal" > "$W/legacy.seal"
+  rm -f "$seal"; cp "$W/legacy.seal" "$seal"
   cp "$REC/pre-code-check.md" "$W/round1.md"
-  cp "$W/home/state/t-pp.pre-code-seal.json" "$W/round1.seal"
-  # Left alone, the finding stands: round 2 records a second FAIL.
+  # Left alone, the finding stands and no reviewer starts: there is nothing new to review.
   pp_gate "$W/plan.json" --round 2
-  verdict=$("$JQ_BIN" -r '"\(.round) \(.pre_code_verdict)"' "$W/home/state/t-pp.pre-code-seal.json")
-  [ "$verdict" = "2 FAIL" ] || fail "an unanswered finding must end in a recorded FAIL, got: $verdict"
-  # From the same Round 1, answered in the design, it clears. A Round 1 allows one Round 2, so its seal goes back with its review.
-  cp "$W/round1.md" "$REC/pre-code-check.md"
-  cp -f "$W/round1.seal" "$W/home/state/t-pp.pre-code-seal.json"
+  [ "$RC" -ne 0 ] && [ "$STARTS" -eq 1 ] || fail "an unchanged plan and design must start no round-2 reviewer: rc=$RC starts=$STARTS $OUT"
+  assert_contains "$OUT" "unchanged since Round 1" "the refusal must say nothing changed since the last round"
+  assert_contains "$OUT" "then run --round 2 again" "the refusal must say how to continue"
+  # One answer: round 2 runs on the legacy record, is shown round 1, reviews the whole plan (the old seal kept no copy), and still fails.
   printf 'Answer: S1 already exists, so it needs its rehearsal and not a list of its failures.\n' >> "$REC/design.md"
   pp_gate "$W/plan.json" --round 2
-  verdict=$("$JQ_BIN" -r '"\(.round) \(.pre_code_verdict)"' "$W/home/state/t-pp.pre-code-seal.json")
-  [ "$RC" -eq 0 ] && [ "$verdict" = "2 PASS" ] || fail "an answered finding must clear in round 2, got: $verdict: $OUT"
-  pass "a review finding clears once it is answered, and stops the work when it is not"
+  verdict=$("$JQ_BIN" -r '"\(.round) \(.pre_code_verdict)"' "$seal")
+  [ "$RC" -eq 0 ] && [ "$verdict" = "2 FAIL" ] || fail "round 2 must run on the answered design and record its FAIL, got: $verdict: $OUT"
+  cmp -s "$W/seen-findings" "$W/round1.md" || fail "round 2's reviewer must be shown round 1 as prior-findings.md"
+  grep -qF 'The plan lines changed since Round 1 are unavailable, so review the whole plan' "$W/prompt" || fail "round 2 on a legacy seal must review the whole plan"
+  [ ! -f "$W/seen-diff" ] || fail "no plan diff may be staged without a copy of the round 1 plan"
+  # Two FAILs are not a cap: unchanged, round 3 is refused as no progress; out of order, it names the next round.
+  pp_gate "$W/plan.json" --round 3
+  [ "$RC" -ne 0 ] && [ "$STARTS" -eq 2 ] || fail "an unchanged design must start no round-3 reviewer: $OUT"
+  assert_contains "$OUT" "unchanged since Round 2" "the refusal must name the last round"
+  assert_not_contains "$OUT" "1 or 2" "no round cap may refuse round 3"
+  pp_gate "$W/plan.json" --round 5
+  [ "$RC" -ne 0 ] && [ "$STARTS" -eq 2 ] || fail "a skipped round number must start no reviewer: $OUT"
+  assert_contains "$OUT" "the next round is --round 3" "the refusal must name the next round"
+  # Round 3 is a closure round on round 2: shown every earlier review and the plan lines changed since round 2.
+  before=$(cat "$REC/pre-code-check.md")
+  printf 'Answer: the second finding is answered in step S2.\n' >> "$REC/design.md"
+  pp_gate "$W/plan.json" --round 3
+  verdict=$("$JQ_BIN" -r '"\(.round) \(.pre_code_verdict)"' "$seal")
+  [ "$RC" -eq 0 ] && [ "$verdict" = "3 PASS" ] || fail "round 3 must run once the design changed, and pass, got: $verdict: $OUT"
+  printf '%s\n' "$before" | cmp -s - "$W/seen-findings" || fail "round 3's reviewer must be shown rounds 1 and 2"
+  for part in 'Mark each Round 2 blocking finding MET or NOT MET' 'plan-changes.diff holds every plan line changed since Round 2'; do
+    grep -qF "$part" "$W/prompt" || fail "round 3 must be a closure round on round 2: missing '$part'"
+  done
+  grep -qxF '+Answer: the second finding is answered in step S2.' "$W/seen-diff" || fail "round 3 must be shown the line added since round 2: $(cat "$W/seen-diff" 2>&1)"
+  ! grep -q '^+Answer: S1' "$W/seen-diff" || fail "a line from before round 2 must not show as changed"
+  python3 - "$GATE" "$REC" <<'PY_EOF' || fail "the three-round record must read with round 3 deciding"
+import hashlib, importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location("g", sys.argv[1]); g = importlib.util.module_from_spec(spec); spec.loader.exec_module(g)
+rec = pathlib.Path(sys.argv[2])
+text = (rec / "pre-code-check.md").read_text()
+assert text.startswith((rec.parent.parent.parent / "round1.md").read_text().rstrip()), "round 1 changed"
+assert [ln for ln in text.splitlines() if ln.startswith("Round:")] == ["Round: 1/2", "Round: 2", "Round: 3"], text
+psha = hashlib.sha256((rec / "case-plan.json").read_bytes()).hexdigest()
+reasons, models, _, meta = g.parse_pre_code_headers(rec / "pre-code-check.md", psha, rec / "design.md", return_meta=True)
+assert not reasons and models and meta["round"] == 3 and meta["verdict"] == "PASS", (reasons, meta)
+PY_EOF
+  pass "review rounds run while each answers findings, each closes the round before it, and stop only when nothing changed"
 }
 
 test_reviewer_is_asked_what_a_script_cannot_know() {
@@ -583,7 +626,7 @@ fm_test_run_cases \
   test_one_refusal_names_every_gap \
   test_bad_id_and_endless_success_path_are_refused_by_the_command \
   test_unrehearsed_step_passes_once_it_is_run \
-  test_finding_is_answered_in_round_2_or_stops_the_work \
+  test_rounds_run_while_findings_are_answered_and_stop_without_progress \
   test_reviewer_is_asked_what_a_script_cannot_know \
   test_fault_in_the_check_is_not_blamed_on_the_plan \
   test_reviewer_without_a_record_seals_nothing \

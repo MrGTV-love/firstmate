@@ -1590,7 +1590,7 @@ def parse_pre_code_headers(
     expected_eval_sha=None,
     return_meta=False,
 ):
-    """Parse 1-round or append-only 2-round (Round 1/2 -> Round 2/2) pre-code-check.md."""
+    """Parse pre-code-check.md: Round 1, Round 2, ... appended in order (older "Round: N/2" headers read); the last round decides."""
     _load_extended_stdlib()
     def _ret(reasons_list, models_list, mtime_val, extra=None):
         if return_meta:
@@ -1613,8 +1613,9 @@ def parse_pre_code_headers(
     lines = text.splitlines()
     r1_fields, r1_body_start, r1_started = _parse_single_header_block(lines, 0)
     fence_re = re.compile(r"^\s*(?:```|~~~)")
-    col0_round_re = re.compile(r"^Round:\s*([0-9]+)\s*/\s*([0-9]+)\s*$", re.IGNORECASE)
-    any_round_re = re.compile(r"^\s*Round:\s*([0-9]+)\s*/\s*([0-9]+)\s*$", re.IGNORECASE)
+    col0_round_re = re.compile(r"^Round:\s*([0-9]+)(?:\s*/\s*([0-9]+))?\s*$", re.IGNORECASE)
+    any_round_re = re.compile(r"^\s*Round:\s*([0-9]+)(?:\s*/\s*([0-9]+))?\s*$", re.IGNORECASE)
+    header_re = re.compile(r"^\s*(Model|Verdict|Plan-SHA256|Eval-Plan-SHA256|Design-SHA256|Round):\s*(.+?)\s*$", re.IGNORECASE)
     body_verdict_re = re.compile(r"^Verdict:\s*(.+?)\s*$", re.IGNORECASE)
 
     # Reject fenced Round headers anywhere after r1_body_start or before.
@@ -1629,7 +1630,7 @@ def parse_pre_code_headers(
             if rm_any:
                 if in_fence or not col0_round_re.match(raw_line):
                     return _ret([f"pre-code-check.md has indented or fenced Round header at line {i + 1}"], [], check_mtime)
-                round_markers.append((i, int(rm_any.group(1)), int(rm_any.group(2))))
+                round_markers.append((i, int(rm_any.group(1)), rm_any.group(2)))
 
     reasons = []
     rounds_to_check = []
@@ -1637,26 +1638,24 @@ def parse_pre_code_headers(
         if len(r1_fields["round"]) != 1:
             return _ret(["pre-code-check.md Round 1 header has duplicate Round: lines"], [], check_mtime)
         rm1 = col0_round_re.match(f"Round: {r1_fields['round'][0]}")
-        if not rm1 or int(rm1.group(1)) != 1 or int(rm1.group(2)) != 2:
-            return _ret([f"pre-code-check.md initial Round header must be 'Round: 1/2', got {r1_fields['round'][0]!r}"], [], check_mtime)
-        if not round_markers:
-            rounds_to_check.append((1, r1_fields, lines[r1_body_start:], True))
-        else:
-            if len(round_markers) > 1 or round_markers[0][1] != 2 or round_markers[0][2] != 2:
-                return _ret(["pre-code-check.md only permits append-only Round 1/2 followed by Round 2/2"], [], check_mtime)
-            r2_marker = round_markers[0][0]
-            header_re = re.compile(r"^\s*(Model|Verdict|Plan-SHA256|Eval-Plan-SHA256|Design-SHA256|Round):\s*(.+?)\s*$", re.IGNORECASE)
-            r2_start = r2_marker
-            while r2_start > r1_body_start and lines[r2_start - 1].strip() and header_re.match(lines[r2_start - 1]):
-                r2_start -= 1
-            rounds_to_check.append((1, r1_fields, lines[r1_body_start:r2_start], False))
-            r2_fields, r2_body_start, r2_started = _parse_single_header_block(lines, r2_start)
-            if not r2_started or len(r2_fields["round"]) != 1:
-                return _ret(["pre-code-check.md Round 2/2 header block malformed"], [], check_mtime)
-            rounds_to_check.append((2, r2_fields, lines[r2_body_start:], True))
+        if not rm1 or int(rm1.group(1)) != 1 or rm1.group(2) not in (None, "2"):
+            return _ret([f"pre-code-check.md initial Round header must be 'Round: 1', got {r1_fields['round'][0]!r}"], [], check_mtime)
+        block_fields, block_body_start, block_num = r1_fields, r1_body_start, 1
+        for marker_line, num, denom in round_markers:
+            if num != block_num + 1 or denom not in (None, "2") or (denom and num > 2):  # "N/2" was written only for rounds 1 and 2
+                return _ret([f"pre-code-check.md rounds must be appended in order; Round {num} follows Round {block_num}"], [], check_mtime)
+            start = marker_line
+            while start > block_body_start and lines[start - 1].strip() and header_re.match(lines[start - 1]):
+                start -= 1
+            rounds_to_check.append((block_num, block_fields, lines[block_body_start:start], False))
+            block_fields, block_body_start, started = _parse_single_header_block(lines, start)
+            if not started or len(block_fields["round"]) != 1:
+                return _ret([f"pre-code-check.md Round {num} header block malformed"], [], check_mtime)
+            block_num = num
+        rounds_to_check.append((block_num, block_fields, lines[block_body_start:], True))
     else:
         if round_markers:
-            return _ret(["pre-code-check.md cannot append Round 2/2 without leading Round: 1/2 header"], [], check_mtime)
+            return _ret(["pre-code-check.md cannot append a later round without a leading Round: 1 header"], [], check_mtime)
         rounds_to_check.append((1, r1_fields, lines[r1_body_start:], True))
 
     auth_models = []
@@ -1705,11 +1704,11 @@ def parse_pre_code_headers(
                     reasons.append(f"design.md unreadable: {exc}")
             auth_models = models
             auth_verdict = h_verdicts[0] if h_verdicts else None
-            auth_round = rnum
+            auth_round, auth_digests = rnum, tuple((shas[0] if shas else "") for shas in (p_shas, d_shas, e_shas))
         else:
             if not p_shas or any(not SHA256_RE.match(s) for s in p_shas):
-                reasons.append("pre-code-check.md Round 1 Plan-SHA256 header missing or invalid")
-    return _ret(reasons, auth_models, check_mtime, {"round": auth_round, "verdict": auth_verdict})
+                reasons.append(f"pre-code-check.md Round {rnum} Plan-SHA256 header missing or invalid")
+    return _ret(reasons, auth_models, check_mtime, {"round": auth_round, "verdict": auth_verdict, "digests": auth_digests})
 
 
 def verify_plan_hash(record_dir, readiness, plan_snap=None, sha_snap=None):
@@ -3477,8 +3476,8 @@ def _copy_if_regular(src, dest, mode=0o444):
     return raw, hashlib.sha256(raw).hexdigest()
 
 
-def _stage_closure_round(staging, check_bytes, round1_inputs, rr=None):
-    return (rr or load_runner_module()).review_staging.stage_closure_round(staging, check_bytes, round1_inputs)
+def _stage_closure_round(staging, check_bytes, prior_inputs, rr=None, prev=1):
+    return (rr or load_runner_module()).review_staging.stage_closure_round(staging, check_bytes, prior_inputs, prev)
 
 
 def run_pre_code_check(args):
@@ -3555,19 +3554,20 @@ def run_pre_code_check(args):
         return {"ok": False, "reason": rerr}
 
     round_num = args.round
-    if round_num not in (1, 2):
-        return {"ok": False, "reason": "--round must be 1 or 2"}
+    if round_num < 1:
+        return {"ok": False, "reason": "--round must be 1 or more"}
     existing_pre = record_dir / "pre-code-check.md"
     existing_pre_text = ""
-    if round_num == 2:
+    if round_num > 1:
         if not os.path.lexists(str(existing_pre)):
-            return {"ok": False, "reason": "--round 2 requires existing Round 1/2 pre-code-check.md"}
+            return {"ok": False, "reason": f"--round {round_num} needs pre-code-check.md holding Round {round_num - 1}"}
         raw_ep, _ = read_regular_file(existing_pre)
-        existing_pre_text = raw_ep.decode("utf-8")
-        round1_seal = load_runner_module().review_staging.round1_seal(
-            state_dir / f"{task_id}.pre-code-seal.json", raw_ep, lambda path: strict_json_loads(read_regular_file(path)[0].decode("utf-8")))
-        if round1_seal is None:
-            return {"ok": False, "reason": "--round 2 needs the pre-code-check.md its Round 1 seal recorded; restore that file, run Round 1 again if a Round 2 was cut off while writing it, or take an unresolved finding to the owner"}
+        existing_pre_text, rs = raw_ep.decode("utf-8"), load_runner_module().review_staging
+        prior_seal = rs.prior_seal(state_dir / f"{task_id}.pre-code-seal.json", raw_ep, lambda path: strict_json_loads(read_regular_file(path)[0].decode("utf-8")))
+        refusal = rs.next_round_refusal(round_num, prior_seal, parse_pre_code_headers(existing_pre, None, None, design_snap=(False,) * 5, return_meta=True),
+                                        plan_sha, eval_sha, record_dir)
+        if refusal:
+            return {"ok": False, "reason": refusal}
 
     staging = state_dir / f"{task_id}.pre-code-staging-{os.getpid()}"
     if os.path.lexists(str(staging)):
@@ -3583,14 +3583,14 @@ def run_pre_code_check(args):
         if eval_bytes is not None:
             _copy_if_regular(record_dir / "eval-plan.json", staging / "eval-plan.json")
             _copy_if_regular(record_dir / "eval-plan.sha256", staging / "eval-plan.sha256")
-        round1_inputs = rr.review_staging.plan_texts(staging)
-        closure_lines = _stage_closure_round(staging, raw_ep, round1_seal.get("round1_inputs"), rr) if round_num == 2 else []
+        round_inputs = rr.review_staging.plan_texts(staging)
+        closure_lines = _stage_closure_round(staging, raw_ep, prior_seal.get("round_inputs", prior_seal.get("round1_inputs")), rr, round_num - 1) if round_num > 1 else []
         for sf in staging.iterdir():
             shutil.copy2(sf, scratch / sf.name)
             os.chmod(scratch / sf.name, 0o444)
 
         prompt_lines = [
-            f"Pre-code review for task_id: {task_id} (Round: {round_num}/2)",
+            f"Pre-code review for task_id: {task_id} (Round: {round_num})",
             f"Plan-SHA256: {plan_sha}",
             f"Eval-Plan-SHA256: {eval_sha}" if eval_sha else "",
             f"Design-SHA256: {design_sha}" if design_sha else "",
@@ -3605,7 +3605,7 @@ def run_pre_code_check(args):
             *closure_lines,
             "Write pre-code-check.md in this directory with leading headers:",
             f"Model: {rev_entry['model']}",
-            f"Round: {round_num}/2",
+            f"Round: {round_num}",
             "Verdict: PASS | PASS WITH NOTES | FAIL",
             f"Plan-SHA256: {plan_sha}",
             f"Eval-Plan-SHA256: {eval_sha}" if eval_sha else "",
@@ -3683,8 +3683,8 @@ def run_pre_code_check(args):
             "session_receipt_sha256": hashlib.sha256(sess_bytes).hexdigest(),
             **eval_fields,
         }
-        if round_num == 1 and seal_doc["pre_code_verdict"] == "FAIL":
-            seal_doc["round1_inputs"] = round1_inputs
+        if seal_doc["pre_code_verdict"] == "FAIL":  # the next round diffs the plan against these inputs
+            seal_doc["round_inputs"] = round_inputs
         seal_dest = state_dir / f"{task_id}.pre-code-seal.json"
         _atomic_write_readonly(seal_dest, (json.dumps(seal_doc, indent=2, sort_keys=True) + "\n").encode("utf-8"), mode=0o444)
         return {"ok": True, "seal_path": str(seal_dest), "session_receipt_path": str(sess_dest), "round": round_num, "verdict": seal_doc["pre_code_verdict"]}
