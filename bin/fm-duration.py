@@ -5749,7 +5749,17 @@ def sources(base, paths=None):
     if base:
         process = subprocess.Popen(['git', '-C', str(ROOT), 'cat-file', '--batch'], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     try:
-        candidates = sorted((ROOT / 'bin').rglob('*')) if paths is None else [ROOT / path for path in paths]
+        if paths is None:
+            def _fail_walk(error):
+                raise error
+
+            found = []
+            for dirpath, dirnames, filenames in os.walk(ROOT / 'bin', onerror=_fail_walk):
+                dirnames.sort()
+                found.extend(Path(dirpath) / name for name in sorted(filenames))
+            candidates = sorted(found)
+        else:
+            candidates = [ROOT / path for path in paths]
         for path in candidates:
             if not path.is_file() or path.suffix not in ('.sh', '.py', '.js', '.ts', '.pl'):
                 continue
