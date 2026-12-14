@@ -1161,6 +1161,33 @@ source.write_text('#!/bin/bash\nEXISTING_TIMEOUT=15\nbound=$(fm_duration_limit "
 cli('check-literals','--base','HEAD',expected=1,tool=guard)
 (repo / 'bin/fm-duration-existing-limits.tsv').write_text('# moved\nbin/example.sh\t30\tbound=$(fm_duration_limit "key.$h" 30)\n')
 cli('check-literals','--base','HEAD',tool=guard)
+scan = make_repo('literal-scan')
+(scan / 'bin').mkdir()
+edge = scan / 'bin/fm-duration.py'; shutil.copyfile(helper, edge)
+unchanged = scan / 'bin/unchanged.sh'; unchanged.write_text('#!/bin/bash\nOLD_TIMEOUT=30\n')
+changed = scan / 'bin/changed.sh'; changed.write_text('#!/bin/bash\nCHANGED_TIMEOUT=20\n')
+subprocess.run(['git','-C',str(scan),'add','.'], check=True)
+subprocess.run(['git','-C',str(scan),'-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','baseline'], check=True)
+changed.write_text('#!/bin/bash\nCHANGED_TIMEOUT=20\n# edited\n')
+audit = tmp / 'audit'; audit.mkdir()
+(audit / 'sitecustomize.py').write_text('import os,sys\nb=[]\ndef h(e,a):\n if e!="open" or b: return\n l=os.environ.get("FM_OPEN_LOG")\n if not l: return\n b.append(1); fd=os.open(l,os.O_WRONLY|os.O_CREAT|os.O_APPEND,0o644); os.write(fd,(str(a[0])+"\\n").encode()); os.close(fd); b.clear()\nsys.addaudithook(h)\n')
+log = tmp / 'guard-opens.log'; saved_env = env
+env = dict(env, PYTHONPATH=str(audit), FM_OPEN_LOG=str(log))
+try:
+    cli('check-literals','--base','HEAD',tool=edge,cwd=scan)
+finally:
+    env = saved_env
+opened = log.read_text(); assert str(unchanged) not in opened and str(changed) in opened, opened
+bad = scan / 'bin/unreadable.sh'; bad.write_text('#!/bin/bash\nBAD_TIMEOUT=1\n'); bad.chmod(0)
+try:
+    cli('check-literals','--report',expected=1,tool=edge,cwd=scan)
+finally:
+    bad.chmod(0o644); bad.unlink()
+secret = scan / 'bin/secret'; secret.mkdir(); (secret / 'nested.sh').write_text('#!/bin/bash\nNESTED_TIMEOUT=2\n'); secret.chmod(0)
+try:
+    cli('check-literals','--report',expected=1,tool=edge,cwd=scan)
+finally:
+    secret.chmod(0o755); shutil.rmtree(secret)
 print('ok - sample-count limits, retention, progress, leader exit, progress stops, pipeline imports and literal guard')
 
 # Per-key slot gate: at most FM_TEST_KEY_SLOTS concurrent copies of one test.* key, a clear
