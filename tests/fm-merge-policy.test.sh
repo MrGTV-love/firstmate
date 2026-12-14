@@ -36,23 +36,7 @@ mp_write_policy() {
   local dest=$1 std_hold_pc=${2:-false} std_req_pc=${3:-false} std_req_yolo=${4:-false} std_facts=${5:-[]} rep_req_rev=${6:-false}
   mkdir -p "$(dirname "$dest")"
   cat > "$dest" <<JSON
-{
-  "schema": "firstmate-merge-policy.v1",
-  "rule_id": "test-override-v1",
-  "standard_lane": {
-    "require_green_ci": true,
-    "require_independent_review_pass": true,
-    "hold_on_protected_class": $std_hold_pc,
-    "require_protected_class_line_on_pass": $std_req_pc,
-    "require_yolo_for_auto_merge": $std_req_yolo,
-    "hold_on_report_facts": $std_facts
-  },
-  "repair_lane": {
-    "require_fast_guards": true,
-    "require_green_ci": true,
-    "require_independent_review_pass": $rep_req_rev
-  }
-}
+{"schema":"firstmate-merge-policy.v1","rule_id":"test-override-v1","standard_lane":{"require_green_ci":true,"require_independent_review_pass":true,"hold_on_protected_class":$std_hold_pc,"require_protected_class_line_on_pass":$std_req_pc,"require_yolo_for_auto_merge":$std_req_yolo,"hold_on_report_facts":$std_facts},"repair_lane":{"require_fast_guards":true,"require_green_ci":true,"require_independent_review_pass":$rep_req_rev}}
 JSON
 }
 
@@ -412,7 +396,7 @@ PY
 }
 
 test_c04_json_overrides_zero_code_edits_and_multi_forge() {
-  local case_dir h1 h2 out rc mr_url="https://gitlab.example/group/proj/-/merge_requests/11" f_url="https://forgejo.example/org/repo/pulls/12"
+  local case_dir h1 h2 out rc ym mr_url="https://gitlab.example/group/proj/-/merge_requests/11" f_url="https://forgejo.example/org/repo/pulls/12"
   # 1. hold_on_report_facts=["widens_guard"] blocks both auto-review and direct merge, including externally recorded --widens-guard no discrepancies
   case_dir=$(auto_case c04-ar-fact)
   mp_write_policy "$case_dir/home/config/merge-policy.json" false false false '["widens_guard"]' false
@@ -426,15 +410,8 @@ test_c04_json_overrides_zero_code_edits_and_multi_forge() {
     case_dir=$(auto_case "c04-seam-$fmode")
     mp_write_policy "$case_dir/home/config/merge-policy.json" false false false '["widens_guard"]' false
     h1=$(auto_sha "$case_dir" h1)
-    if [ "$fmode" = yes ]; then
-      printf 'VERDICT: PASS head=%s\n- Loosens a deny or allow list: no\n- Widens what a guard permits: yes\n- Touches customer data, billing or spend: no\nProtected class: no - seam\nVERDICT: PASS\n' "$h1" > "$case_dir/seam.md"
-    elif [ "$fmode" = missing ]; then
-      printf 'VERDICT: PASS head=%s\n- Loosens a deny or allow list: no\n- Touches customer data, billing or spend: no\nProtected class: no - seam\nVERDICT: PASS\n' "$h1" > "$case_dir/seam.md"
-    else
-      printf 'VERDICT: PASS head=%s\n- Loosens a deny or allow list: no\n- Widens what a guard permits: no\n- Touches customer data, billing or spend: no\nProtected class: no - seam\nVERDICT: PASS\n' "$h1" > "$case_dir/seam.md"
-    fi
+    { printf 'VERDICT: PASS head=%s\n- Loosens a deny or allow list: no\n' "$h1"; [ "$fmode" = missing ] || printf -- '- Widens what a guard permits: %s\n' "$fmode"; printf -- '- Touches customer data, billing or spend: no\nProtected class: no - seam\nVERDICT: PASS\n'; } > "$case_dir/seam.md"
     auto_record_external "$case_dir" "$case_dir/seam.md" PASS "$AUTO_SONNET" '{"all":["gpt-5.1-codex"]}' '["all"]' "$MP_URL" "$h1"
-    # Direct fm-pr-merge.sh route
     : > "$case_dir/explicit-review"
     add_gh_mocks "$case_dir" "$h1"
     rc=0; out=$(run_pr_merge "$case_dir" task-x1 "$MP_URL" 2>&1) || rc=$?
@@ -444,17 +421,10 @@ test_c04_json_overrides_zero_code_edits_and_multi_forge() {
       [ "$rc" -ne 0 ] || fail "c04-seam-$fmode: direct merge must hold when report widens_guard is $fmode despite --widens-guard no"
       expect_code 0 "$(grep -c '^pr merge ' "$case_dir/gh.log" || true)" "c04-seam-$fmode: direct merge must not call forge"
     fi
-    # Auto-review existing-record route
     case_dir=$(auto_case "c04-ar-seam-$fmode")
     mp_write_policy "$case_dir/home/config/merge-policy.json" false false false '["widens_guard"]' false
     h1=$(auto_sha "$case_dir" h1)
-    if [ "$fmode" = yes ]; then
-      printf 'VERDICT: PASS head=%s\n- Loosens a deny or allow list: no\n- Widens what a guard permits: yes\n- Touches customer data, billing or spend: no\nProtected class: no - seam\nVERDICT: PASS\n' "$h1" > "$case_dir/seam.md"
-    elif [ "$fmode" = missing ]; then
-      printf 'VERDICT: PASS head=%s\n- Loosens a deny or allow list: no\n- Touches customer data, billing or spend: no\nProtected class: no - seam\nVERDICT: PASS\n' "$h1" > "$case_dir/seam.md"
-    else
-      printf 'VERDICT: PASS head=%s\n- Loosens a deny or allow list: no\n- Widens what a guard permits: no\n- Touches customer data, billing or spend: no\nProtected class: no - seam\nVERDICT: PASS\n' "$h1" > "$case_dir/seam.md"
-    fi
+    { printf 'VERDICT: PASS head=%s\n- Loosens a deny or allow list: no\n' "$h1"; [ "$fmode" = missing ] || printf -- '- Widens what a guard permits: %s\n' "$fmode"; printf -- '- Touches customer data, billing or spend: no\nProtected class: no - seam\nVERDICT: PASS\n'; } > "$case_dir/seam.md"
     auto_record_external "$case_dir" "$case_dir/seam.md" PASS "$AUTO_SONNET" '{"ship":["gpt-5.1-codex"]}' '["ship"]' "$MP_URL" "$h1"
     auto_step "$case_dir"
     if [ "$fmode" = no ]; then
@@ -464,7 +434,23 @@ test_c04_json_overrides_zero_code_edits_and_multi_forge() {
     fi
   done
 
-  # 2. require_yolo_for_auto_merge=true: holds yolo=off on direct call WITH NO ENV MARKERS; clears with yolo=on or verified --attended-override
+  # 2a. Auto-review require_yolo_for_auto_merge=true: holds yolo=off with policy-hold wake and merges yolo=on
+  case_dir=$(auto_case c04-ar-yolo-off)
+  mp_write_policy "$case_dir/home/config/merge-policy.json" false false true '[]' false
+  printf 'yolo=off\n' >> "$case_dir/state/task-x1.meta"
+  auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
+  expect_code 0 "$(auto_merges "$case_dir")" "c04-ar-yolo-off: require_yolo_for_auto_merge=true must hold yolo=off"
+  grep -q 'policy-hold' "$case_dir/state/.wake-queue" || fail "c04-ar-yolo-off: expected policy-hold wake"
+  pass "R2/C04-yolo: auto-review require_yolo_for_auto_merge=true holds yolo=off"
+
+  case_dir=$(auto_case c04-ar-yolo-on)
+  mp_write_policy "$case_dir/home/config/merge-policy.json" false false true '[]' false
+  printf 'yolo=on\n' >> "$case_dir/state/task-x1.meta"
+  auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
+  expect_code 1 "$(auto_merges "$case_dir")" "c04-ar-yolo-on: require_yolo_for_auto_merge=true must merge yolo=on"
+  pass "R2/C04-yolo: auto-review require_yolo_for_auto_merge=true merges yolo=on"
+
+  # 2b. Direct fm-pr-merge require_yolo_for_auto_merge=true: refuses yolo=off (no markers), blocks worker override, clears via PTY override, merges autonomous yolo=on
   case_dir=$(make_case c04-direct-yolo)
   : > "$case_dir/explicit-review"
   mp_write_policy "$case_dir/home/config/merge-policy.json" false false true '[]' false
@@ -475,10 +461,9 @@ test_c04_json_overrides_zero_code_edits_and_multi_forge() {
   auto_record_external "$case_dir" "$case_dir/rep.md" PASS "$AUTO_SONNET" '{"all":["gpt-5.1-codex"]}' '["all"]'
   rc=0; out=$(run_pr_merge "$case_dir" task-x1 "$MP_URL" 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "c04-direct-yolo: yolo=off direct merge with no markers must fail"
-  # Worker context override must fail closed (Note 2)
+  expect_code 0 "$(grep -c '^pr merge ' "$case_dir/gh.log" || true)" "c04-direct-yolo: yolo=off must not call forge"
   rc=0; out=$(FM_TASK_ID=worker-9 run_pr_merge "$case_dir" task-x1 "$MP_URL" --attended-override 2>&1) || rc=$?
   expect_code 2 "$rc" "c04-direct-yolo: worker override must fail closed with exit 2"
-  # Verified attended override clears yolo hold and prints cleared hold (PTY provenance)
   out=$(python3 - "$case_dir" "$ROOT" "$MP_URL" <<'PY'
 import os, pty, subprocess, sys
 cd, root, url = sys.argv[1:4]
@@ -495,6 +480,25 @@ raise SystemExit(p.returncode)
 PY
   ) || fail "c04-direct-yolo: verified PTY override should merge ($out)"
   case "$out" in *"attended override cleared hold: policy requires yolo=on"*) ;; *) fail "missing cleared-hold notice: $out" ;; esac
+  for ym in default autonomous; do
+    case_dir=$(make_case "c04-direct-yolo-on-$ym")
+    : > "$case_dir/explicit-review"
+    mp_write_policy "$case_dir/home/config/merge-policy.json" false false true '[]' false
+    h1=$(git -C "$case_dir/wt" rev-parse HEAD)
+    add_gh_mocks "$case_dir" "$h1"
+    printf 'yolo=on\n' >> "$case_dir/state/task-x1.meta"
+    auto_report "$case_dir/rep.md" "$h1" PASS 'Protected class: no - ok'
+    auto_record_external "$case_dir" "$case_dir/rep.md" PASS "$AUTO_SONNET" '{"all":["gpt-5.1-codex"]}' '["all"]'
+    rc=0
+    if [ "$ym" = autonomous ]; then
+      out=$(FM_AUTONOMOUS_LOOP=1 run_pr_merge "$case_dir" task-x1 "$MP_URL" 2>&1) || rc=$?
+    else
+      out=$(run_pr_merge "$case_dir" task-x1 "$MP_URL" 2>&1) || rc=$?
+    fi
+    expect_code 0 "$rc" "c04-direct-yolo-on-$ym: direct autonomous merge with yolo=on must succeed ($out)"
+    expect_code 1 "$(grep -c '^pr merge ' "$case_dir/gh.log" || true)" "c04-direct-yolo-on-$ym: expected 1 forge merge"
+  done
+  pass "R2/C04-yolo: direct autonomous fm-pr-merge merges yolo=on and refuses yolo=off under require_yolo_for_auto_merge=true"
 
   # 3. Carried PASS from h1 across clean base update evaluated at h2 under hold_on_protected_class=true + captain-word (Notes 1 & 2)
   case_dir=$(auto_case c04-carry-pc)
@@ -767,20 +771,9 @@ assert mp.evaluate_merge_policy(dataclasses.replace(tampered_facts, report_integ
     f"sp = importlib.util.spec_from_file_location('mp_real_d3', {str(root / 'bin' / 'fm_merge_policy.py')!r})\n"
     "m = importlib.util.module_from_spec(sp); sys.modules['mp_real_d3'] = m; sp.loader.exec_module(m)\n"
     "orig_load_rec = m._load_record_module\n"
-    "def patched_rec():\n"
-    "    r = orig_load_rec()\n"
-    "    class Stub:\n"
-    "        def __getattr__(self, k): return getattr(r, k)\n"
-    "        def report_digest(self, p, v, h):\n"
-    "            with r.ledger(False, r.task_home()) as fd:\n"
-    "                for line in fd:\n"
-    "                    pass\n"
-    "            return ''\n"
-    "    return r\n"
     "orig_eval = m.evaluate_review_ledger\n"
     "def d3_eval(*a, **kw):\n"
     "    r = orig_load_rec()\n"
-    "    real_hd = r.hashlib.sha256\n"
     "    with __import__('unittest.mock').mock.patch.object(r, 'report_digest', side_effect=lambda p, v, h: __import__('json').loads([ln for ln in open(pathlib.Path(a[0] or r.task_home()) / '..' / 'state' / 'review-records.jsonl') if '\"report\"' in ln][-1])['report_sha256']):\n"
     "        return orig_eval(*a, **kw)\n"
     "m.evaluate_review_ledger = d3_eval\n"
