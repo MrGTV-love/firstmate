@@ -359,13 +359,56 @@ PY
 
 test_c04_json_overrides_zero_code_edits_and_multi_forge() {
   local case_dir h1 h2 out rc mr_url="https://gitlab.example/group/proj/-/merge_requests/11" f_url="https://forgejo.example/org/repo/pulls/12"
-  # 1. hold_on_report_facts=["widens_guard"] blocks both auto-review and direct merge
+  # 1. hold_on_report_facts=["widens_guard"] blocks both auto-review and direct merge, including externally recorded --widens-guard no discrepancies
   case_dir=$(auto_case c04-ar-fact)
   mp_write_policy "$case_dir/home/config/merge-policy.json" false false false '["widens_guard"]' false
   sed -i.bak 's/Widens what a guard permits: no/Widens what a guard permits: yes/' "$case_dir/fake-runner.sh"
   auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
   expect_code 0 "$(auto_merges "$case_dir")" "c04-ar-fact: widens_guard=yes must hold"
   grep -q 'policy-hold' "$case_dir/state/.wake-queue" || fail "c04-ar-fact: expected policy-hold wake"
+
+  # Externally recorded rows with --widens-guard no cannot bypass report text (yes or missing holds on both callers; legitimate no merges on both callers)
+  for fmode in yes missing no; do
+    case_dir=$(auto_case "c04-seam-$fmode")
+    mp_write_policy "$case_dir/home/config/merge-policy.json" false false false '["widens_guard"]' false
+    h1=$(auto_sha "$case_dir" h1)
+    if [ "$fmode" = yes ]; then
+      printf 'VERDICT: PASS head=%s\n- Loosens a deny or allow list: no\n- Widens what a guard permits: yes\n- Touches customer data, billing or spend: no\nProtected class: no - seam\nVERDICT: PASS\n' "$h1" > "$case_dir/seam.md"
+    elif [ "$fmode" = missing ]; then
+      printf 'VERDICT: PASS head=%s\n- Loosens a deny or allow list: no\n- Touches customer data, billing or spend: no\nProtected class: no - seam\nVERDICT: PASS\n' "$h1" > "$case_dir/seam.md"
+    else
+      printf 'VERDICT: PASS head=%s\n- Loosens a deny or allow list: no\n- Widens what a guard permits: no\n- Touches customer data, billing or spend: no\nProtected class: no - seam\nVERDICT: PASS\n' "$h1" > "$case_dir/seam.md"
+    fi
+    auto_record_external "$case_dir" "$case_dir/seam.md" PASS "$AUTO_SONNET" '{"all":["gpt-5.1-codex"]}' '["all"]' "$MP_URL" "$h1"
+    # Direct fm-pr-merge.sh route
+    : > "$case_dir/explicit-review"
+    add_gh_mocks "$case_dir" "$h1"
+    rc=0; out=$(run_pr_merge "$case_dir" task-x1 "$MP_URL" 2>&1) || rc=$?
+    if [ "$fmode" = no ]; then
+      expect_code 0 "$rc" "c04-seam-no direct merge should succeed ($out)"
+    else
+      [ "$rc" -ne 0 ] || fail "c04-seam-$fmode: direct merge must hold when report widens_guard is $fmode despite --widens-guard no"
+      expect_code 0 "$(grep -c '^pr merge ' "$case_dir/gh.log" || true)" "c04-seam-$fmode: direct merge must not call forge"
+    fi
+    # Auto-review existing-record route
+    case_dir=$(auto_case "c04-ar-seam-$fmode")
+    mp_write_policy "$case_dir/home/config/merge-policy.json" false false false '["widens_guard"]' false
+    h1=$(auto_sha "$case_dir" h1)
+    if [ "$fmode" = yes ]; then
+      printf 'VERDICT: PASS head=%s\n- Loosens a deny or allow list: no\n- Widens what a guard permits: yes\n- Touches customer data, billing or spend: no\nProtected class: no - seam\nVERDICT: PASS\n' "$h1" > "$case_dir/seam.md"
+    elif [ "$fmode" = missing ]; then
+      printf 'VERDICT: PASS head=%s\n- Loosens a deny or allow list: no\n- Touches customer data, billing or spend: no\nProtected class: no - seam\nVERDICT: PASS\n' "$h1" > "$case_dir/seam.md"
+    else
+      printf 'VERDICT: PASS head=%s\n- Loosens a deny or allow list: no\n- Widens what a guard permits: no\n- Touches customer data, billing or spend: no\nProtected class: no - seam\nVERDICT: PASS\n' "$h1" > "$case_dir/seam.md"
+    fi
+    auto_record_external "$case_dir" "$case_dir/seam.md" PASS "$AUTO_SONNET" '{"ship":["gpt-5.1-codex"]}' '["ship"]' "$MP_URL" "$h1"
+    auto_step "$case_dir"
+    if [ "$fmode" = no ]; then
+      expect_code 1 "$(auto_merges "$case_dir")" "c04-ar-seam-no: auto-review must merge legitimate no report"
+    else
+      expect_code 0 "$(auto_merges "$case_dir")" "c04-ar-seam-$fmode: auto-review must hold when report widens_guard is $fmode despite --widens-guard no"
+    fi
+  done
 
   # 2. require_yolo_for_auto_merge=true: holds yolo=off on direct call WITH NO ENV MARKERS; clears with yolo=on or verified --attended-override
   case_dir=$(make_case c04-direct-yolo)

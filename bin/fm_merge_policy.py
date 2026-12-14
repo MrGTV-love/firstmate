@@ -291,12 +291,13 @@ def evaluate_review_ledger(home_dir: Optional[Union[str, Path]], pr_url: str, sh
         else:
             integrity_errors.append(f"no verified PASS review record found for head {sha[:12]}")
     need_prot = policy.standard_lane.hold_on_protected_class or policy.standard_lane.require_protected_class_line_on_pass
+    need_facts = bool(policy.standard_lane.hold_on_report_facts)
     for row in rows:
         is_pass = row.get("verdict") == "PASS"
         for fk in ALLOWED_REPORT_FACTS:
             val = row.get(fk)
             (yes_facts if val == "yes" else missing_facts if val != "no" else set()).add(fk)
-        if not is_pass and integrity_scope == "pass_rows" and not need_prot:
+        if not is_pass and integrity_scope == "pass_rows" and not (need_prot or need_facts):
             continue
         who = f"the {row['verdict']} review by {row['reader_model']}"
         try:
@@ -306,11 +307,14 @@ def evaluate_review_ledger(home_dir: Optional[Union[str, Path]], pr_url: str, sh
         if not intact:
             integrity_errors.append(f"{who} cannot be verified: its report is missing or changed since it was recorded")
             continue
-        verdict, _, protected, problem = review_policy.parse_review_report(row["report"], sha)
+        verdict, parsed_facts, protected, problem = review_policy.parse_review_report(row["report"], sha)
         if problem or verdict != row["verdict"]:
             if integrity_scope == "all_rows" or is_pass:
                 integrity_errors.append(f"{who} cannot be verified: {problem or 'its report names another verdict'}")
             continue
+        for fk in ALLOWED_REPORT_FACTS:
+            pval = parsed_facts.get(fk)
+            (yes_facts if pval == "yes" else missing_facts if pval != "no" else set()).add(fk)
         if protected.startswith("yes"):
             prot_reasons.append(f"protected class {protected}")
         elif protected != "no" and is_pass and policy.standard_lane.require_protected_class_line_on_pass:
