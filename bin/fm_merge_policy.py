@@ -253,24 +253,6 @@ def evaluate_merge_policy(facts: MergeFacts, policy: MergePolicy) -> MergeDecisi
     return MergeDecision("hold", policy.rule_id, hold_msgs, kind)
 
 
-def _scan_direct_report(path: str, sha: str, want: str, need_prot: bool) -> Tuple[str, Optional[str]]:
-    try:
-        raw = review_policy._read_regular_bytes(Path(path), "review report").decode("utf-8")
-    except (review_policy.PolicyError, UnicodeError):
-        return "missing", "its report is missing or unreadable"
-    if any(ln.strip() != f"VERDICT: {want}" for ln in raw.splitlines()[1:] if re.match(r"VERDICT\s*:", ln.strip(), re.I)):
-        return "missing", "its report names another verdict"
-    if not need_prot:
-        return "no", None
-    _, _, parsed_prot, problem = review_policy.parse_review_report(path, sha)
-    if problem is None and parsed_prot is not None:
-        return parsed_prot, None
-    lines = [ln.strip() for ln in raw.splitlines()[1:] if ln.strip() and not ln.strip().startswith("VERDICT:")]
-    named = [ln for ln in lines if re.match(r"\W*protected class\b", ln, re.IGNORECASE)]
-    m = PROTECTED_LINE_RE.fullmatch(named[0]) if len(named) == 1 else None
-    return (("no" if m.group(1) == "no" else f"yes - {m.group(2)}") if m else ("malformed" if named else "missing")), None
-
-
 def _read_meta_dict(meta_path: str) -> Dict[str, str]:
     p = Path(meta_path)
     if os.path.islink(str(p)):
@@ -324,15 +306,11 @@ def evaluate_review_ledger(home_dir: Optional[Union[str, Path]], pr_url: str, sh
         if not intact:
             integrity_errors.append(f"{who} cannot be verified: its report is missing or changed since it was recorded")
             continue
-        if integrity_scope == "all_rows":
-            verdict, _, protected, problem = review_policy.parse_review_report(row["report"], sha)
-            if problem or verdict != row["verdict"]:
+        verdict, _, protected, problem = review_policy.parse_review_report(row["report"], sha)
+        if problem or verdict != row["verdict"]:
+            if integrity_scope == "all_rows" or is_pass:
                 integrity_errors.append(f"{who} cannot be verified: {problem or 'its report names another verdict'}")
-                continue
-        else:
-            protected, v_err = _scan_direct_report(row["report"], sha, row["verdict"], need_prot)
-            if v_err and is_pass:
-                integrity_errors.append(f"{who} cannot be verified: {v_err}"); continue
+            continue
         if protected.startswith("yes"):
             prot_reasons.append(f"protected class {protected}")
         elif protected != "no" and is_pass and policy.standard_lane.require_protected_class_line_on_pass:

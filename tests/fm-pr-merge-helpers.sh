@@ -824,7 +824,7 @@ record_review() {
       next_verdict=true
     fi
   done
-  printf 'VERDICT: %s head=%s\n' "$verdict" "$head" > "$case_dir/review.md"
+  printf 'VERDICT: %s head=%s\nVERDICT: %s\n' "$verdict" "$head" "$verdict" > "$case_dir/review.md"
   local -a review_extra=()
   if [ "$verdict" = PASS ]; then
     review_extra=(--dod-grades-verified --skill-receipt-sha256 "1111111111111111111111111111111111111111111111111111111111111111")

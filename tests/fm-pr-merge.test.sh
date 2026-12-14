@@ -107,9 +107,9 @@ test_derived_author_coverage() {
         record_review "$case_dir" "$url" "$head" --author-groups '{"all":["gpt-5.1-codex","mystery-9"]}' --reader-model gemini-3-pro >/dev/null || fail 'record unknown typed constraint' ;;
       fail-typed-group)
         record_review "$case_dir" "$url" "$head" >/dev/null || fail 'record covering Claude read'
-        printf 'VERDICT: FAIL head=%s\n' "$head" > "$case_dir/fail-review.md"
+        printf 'VERDICT: FAIL head=%s\nVERDICT: FAIL\n' "$head" > "$case_dir/fail-review.md"
         record_review "$case_dir" "$url" "$head" --verdict FAIL --author-groups '{"commit-group":["gpt-5.1-codex"]}' --reader-model gemini-3-pro --report "$case_dir/fail-review.md" >/dev/null || fail 'record FAIL of a typed group'
-        printf 'VERDICT: PASS head=%s\n' "$head" > "$case_dir/review.md" ;;
+        printf 'VERDICT: PASS head=%s\nVERDICT: PASS\n' "$head" > "$case_dir/review.md" ;;
       ship-self-read)
         record_review "$case_dir" "$url" "$head" --author-groups '{"ship":["gpt-5.1-codex"]}' --reader-model gpt-5.1-codex >/dev/null || fail 'record OpenAI read of the OpenAI ship group' ;;
       mixed-unknown-ship)
@@ -145,7 +145,7 @@ test_derived_author_coverage() {
       command=${command%%; or --review-only requires*}
       command=${command%; inspect review-records.jsonl in the PR task home before retrying}
       [ -n "$command" ] || fail "FAIL refusal printed no recording command: $(cat "$case_dir/stderr")"
-      printf 'VERDICT: PASS head=%s\nClaude read of the FAIL-typed group.\n' "$head" > "$case_dir/typed-report.md"
+      printf 'VERDICT: PASS head=%s\nClaude read of the FAIL-typed group.\nVERDICT: PASS\n' "$head" > "$case_dir/typed-report.md"
       command=${command//OUTSIDE_FAMILY_MODEL/claude-opus-5-5}
       command=${command//LOCAL_READER_REPORT/$case_dir/typed-report.md}
       command=${command//SKILL_RECEIPT_SHA256/1111111111111111111111111111111111111111111111111111111111111111}
@@ -160,7 +160,7 @@ test_derived_author_coverage() {
       command=$(sed -n 's/.*record it with: //p' "$case_dir/stderr")
       command=${command%; inspect review-records.jsonl in the PR task home before retrying}
       [ -n "$command" ] || fail "unknown-reader refusal printed no reread command: $(cat "$case_dir/stderr")"
-      printf 'VERDICT: PASS head=%s\nKnown-family reread.\n' "$head" > "$case_dir/reread.md"
+      printf 'VERDICT: PASS head=%s\nKnown-family reread.\nVERDICT: PASS\n' "$head" > "$case_dir/reread.md"
       command=${command//KNOWN_FAMILY_MODEL/claude-opus-5-5}
       command=${command//LOCAL_READER_REPORT/$case_dir/reread.md}
       command=${command//SKILL_RECEIPT_SHA256/1111111111111111111111111111111111111111111111111111111111111111}
@@ -373,7 +373,7 @@ test_review_record_requires_matching_local_report() {
     case_dir=$(make_case "review-report-$bad")
     record_review "$case_dir" "$url" "$head" >/dev/null || fail "could not seed report validation history"
     cp "$case_dir/state/review-records.jsonl" "$case_dir/before"
-    printf 'VERDICT: PASS head=%s\nReader evidence.\n' "$head" > "$case_dir/report.md"
+    printf 'VERDICT: PASS head=%s\nReader evidence.\nVERDICT: PASS\n' "$head" > "$case_dir/report.md"
     case "$bad" in
       missing) rm "$case_dir/report.md" ;;
       symlink) mv "$case_dir/report.md" "$case_dir/target.md"; ln -s "$case_dir/target.md" "$case_dir/report.md" ;;
@@ -392,7 +392,7 @@ test_review_record_requires_matching_local_report() {
     pass "review recording refuses $bad report with exit 2 and appends nothing"
   done
   case_dir=$(make_case review-report-digest)
-  printf 'VERDICT: PASS head=%s\nIndependent reader evidence.\n' "$head" > "$case_dir/report.md"
+  printf 'VERDICT: PASS head=%s\nIndependent reader evidence.\nVERDICT: PASS\n' "$head" > "$case_dir/report.md"
   digest=$(shasum -a 256 "$case_dir/report.md")
   digest=${digest%% *}
   record_review "$case_dir" "$url" "$head" --report "$case_dir/report.md" >/dev/null || fail "matching report must record"
@@ -400,7 +400,7 @@ test_review_record_requires_matching_local_report() {
   "$JQ_BIN" -e --arg digest "$digest" --arg report "$case_dir/report.md" \
     ".review | .report == \$report and .report_sha256 == \$digest" "$case_dir/latest" >/dev/null \
     || fail "record must retain report path and exact whole-file sha256"
-  printf 'VERDICT: FAIL head=%s\nNew reader finding.\n' "$head" > "$case_dir/report.md"
+  printf 'VERDICT: FAIL head=%s\nNew reader finding.\nVERDICT: FAIL\n' "$head" > "$case_dir/report.md"
   record_review "$case_dir" "$url" "$head" --verdict FAIL --report "$case_dir/report.md" >/dev/null \
     || fail "matching FAIL report must record"
   rc=0
@@ -427,7 +427,7 @@ test_late_fail_before_away_hold_refuses() {
     review_record_command "$case_dir" verify --pr "$url" --head "$head" > "$case_dir/earlier-verify" \
       || fail "$forge initial PASS must verify"
     assert_grep 'review: PASS' "$case_dir/earlier-verify" "$forge must have earlier accepted evidence"
-    printf 'VERDICT: FAIL head=%s\nLate independent finding.\n' "$head" > "$case_dir/late-fail.md"
+    printf 'VERDICT: FAIL head=%s\nLate independent finding.\nVERDICT: FAIL\n' "$head" > "$case_dir/late-fail.md"
     : > "$case_dir/late-fail-pending"
     # Publish a real FAIL exactly when the merge enters the away-record hold,
     # after any review verification outside that hold, without a timing sleep.
