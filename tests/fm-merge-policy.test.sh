@@ -308,7 +308,7 @@ test_c03_integrity_errors_always_hold_and_ignore_override() {
   add_gh_mocks "$case_dir" "$sha"
   auto_report "$case_dir/rep.md" "$sha" PASS 'Protected class: no - routine'
   auto_record_external "$case_dir" "$case_dir/rep.md" PASS "$AUTO_SONNET" '{"all":["gpt-5.1-codex"]}' '["all"]'
-  printf '\ntampered\n' >> "$case_dir/rep.md"
+  auto_report "$case_dir/rep.md" "$sha" PASS 'Protected class: no - tampered-body'
   # Even verified --attended-override MUST NOT clear a review-integrity failure (use real PTY for headless CI)
   rc=0
   out=$(python3 - "$case_dir" "$ROOT" "$MP_URL" <<'PY'
@@ -677,7 +677,7 @@ PY
   add_gh_mocks "$c3" "$h1"
   auto_report "$c3/rep.md" "$h1" PASS 'Protected class: no - ok'
   auto_record_external "$c3" "$c3/rep.md" PASS "$AUTO_SONNET" '{"all":["gpt-5.1-codex"]}' '["all"]'
-  printf '\ntampered\n' >> "$c3/rep.md"
+  auto_report "$c3/rep.md" "$h1" PASS 'Protected class: no - tampered-body'
   AUTO_BIN="$mut_root/bin" PR_MERGE="$mut_root/bin/fm-pr-merge.sh" \
     run_pr_merge "$c3" task-x1 "$MP_URL" >/dev/null 2>&1 || fail "D3 fault control: skipping report_digest must flip failure to exit 0"
   cp "$ROOT/bin/fm_merge_policy.py" "$mut_root/bin/fm_merge_policy.py"
