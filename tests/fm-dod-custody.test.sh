@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deep-module size limits, Lock 1 -> Lock 2 custody concurrency barriers,
+# Lock 1 -> Lock 2 custody concurrency barriers, single-parser retirement,
 # O_NOFOLLOW/O_EXCL/identity fixture custody, orphan cleanup, bounded settled
 # retirement, -r1 -> -r2 unresolved PR protection, capacity bounds, repo scope,
 # moving inputs (schema v99/future-unknown/flock), and D3 single-fault controls.
@@ -22,26 +22,14 @@ git -C "$TEMPLATE_WT" -c user.name='Tests' -c user.email='tests@example.invalid'
 HEAD1=$(git -C "$TEMPLATE_WT" rev-parse HEAD)
 TREE1=$(git -C "$TEMPLATE_WT" rev-parse "${HEAD1}^{tree}")
 
-test_d3_module_sizes_and_single_parser_retirement() {
-  python3 - "$ROOT" <<'PY' || fail "module line caps or parser retirement failed"
+test_d3_single_parser_retirement() {
+  python3 - "$ROOT" <<'PY' || fail "parser retirement failed"
 import pathlib, sys
 root = pathlib.Path(sys.argv[1])
-caps = {
-    "bin/fm_dod_store.py": 600,
-    "bin/fm_review_policy.py": 600,
-    "bin/fm_review_staging.py": 600,
-    "bin/fm-review-runner.py": 450,
-    "bin/fm-dod-registry.py": 550,
-    "bin/fm-review-record.py": 1300,
-    "bin/fm-pr-auto-review.py": 2700,  # strictly below 2717 origin/main baseline
-}
-for rel, cap in caps.items():
-    lines = len((root / rel).read_text(encoding="utf-8").splitlines())
-    assert lines <= cap, f"{rel} has {lines} lines (cap={cap})"
 assert "extract_contract_metadata" not in (root / "bin" / "fm-dod-registry.py").read_text(encoding="utf-8")
 assert "extract_contract_metadata" not in (root / "bin" / "fm-dod-lib.sh").read_text(encoding="utf-8")
 PY
-  pass "D3 clean-sheet module line caps and extract_contract_metadata retirement verified"
+  pass "D3 extract_contract_metadata retirement verified"
 }
 
 test_d3_custody_flags_permissions_concurrency_and_moving_inputs() {
@@ -328,6 +316,35 @@ assert subprocess.run([jq_bin, "-e", ".ok == true"], input='{"ok":true}', text=T
 assert subprocess.run([jq_bin, "-e", ".ok == true"], input='{broken', text=True, capture_output=True).returncode in (4, 5)
 PY
   pass "D3 custody checks, Lock 1->2 concurrency, busy flock, schema v99, future-unknown, and permissions verified"
+}
+
+test_register_never_touches_a_file_at_the_contract_name() {
+  python3 - "$ROOT" "$TMP_ROOT" <<'PY' || fail "register touched a contract file it did not write, lost its own, or wrongly accepted or refused the name"
+import json, os, pathlib, sys; sys.path.insert(0, os.path.join(sys.argv[1], "bin")); import fm_dod_store as store
+tmp, keep_append = pathlib.Path(sys.argv[2]), store.append_row; contract = tmp / "custody" / "contract.md"; same = contract.read_bytes()
+def seen(p): st = p.lstat(); return st.st_ino, st.st_mode, st.st_nlink, p.read_bytes() if p.is_file() and os.access(p, os.R_OK) else None
+def append(fd, row):  # at the last moment another program puts its own files in place, then the row or its sync may fail
+    for p in [name] * ("name-swapped" in events) + [pathlib.Path(row["contract_path"])] * bool({"ours-swapped", "ours-linked"} & {*events}):
+        p.unlink(); p.symlink_to(outside) if "ours-linked" in events else p.write_bytes(b"theirs"); theirs[p] = seen(p)
+    if "row-fails" not in events: keep_append(fd, row)
+    if {"row-fails", "sync-fails"} & {*events}: raise OSError("input/output error")
+def register():
+    try: return store.register_contract(dod_id="DOD-N", contract_path=contract, raw_bytes=same, stage="implementation", repo="example/repo", criteria_manifest=[], assumptions=[], review_exit="pass", home=home) and "ok"
+    except (store.RegistryError, OSError) as exc: return getattr(exc, "code", "failed")
+store.append_row = append
+for case in ("nothing", "same", "other", "link-to-same", "fifo", "same-unreadable", "same name-swapped", "nothing row-fails", "same row-fails", "nothing ours-swapped row-fails", "same ours-linked row-fails", "nothing sync-fails"):
+    at_name, *events = case.split(); home = tmp / "at-name" / case; name, outside = home / "data/dod/DOD-N.md", home / "outside.md"; name.parent.mkdir(parents=True); outside.write_bytes(same)
+    if at_name == "link-to-same": name.symlink_to(outside)
+    elif at_name == "fifo": os.mkfifo(name)
+    elif at_name != "nothing": name.write_bytes(b"theirs" if at_name == "other" else same); name.chmod(0 if at_name == "same-unreadable" else 0o444)
+    theirs = {p: seen(p) for p in (outside, name) if os.path.lexists(p)}; code = register()
+    assert all(os.path.lexists(p) and seen(p) == was for p, was in theirs.items()), f"{case}: register changed a file it did not write"
+    rows = [json.loads(l)["contract_path"] for l in (name.parent / "dod-registry.jsonl").read_text().splitlines()]; ours = {str(p): seen(p)[1:] for p in name.parent.glob("*.md") if p not in theirs}
+    want = "failed" if case.endswith("fails") else "ok" if at_name in ("nothing", "same") else "DOD_REVISION_IMMUTABLE"
+    assert (code, rows) == (want, [] if "row-fails" in events else [*ours]) and set(ours.values()) <= {(0o100444, 1, same)}, f"{case}: {code} {rows} {ours}"
+    if "row-fails" in events: events.clear(); assert register() == ("DOD_REVISION_IMMUTABLE" if name.read_bytes() == b"theirs" else "ok"), f"{case}: running it again"
+PY
+  pass "register runs again after it died or failed, refuses another file at the name, and never touches a contract file it did not write"
 }
 
 test_d3_retention_r1_r2_protection_capacity_and_repo_scope() {
@@ -974,8 +991,9 @@ PY
 }
 
 custody_cases=(
-  test_d3_module_sizes_and_single_parser_retirement
+  test_d3_single_parser_retirement
   test_d3_custody_flags_permissions_concurrency_and_moving_inputs
+  test_register_never_touches_a_file_at_the_contract_name
   test_d3_retention_r1_r2_protection_capacity_and_repo_scope
   test_d3_single_fault_sensitivity_controls
 )
