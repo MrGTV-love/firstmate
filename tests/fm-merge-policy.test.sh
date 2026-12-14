@@ -262,8 +262,62 @@ finally:
 fifo_p = neg_dir / "fifo.json"
 os.mkfifo(fifo_p)
 assert_fails("fifo-policy", lambda: mp.load_merge_policy(policy_path=fifo_p))
+
+cfg_file_h = neg_dir / "cfg-file-home"
+cfg_file_h.mkdir()
+(cfg_file_h / "config").write_text("not-a-dir", encoding="utf-8")
+assert_fails("config-not-dir", lambda: mp.load_merge_policy(home_dir=cfg_file_h))
+
+cfg_000_h = neg_dir / "cfg-000-home"
+(cfg_000_h / "config").mkdir(parents=True)
+(cfg_000_h / "config" / "merge-policy.json").write_text(json.dumps({**ssot, "standard_lane": {**ssot["standard_lane"], "hold_on_protected_class": True}}))
+os.chmod(cfg_000_h / "config", 0o000)
+try:
+    assert_fails("config-dir-000", lambda: mp.load_merge_policy(home_dir=cfg_000_h))
+finally:
+    os.chmod(cfg_000_h / "config", 0o700)
+with __import__("unittest.mock").mock.patch("os.lstat", side_effect=PermissionError(13, "Permission denied")):
+    assert_fails("lstat-eacces", lambda: mp._lstat_exists(pop_home / "config" / "merge-policy.json"))
 PY
-  pass "R1/C01: SSOT schema, populated/copied fallback, CLI, and fail-closed loader invariants verified"
+  # Unsearchable home/config/ (chmod 000) holding a strict override must fail closed across loader, auto-review, and direct merge
+  local h1 rc_q=0 rc_ar=0 rc_m=0 ar_m=0 gh_m=0 out=""
+  case_dir=$(auto_case c01-cfg-000)
+  mp_write_policy "$case_dir/home/config/merge-policy.json" true true false '[]' false
+  h1=$(auto_sha "$case_dir" h1)
+  auto_report "$case_dir/rep.md" "$h1" PASS 'Protected class: yes - security-sensitive fixture'
+  auto_record_external "$case_dir" "$case_dir/rep.md" PASS "$AUTO_SONNET" '{"ship":["gpt-5.1-codex"]}' '["ship"]' "$MP_URL" "$h1"
+  : > "$case_dir/explicit-review"
+  add_gh_mocks "$case_dir" "$h1"
+  chmod 000 "$case_dir/home/config"
+  python3 "$ROOT/bin/fm_merge_policy.py" query --home "$case_dir/home" --field rule_id >/dev/null 2>&1 || rc_q=$?
+  auto_helper "$case_dir" step || rc_ar=$?
+  ar_m=$(auto_merges "$case_dir")
+  out=$(run_pr_merge "$case_dir" task-x1 "$MP_URL" 2>&1) || rc_m=$?
+  gh_m=$(grep -c '^pr merge ' "$case_dir/gh.log" || true)
+  chmod 700 "$case_dir/home/config"
+  [ "$rc_q" -ne 0 ] || fail "c01-cfg-000: loader query must fail closed on chmod 000 home/config"
+  expect_code 0 "$ar_m" "c01-cfg-000: auto-review must not merge when home/config is chmod 000 (rc=$rc_ar)"
+  [ "$rc_m" -ne 0 ] || fail "c01-cfg-000: direct merge must fail closed on chmod 000 home/config ($out)"
+  expect_code 0 "$gh_m" "c01-cfg-000: forge merge must not run when home/config is chmod 000"
+  # Normal 0755 home/config/ with absent merge-policy.json falls back to docs/merge-policy.json and merges on both callers
+  case_dir=$(auto_case c01-cfg-absent-ar)
+  mkdir -p "$case_dir/home/config"; chmod 0755 "$case_dir/home/config"; rm -f "$case_dir/home/config/merge-policy.json"
+  h1=$(auto_sha "$case_dir" h1)
+  auto_report "$case_dir/rep.md" "$h1" PASS 'Protected class: yes - security-sensitive fixture'
+  auto_record_external "$case_dir" "$case_dir/rep.md" PASS "$AUTO_SONNET" '{"ship":["gpt-5.1-codex"]}' '["ship"]' "$MP_URL" "$h1"
+  auto_step "$case_dir"
+  expect_code 1 "$(auto_merges "$case_dir")" "c01-cfg-absent-ar: absent override must load default docs/merge-policy.json and merge"
+  case_dir=$(make_case c01-cfg-absent-direct)
+  mkdir -p "$case_dir/home/config"; chmod 0755 "$case_dir/home/config"; rm -f "$case_dir/home/config/merge-policy.json"
+  : > "$case_dir/explicit-review"
+  h1=$(git -C "$case_dir/wt" rev-parse HEAD)
+  add_gh_mocks "$case_dir" "$h1"
+  auto_report "$case_dir/rep.md" "$h1" PASS 'Protected class: yes - security-sensitive fixture'
+  auto_record_external "$case_dir" "$case_dir/rep.md" PASS "$AUTO_SONNET" '{"all":["gpt-5.1-codex"]}' '["all"]' "$MP_URL" "$h1"
+  rc_m=0; out=$(run_pr_merge "$case_dir" task-x1 "$MP_URL" 2>&1) || rc_m=$?
+  expect_code 0 "$rc_m" "c01-cfg-absent-direct: absent override must load default docs/merge-policy.json and merge ($out)"
+  assert_logged_gh_merge "$case_dir" 9 example/repo --squash
+  pass "R1/C01: SSOT schema, populated/copied fallback, CLI, permission fail-closed, and absent-override positive invariants verified"
 }
 
 test_c02_active_rule_merges_protected_and_missing_line_and_fact_yes() {
@@ -518,6 +572,43 @@ print(ar.try_dod_registry_carryover(home, "task-x1", sys.argv[2], sys.argv[3], s
   [ "$rc" -ne 0 ] || fail "c04-repair-e2e: worker override must fail closed on --repair-lane"
   case "$out" in *"attended override refused from worker context"*) ;; *) fail "c04-repair-e2e: expected worker context refusal: $out" ;; esac
   expect_code 1 "$(auto_merges "$case_dir")" "c04-repair-e2e: worker override must not merge"
+  # 5b. repair_lane.require_independent_review_pass=true refuses captain-word on direct --repair-lane and accepts qualifying PASS
+  case_dir=$(make_case c04-repair-cw)
+  : > "$case_dir/explicit-review"
+  mp_write_policy "$case_dir/home/config/merge-policy.json" false false false '[]' true
+  mp_setup_repair_checkout "$case_dir" "bin/fm-duration.py" 0
+  h1=$(git -C "$case_dir/wt" rev-parse HEAD)
+  add_gh_mocks "$case_dir" "$h1"
+  rc=0
+  out=$(python3 - "$case_dir" "$ROOT" "$MP_URL" "$h1" <<'PY'
+import os, pty, subprocess, sys
+cd, root, url, head = sys.argv[1:5]
+env = {**os.environ, "FM_HOME": f"{cd}/home", "FM_STATE_OVERRIDE": f"{cd}/state", "FM_ROOT_OVERRIDE": root, "FM_TEST_SKIP_ORPHAN_REAP": "1"}
+for k in ("FM_TASK_ID", "FM_AUTONOMOUS_LOOP", "FM_PR_AUTO_REVIEW_ACTIVE", "FM_SUPERVISION_ACTOR"): env.pop(k, None)
+m, s = pty.openpty()
+subprocess.run([sys.executable, f"{root}/bin/fm-review-record.py", "captain-word", "--pr", url, "--head", head,
+                "--words", "Owner approved repair merge", "--interactive-override"], stdin=s, env=env, check=True)
+for flag in ("--allow-captain-word", "--attended-override"):
+    cmd = f". '{root}/tests/fm-pr-merge-helpers.sh'; run_pr_merge '{cd}' task-x1 '{url}' --repair-lane {flag}"
+    p = subprocess.Popen(["bash", "-c", cmd], stdin=s, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+    res = p.communicate()[0].decode()
+    if p.returncode == 0:
+        os.close(s); os.close(m); print(f"UNEXPECTED_PASS {flag}: {res}"); raise SystemExit(1)
+os.close(s); os.close(m)
+p2 = subprocess.run([sys.executable, f"{root}/bin/fm_merge_policy.py", "enforce-pr", "--home", f"{cd}/home",
+                     "--lane", "repair", "--pr", url, "--head", head, "--attended", "true",
+                     "--fast-guards-passed", "true", "--green-ci", "true", "--verification", "review: captain-word"],
+                    capture_output=True, text=True, env=env)
+assert p2.returncode != 0, f"enforce-pr accepted captain-word on repair lane: {p2.stdout} {p2.stderr}"
+PY
+  ) || rc=$?
+  expect_code 0 "$rc" "c04-repair-cw: captain-word must be refused on repair lane ($out)"
+  expect_code 0 "$(grep -c '^pr merge ' "$case_dir/gh.log" || true)" "c04-repair-cw: 0 forge merges on captain-word"
+  auto_report "$case_dir/pass.md" "$h1" PASS 'Protected class: no - ok'
+  auto_record_external "$case_dir" "$case_dir/pass.md" PASS "$AUTO_SONNET" '{"all":["gpt-5.1-codex"]}' '["all"]' "$MP_URL" "$h1"
+  rc=0; out=$(run_pr_merge "$case_dir" task-x1 "$MP_URL" --repair-lane 2>&1) || rc=$?
+  expect_code 0 "$rc" "c04-repair-cw: qualifying PASS must merge on direct --repair-lane ($out)"
+  expect_code 1 "$(grep -c '^pr merge ' "$case_dir/gh.log" || true)" "c04-repair-cw: 1 forge merge on PASS"
 
   # 6. Multi-forge (GitLab + Forgejo) + GitHub corrupt override fails closed across all 4 routes
   for forge in gh-std gh-repair gitlab forgejo; do

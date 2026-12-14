@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fail-closed declarative standing merge policy loader, evaluator, and CLI."""
 
-import argparse, importlib.util, json, os, re, stat, sys
+import argparse, errno, importlib.util, json, os, re, stat, sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Union
@@ -22,7 +22,6 @@ STANDARD_KEYS = frozenset({
 })
 REPAIR_KEYS = frozenset({"require_fast_guards", "require_green_ci", "require_independent_review_pass"})
 CARRY_RE = re.compile(r"(?m)^review: review carried from ([0-9a-f]{40}|[0-9a-f]{64}):")
-PROTECTED_LINE_RE = re.compile(r"^Protected class: (yes|no) - (\S.*)$")
 _RECORD_MODULE: list[object] = []
 
 
@@ -97,23 +96,44 @@ def _load_record_module():
     return _RECORD_MODULE[0]
 
 
+def _lstat_exists(p: Path) -> bool:
+    try:
+        os.lstat(str(p))
+        return True
+    except OSError as exc:
+        if exc.errno == errno.ENOENT:
+            return False
+        raise MergePolicyError(f"cannot access merge policy path {p}: {exc}") from exc
+
+
+def _dir_ready(d: Path, label: str, allow_symlink: bool = False) -> bool:
+    try:
+        st = os.lstat(str(d))
+    except OSError as exc:
+        if exc.errno == errno.ENOENT:
+            return False
+        raise MergePolicyError(f"cannot access {label} directory {d}: {exc}") from exc
+    if stat.S_ISLNK(st.st_mode):
+        if not allow_symlink:
+            raise MergePolicyError(f"{label} directory must not be a symlink: {d}")
+        return True
+    if not stat.S_ISDIR(st.st_mode) or (st.st_mode & 0o111) == 0:
+        raise MergePolicyError(f"{label} directory is not a searchable directory: {d}")
+    return True
+
+
 def _resolve_policy_path(home_dir: Optional[Union[str, Path]] = None, policy_path: Optional[Union[str, Path]] = None,
                          config_dir: Optional[Union[str, Path]] = None) -> Path:
     if policy_path is not None:
         return Path(policy_path)
-    cfg: Optional[Path] = None
     cfg = (Path(config_dir) if config_dir is not None else
            Path(home_dir) / "config" if home_dir is not None else
            Path(os.environ["FM_CONFIG_OVERRIDE"]) if os.environ.get("FM_CONFIG_OVERRIDE") else
            Path(os.environ["FM_HOME"]) / "config" if os.environ.get("FM_HOME") else None)
-    if cfg is not None:
-        if os.path.islink(str(cfg)):
-            raise MergePolicyError(f"config directory must not be a symlink: {cfg}")
-        override = cfg / "merge-policy.json"
-        if os.path.lexists(str(override)):
-            return override
+    if cfg is not None and _dir_ready(cfg, "config") and _lstat_exists(cfg / "merge-policy.json"):
+        return cfg / "merge-policy.json"
     sibling = BIN.parent / "docs" / "merge-policy.json"
-    if os.path.lexists(str(sibling)):
+    if _dir_ready(sibling.parent, "docs", allow_symlink=True) and _lstat_exists(sibling):
         return sibling
     root_env = os.environ.get("FM_ROOT_OVERRIDE") or os.environ.get("FM_ROOT") or ""
     return (Path(root_env) / "docs" / "merge-policy.json") if root_env else sibling
@@ -409,9 +429,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         carried = CARRY_RE.findall(args.verification)
         dec = evaluate_review_ledger(
             args.home, args.pr, args.head if not carried else carried[-1], meta, policy,
-            lane=args.lane, green_ci=args.green_ci, independent_review_pass=True,
+            lane=args.lane, green_ci=args.green_ci, independent_review_pass=(not (args.lane == "repair" and is_word)),
             fast_guards_passed=args.fast_guards_passed, autonomous=not (args.attended or is_word),
-            attended_override=(args.attended or is_word), integrity_scope="pass_rows", require_pass_rows=(not is_word),
+            attended_override=(args.attended or is_word), integrity_scope="pass_rows",
+            require_pass_rows=(not is_word or args.lane == "repair"),
         )
         for cleared in dec.cleared_holds:
             print(f"merge-policy: attended override cleared hold: {cleared}", file=sys.stderr)

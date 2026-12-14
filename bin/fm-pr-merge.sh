@@ -857,10 +857,10 @@ enforce_merge_policy() {
 }
 
 require_recorded_review() {
-  local verification line status=0 subject=(--task "$ID") rev_flags=()
+  local lane=${1:-standard} verification line status=0 subject=(--task "$ID") rev_flags=()
   [ "$TASKLESS" = false ] || subject+=(--taskless)
   require_attended_override_context || return "$?"
-  if [ "$ATTENDED_OVERRIDE" = false ] && [ "$ALLOW_CAPTAIN_WORD" = false ]; then
+  if [ "$lane" = repair ] || { [ "$ATTENDED_OVERRIDE" = false ] && [ "$ALLOW_CAPTAIN_WORD" = false ]; }; then
     rev_flags=(--review-only --standing-merge)
   fi
   FM_PR_REVIEW_FACTS=()
@@ -869,7 +869,7 @@ require_recorded_review() {
       "${subject[@]}" --base "$FM_PR_MERGE_BASE" ${rev_flags[@]+"${rev_flags[@]}"} </dev/null) || status=$?
   printf '%s\n' "$verification" >&2
   [ "$status" -eq 0 ] || return "$status"
-  enforce_merge_policy standard "$verification" || return "$?"
+  enforce_merge_policy "$lane" "$verification" || return "$?"
   while IFS= read -r line; do
     case "$line" in
       'review: pipeline author family not recorded'|'review: reviewed by an authoring family ('*')')
@@ -1602,7 +1602,7 @@ verify_repair_lane_ready() {
     echo "error: refusing --repair-lane for $URL: fast local guards failed at exact head $FM_PR_MERGE_HEAD; fix the violations and retry" >&2
     return 1
   fi
-  enforce_merge_policy repair "" || { emp_rc=$?; [ "$emp_rc" -eq 10 ] || return "$emp_rc"; require_recorded_review || return "$?"; }
+  enforce_merge_policy repair "" || { emp_rc=$?; [ "$emp_rc" -eq 10 ] || return "$emp_rc"; require_recorded_review repair || return "$?"; }
   printf 'repair-lane: fast local guards passed at %s%s\n' "$FM_PR_MERGE_HEAD" "$([ "$emp_rc" -eq 0 ] && printf '; skipping review loop')" >&2
 }
 
