@@ -3477,6 +3477,10 @@ def _copy_if_regular(src, dest, mode=0o444):
     return raw, hashlib.sha256(raw).hexdigest()
 
 
+def _stage_closure_round(staging, check_bytes, round1_inputs, rr=None):
+    return (rr or load_runner_module()).review_staging.stage_closure_round(staging, check_bytes, round1_inputs)
+
+
 def run_pre_code_check(args):
     """Sole supervisor producer of authenticated pre-code-check.md and state/<id>.pre-code-seal.json."""
     _load_extended_stdlib()
@@ -3580,7 +3584,7 @@ def run_pre_code_check(args):
             _copy_if_regular(record_dir / "eval-plan.json", staging / "eval-plan.json")
             _copy_if_regular(record_dir / "eval-plan.sha256", staging / "eval-plan.sha256")
         round1_inputs = rr.review_staging.plan_texts(staging)
-        closure_lines = rr.review_staging.stage_closure_round(staging, raw_ep, round1_seal.get("round1_inputs")) if round_num == 2 else []
+        closure_lines = _stage_closure_round(staging, raw_ep, round1_seal.get("round1_inputs"), rr) if round_num == 2 else []
         for sf in staging.iterdir():
             shutil.copy2(sf, scratch / sf.name)
             os.chmod(scratch / sf.name, 0o444)
