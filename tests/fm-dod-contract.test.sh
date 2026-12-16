@@ -303,6 +303,11 @@ test_export_gate_refuses_incomplete_or_missing_checker() {
   fm_test_contract "$dir/reentry/.contract-snapshot.2"
   out=$(fm_contract_problems "$dir/reentry/.contract-snapshot.2" "" "$dir/reentry/contract.md") || fail "unamended snapshot with passed predecessor bypassed POST_PASS_REENTRY"
   assert_contains "$out" "POST_PASS_REENTRY" "unamended snapshot did not report POST_PASS_REENTRY: $out"
+  # Review rounds are not capped: round 5 exports with no owner override.
+  sed -E 's/^(- Revision:).*/\1 r5/' "$dir/valid.md" > "$dir/round5.md"
+  grep -q '^- Revision: r5$' "$dir/round5.md" || fail "the round 5 fixture did not change the revision"
+  out=$(fm_contract_problems "$dir/round5.md") && fail "a round 5 contract was refused: $out"
+
   pass "check_contract.py --stage export gate refuses missing fields, honors repo-root and snapshot logical-path, and fails closed when checker is absent"
 }
 
