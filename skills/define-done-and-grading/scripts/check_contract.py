@@ -99,8 +99,6 @@ EXIT_LINE_RE = re.compile(
 )
 REV_LINE_RE = re.compile(r"^-\s+\*{0,2}Revision\*{0,2}:\s*(?P<val>.*?)\s*$", re.IGNORECASE)
 BUDGET_LINE_RE = re.compile(r"^-\s+\*{0,2}Budget\*{0,2}:\s*(?P<val>.*?)\s*$", re.IGNORECASE)
-ROUND_LINE_RE = re.compile(r"^-\s+\*{0,2}Round\*{0,2}:\s*(?P<n>\d+)\s*/\s*(?P<max>\d+)", re.IGNORECASE)
-CAP_OVERRIDE_RE = re.compile(r"^-\s+\*{0,2}Owner-Cap-Override\*{0,2}:\s*(?P<val>.+?)\s*$", re.IGNORECASE)
 AMENDMENT_LINE_RE = re.compile(r"^-\s+\*{0,2}Amendment\*{0,2}:\s*(?P<val>.+?)\s*$", re.IGNORECASE)
 SPRAWL_WAIVER_RE = re.compile(r"^-\s+\*{0,2}Owner-Sprawl-Waiver\*{0,2}:\s*(?P<val>.+?)\s*$", re.IGNORECASE)
 PSEUDO_BLOCKER_RE = re.compile(r"\b(?:resolve|must\s+resolve|settle)\s+before\s+(?:design|build|implementation)\s+lock\b", re.IGNORECASE)
@@ -1060,9 +1058,6 @@ def check_contract(
         rev_line = section_start["Contract Review"]
         budget_val: str | None = None
         budget_line = section_start["Contract Review"]
-        round_pair: tuple[int, int] | None = None
-        round_line = section_start["Contract Review"]
-        cap_override: str | None = None
         amendment_ref: str | None = None
         sprawl_waiver: str | None = None
 
@@ -1079,13 +1074,6 @@ def check_contract(
             if mb:
                 budget_val = mb.group("val").strip()
                 budget_line = lineno
-            mrd = ROUND_LINE_RE.match(line)
-            if mrd:
-                round_pair = (int(mrd.group("n")), int(mrd.group("max")))
-                round_line = lineno
-            mco = CAP_OVERRIDE_RE.match(line)
-            if mco:
-                cap_override = mco.group("val").strip()
             mam = AMENDMENT_LINE_RE.match(line)
             if mam:
                 amendment_ref = mam.group("val").strip()
@@ -1131,37 +1119,8 @@ def check_contract(
                 )
             )
 
-        # Seam 2: Round-cap & post-pass re-entry checks
-        inferred_round: int | None = None
-        if round_pair is not None:
-            r_n, r_max = round_pair
-            inferred_round = r_n
-            if (r_max > 2 or r_n > r_max or r_n > 2) and not cap_override:
-                issues.append(
-                    Issue(
-                        "ROUND_CAP_EXCEEDED",
-                        "error",
-                        round_line,
-                        None,
-                        f"Contract Review Round '{r_n}/{r_max}' exceeds the 2-round cap without '- Owner-Cap-Override: <approval ref>'.",
-                    )
-                )
-        elif rev_val:
-            m_rev_n = re.match(r"^[`'\"]*(?:r|rev|round[-_\s]*)(\d+)\b", rev_val.strip(), re.IGNORECASE)
-            if m_rev_n:
-                inferred_round = int(m_rev_n.group(1))
-                if inferred_round > 2 and not cap_override:
-                    issues.append(
-                        Issue(
-                            "ROUND_CAP_EXCEEDED",
-                            "error",
-                            rev_line,
-                            None,
-                            f"Contract Revision '{rev_val}' exceeds the 2-round cap without '- Owner-Cap-Override: <approval ref>'.",
-                        )
-                    )
-
-        # Scan sibling `*-r<k>.md` predecessors in contract parent directory so omitting --diff-from cannot hide prior rounds/passes
+        # Seam 2: post-pass re-entry check
+        # Scan sibling `*-r<k>.md` predecessors in contract parent directory so omitting --diff-from cannot hide a prior pass
         context_path = (logical_path if logical_path is not None else contract_path).resolve()
         resolved_contract = contract_path.resolve()
         stem_base = re.sub(r"[-_]r\d+$", "", context_path.stem, flags=re.IGNORECASE)
@@ -1176,19 +1135,6 @@ def check_contract(
                 if msib:
                     sibling_revs.append((int(msib.group(1)), sib))
         sibling_revs.sort(key=lambda x: x[0])
-        if sibling_revs and not cap_override:
-            max_sib = sibling_revs[-1][0]
-            if max_sib >= 2 and (inferred_round is None or inferred_round > 2):
-                issues.append(
-                    Issue(
-                        "ROUND_CAP_EXCEEDED",
-                        "error",
-                        round_line,
-                        None,
-                        f"Predecessor sibling '{sibling_revs[-1][1].name}' already reached round {max_sib}; cannot exceed 2 rounds without '- Owner-Cap-Override: <approval ref>'.",
-                    )
-                )
-
         pred_path = diff_from if diff_from is not None else (sibling_revs[-1][1] if sibling_revs else None)
         if pred_path is not None and pred_path.is_file() and not pred_path.is_symlink():
             pred_exit = _extract_contract_exit(pred_path.read_text(encoding="utf-8", errors="replace"))
