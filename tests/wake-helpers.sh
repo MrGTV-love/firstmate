@@ -368,16 +368,6 @@ await_exit() {
 
 _await_exit_gone() { ! is_live_non_zombie "$1"; }
 
-is_live_non_zombie() {
-  local pid=$1 stat
-  kill -0 "$pid" 2>/dev/null || return 1
-  stat=$(ps -p "$pid" -o stat= 2>/dev/null || true)
-  case "$stat" in
-    Z*) return 1 ;;
-  esac
-  return 0
-}
-
 # Publish every watcher this suite starts directly, its completed poll cycles (each
 # terminal event_wait_or_sleep wait in bin/fm-watch.sh), the watcher's own unit of
 # work, to watch_polls_file. A wait for something the poll loop should produce
@@ -409,6 +399,88 @@ count_watch_polls() {
 
 watch_polls_file() {  # <state> <watcher-pid>
   printf '%s/.test-poll-completed-%s\n' "$1" "$2"
+}
+
+# Starts <checkpoint> for <home> as a background job of this shell with
+# FM_POLL=1, FM_SIGNAL_GRACE=1 and any further NAME=value settings, its watcher
+# counting its polls, and its output in <dir>/out and <dir>/err. Sets
+# TEST_CHECKPOINT to the job. Its deadline is one no case waits for: a case
+# waits for an outcome instead, and signals the job only with
+# fm_test_signal_job.
+# The job is a leash, not the checkpoint: it runs the checkpoint as its child in
+# <dir>, with INT restored, in a process group apart from this shell as a
+# harness runs it, forwards INT, TERM and HUP to it, and exits with its status
+# once it has reaped it. This shell passes the leash its own pid, so whenever
+# the leash's parent is any other process, from its very first check, this
+# shell is gone, even killed outright before the leash ran, and the leash stops
+# the checkpoint with TERM, whose bound then stops the watcher; so no fixture
+# outlives the test that started it. A stop the leash sends before its child
+# has restored TERM would be lost, so the child, once it has, starts the
+# checkpoint only while this shell still exists. Call it from the test shell
+# itself, not a subshell, whose pid is not $$. A case
+# stops the checkpoint with TERM: KILL would end only the leash. The leash loads
+# no module and calls Perl's builtins directly (its waitpid flag 1 is WNOHANG),
+# so neither a case's PERL5LIB nor a module it loads into the checkpoint's Perl
+# through PERL5OPT can change it.
+start_test_checkpoint() {  # <checkpoint> <home> <dir> [NAME=value...]
+  local checkpoint=$1 home=$2 dir=$3
+  shift 3
+  mkdir -p "$dir" || return 1
+  count_watch_polls
+  perl -e '
+    my ($parent, $dir, @command) = @ARGV;
+    my ($orphaned, @received) = (0);
+    $SIG{$_} = sub { push @received, $_[0] } for qw(INT TERM HUP);
+    setpgrp(0, 0);
+    my $child = fork // die "fork failed: $!\n";
+    if (!$child) {
+      $SIG{$_} = "DEFAULT" for qw(INT TERM HUP);
+      exit 1 unless CORE::kill(0, $parent);
+      chdir $dir or die "chdir: $!\n";
+      exec { $command[0] } @command;
+      die "exec failed: $!\n";
+    }
+    while (1) {
+      CORE::kill(shift(@received), $child) while @received;
+      CORE::kill("TERM", $child) if !$orphaned && getppid() != $parent && ++$orphaned;
+      last if CORE::waitpid($child, 1) == $child;
+      select undef, undef, undef, 0.1;
+    }
+    exit(($? & 127) ? 128 + ($? & 127) : $? >> 8);
+  ' "$$" "$dir" env FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 "$@" "$checkpoint" --seconds 86400 \
+    >"$dir/out" 2>"$dir/err" &
+  TEST_CHECKPOINT=$!
+  unset -f sleep
+}
+
+# The checkpoint start_test_checkpoint started has exited, reaped or not.
+test_checkpoint_gone() {
+  ! is_live_non_zombie "$TEST_CHECKPOINT"
+}
+
+test_checkpoint_watcher_known() {  # <home>
+  [ -s "$1/state/.watch.lock/pid" ] || test_checkpoint_gone
+}
+
+# Waits for the checkpoint start_test_checkpoint started to exit and leaves its
+# exit status in TEST_CHECKPOINT_STATUS. Once its watcher holds the lock, a
+# watcher that completes three polls without the checkpoint exiting fails the
+# wait, which then stops the checkpoint and returns 1.
+# shellcheck disable=SC2034 # callers read TEST_CHECKPOINT_STATUS
+await_test_checkpoint() {  # <home>
+  local watcher=
+  fm_test_wait_until --while-alive "$TEST_CHECKPOINT" -- test_checkpoint_watcher_known "$1" || return 1
+  test_checkpoint_gone || watcher=$(cat "$1/state/.watch.lock/pid" 2>/dev/null || true)
+  if [ -z "$watcher" ]; then
+    fm_test_wait_until --while-alive "$TEST_CHECKPOINT" -- test_checkpoint_gone || return 1
+  elif ! fm_test_wait_until --while-alive "$TEST_CHECKPOINT" --cycles 3 "$(watch_polls_file "$1/state" "$watcher")" \
+    -- test_checkpoint_gone; then
+    fm_test_signal_job TERM "$TEST_CHECKPOINT" || true
+    wait "$TEST_CHECKPOINT" 2>/dev/null || true
+    return 1
+  fi
+  TEST_CHECKPOINT_STATUS=0
+  wait "$TEST_CHECKPOINT" || TEST_CHECKPOINT_STATUS=$?
 }
 
 # Return a watcher fixture to a clean cycle boundary. A watcher stopped mid-cycle
