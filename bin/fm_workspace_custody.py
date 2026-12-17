@@ -41,7 +41,14 @@ from fm_workspace_custody_ops import (  # noqa: E402
 )
 
 __all__ = ["CustodyConfig", "DarwinAPFSAdapter", "LeaseReceipt", "SeedBuilder", "WSL2Ext4Adapter", "WorkspaceCustody", "WorkspaceRefusedError", "_resolve_path_for_mount_check", "main"]
-_CLI_SUBCOMMANDS = frozenset({"resolve-provider", "resolve-root", "acquire", "set-runtime", "verify-slot", "abort-release", "precheck", "mark-merged", "reclaim", "sweep", "instant-eligible", "release-port-reservation"})
+_CLI_SUBCOMMANDS = frozenset({
+    "resolve-provider", "resolve-root", "acquire", "set-runtime", "verify-slot",
+    "abort-release", "precheck", "mark-merged", "reclaim", "sweep", "instant-eligible",
+    "release-port-reservation", "audit-hygiene", "preserve-entries", "check-commit-intent",
+    "find-nested", "prove-git", "content-in-default", "remove-unignored-nested",
+    "pane-pid", "pane-tree", "pane-agent-gone", "prove-pane-idle", "prove-unused",
+    "end-pane-shell",
+})
 _FAST_FM_BRANCH_RE = re.compile(r"^fm/[A-Za-z0-9][A-Za-z0-9_-]*$")
 
 

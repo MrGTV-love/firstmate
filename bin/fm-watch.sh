@@ -3801,7 +3801,7 @@ idle_reap_tick() {
 # record in state/*.merge-prune is armed by the merge paths; while one exists the
 # sweep is started at most once per FM_MERGE_PRUNE_INTERVAL and decides for
 # itself which records are due. The sweep only ever asks bin/fm-teardown.sh (and
-# its proofs in bin/fm-merge-prune-lib.sh), so a skipped or missed tick loses
+# its proofs in bin/fm_workspace_custody.py), so a skipped or missed tick loses
 # nothing.
 MERGE_PRUNE_PID=
 merge_prune_tick() {

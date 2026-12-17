@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Non-masked single-fault sensitivity controls for all 13 janitor decision_points
+# Non-masked single-fault sensitivity controls for all 13 active janitor decision_points
 # in data/finished-session-janitor/case-plan.json (dp_janitor_* through dp_teardown_*).
 # Runs every intact assertion then proves an isolated disposable bin/ copy
 # single-fault mutation falsifies it without upstream or downstream masking.
@@ -373,7 +373,7 @@ orig_fm_janitor_verify_janitor_receipt() {  # <state> <id> <expected_gen> <expec
 
   j_mutate_bin_copy "$TMP_ROOT/mut-dp_janitor_tmux_window_safe" fm-session-janitor-lib.sh \
     '  pane_pid=$(fm_janitor_tmux_lone_pane "$target") || return 1' \
-    '  fm_mp_pane_agent_gone "$meta"; return $?'
+    '  fm_janitor_pane_agent_gone "$meta"; return $?'
   assert_control_falsified dp_janitor_tmux_window_safe check_dp_tmux_window_safe
 
   j_mutate_bin_copy "$TMP_ROOT/mut-dp_janitor_endpoint_gone_ro" fm-session-janitor-lib.sh \
@@ -416,6 +416,67 @@ orig_fm_janitor_verify_janitor_receipt() {  # <state> <id> <expected_gen> <expec
     "$STATE/.secondmate-relaunch-$ID" "$STATE/.secondmate-relaunch-bound-$ID"
     "$STATE/$ID.control-exit" "$STATE/.session-end-relaunch-$ID" "$STATE/.session-end-handled-$ID"'
   assert_control_falsified dp_teardown_janitor_runtime check_dp_teardown_runtime
+
+  j_mutate_bin_copy "$TMP_ROOT/mut-dp_janitor_pane_agent_gone_framing" fm-session-janitor-lib.sh \
+    '  out=$(python3 "$FM_SESSION_JANITOR_LIB_DIR/fm_workspace_custody.py" pane-agent-gone --lines --meta "$1" 2>/dev/null) || return 1
+  [ "$(printf '\''%s\n'\'' "$out" | wc -l | tr -d '\'' '\'')" = 3 ] || return 1
+  [ "$(printf '\''%s\n'\'' "$out" | sed -n 1p)" = gone ] || return 1
+  [ "$(printf '\''%s\n'\'' "$out" | sed -n 3p)" = "END_FRAME:2" ]' \
+    '  python3 "$FM_SESSION_JANITOR_LIB_DIR/fm_workspace_custody.py" pane-agent-gone --meta "$1" >/dev/null 2>&1'
+  assert_control_falsified dp_janitor_pane_agent_gone_framing check_dp_pane_agent_gone_framing
+}
+
+check_dp_pane_agent_gone_framing() {
+  local bin_dir=$1 tag home1 home2 spid1 spid2 tbin out rc=0
+  tag=$(j_dp_tag "$bin_dir")
+  home1=$(j_make_home "dp14a-$tag")
+  mk_exited_herdr "$home1" t14a p-14a
+  spid1=$(j_idle_shell "$home1/shell.fifo") || return 1
+  j_setup_herdr_pane_stub "$home1/hbin" "$home1/hstate" p-14a "$spid1"
+
+  home2=$(j_make_home "dp14b-$tag")
+  mk_exited_herdr "$home2" t14b p-14b
+  j_merge_marker "$home2" t14b acme/w 1
+  spid2=$(j_idle_shell "$home2/shell.fifo") || { kill -KILL "$spid1" 2>/dev/null || true; return 1; }
+  j_setup_herdr_pane_stub "$home2/hbin" "$home2/hstate" p-14b "$spid2"
+
+  # 1. Healthy framed response succeeds through both janitor-scan (Stage 2 close-pane) and idle-reap scan
+  out=$(PATH="$home1/hbin:$PATH" FM_HOME="$home1" FM_STATE_OVERRIDE="$home1/state" FM_DATA_OVERRIDE="$home1/data" \
+    "$bin_dir/fm-idle-session-reap.sh" janitor-scan) || rc=1
+  [ "$rc" -eq 0 ] && [ "$(j_row_class "$out" t14a)" = janitor-close-pane ] || rc=1
+  out=$(PATH="$home2/hbin:$PATH" FM_HOME="$home2" FM_STATE_OVERRIDE="$home2/state" FM_DATA_OVERRIDE="$home2/data" \
+    "$bin_dir/fm-idle-session-reap.sh" scan) || rc=1
+  [ "$rc" -eq 0 ] && [ "$(j_row_class "$out" t14b)" = reap ] || rc=1
+
+  # 2. Truncated zero-exit pane-agent-gone output must refuse Stage 2 pane closure and refuse idle-reap admission
+  if [ "$rc" -eq 0 ]; then
+    mkdir -p "$home1/trunc"
+    tbin="$home1/trunc/bin"
+    cp -R "$bin_dir" "$tbin"
+    mv "$tbin/fm_workspace_custody.py" "$tbin/fm_workspace_custody_real.py"
+    cat > "$tbin/fm_workspace_custody.py" <<'PY'
+#!/usr/bin/env python3
+import os, subprocess, sys
+if len(sys.argv) > 1 and sys.argv[1] == "pane-agent-gone":
+    sys.stdout.write("gone\n")
+    sys.exit(0)
+real = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fm_workspace_custody_real.py")
+sys.exit(subprocess.call([sys.executable, real] + sys.argv[1:]))
+PY
+    chmod +x "$tbin/fm_workspace_custody.py"
+    out=$(PATH="$home1/hbin:$PATH" FM_HOME="$home1" FM_STATE_OVERRIDE="$home1/state" FM_DATA_OVERRIDE="$home1/data" \
+      "$tbin/fm-idle-session-reap.sh" reap) || rc=1
+    if [ -e "$home1/hstate/closed" ]; then
+      rc=10
+    fi
+    out=$(PATH="$home2/hbin:$PATH" FM_HOME="$home2" FM_STATE_OVERRIDE="$home2/state" FM_DATA_OVERRIDE="$home2/data" \
+      "$tbin/fm-idle-session-reap.sh" scan) || rc=1
+    if [ "$rc" -eq 0 ] && [ "$(j_row_class "$out" t14b)" != active ]; then
+      rc=10
+    fi
+  fi
+  kill -KILL "$spid1" "$spid2" 2>/dev/null || true
+  return "$rc"
 }
 
 test_stage2_holds_the_status_log_through_pane_closure() {

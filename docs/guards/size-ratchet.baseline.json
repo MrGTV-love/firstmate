@@ -38,7 +38,6 @@
     "bin/fm-lint-cache.pl": 1071,
     "bin/fm-lint.sh": 2757,
     "bin/fm-live-lab.sh": 918,
-    "bin/fm-merge-prune-lib.sh": 862,
     "bin/fm-merge-prune.sh": 1001,
     "bin/fm-pending-reply-lib.sh": 1818,
     "bin/fm-pr-auto-review.py": 2639,

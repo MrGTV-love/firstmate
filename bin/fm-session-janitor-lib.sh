@@ -19,8 +19,17 @@ FM_SESSION_JANITOR_LIB_DIR="$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0
 . "$FM_SESSION_JANITOR_LIB_DIR/fm-busy-lib.sh"
 # shellcheck source=bin/fm-control-lib.sh
 . "$FM_SESSION_JANITOR_LIB_DIR/fm-control-lib.sh"
-# shellcheck source=bin/fm-merge-prune-lib.sh
-. "$FM_SESSION_JANITOR_LIB_DIR/fm-merge-prune-lib.sh"
+fm_janitor_pane_pid() {  # <meta-file>
+  python3 "$FM_SESSION_JANITOR_LIB_DIR/fm_workspace_custody.py" pane-pid --meta "$1" 2>/dev/null
+}
+
+fm_janitor_pane_agent_gone() {  # <meta-file>
+  local out
+  out=$(python3 "$FM_SESSION_JANITOR_LIB_DIR/fm_workspace_custody.py" pane-agent-gone --lines --meta "$1" 2>/dev/null) || return 1
+  [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 3 ] || return 1
+  [ "$(printf '%s\n' "$out" | sed -n 1p)" = gone ] || return 1
+  [ "$(printf '%s\n' "$out" | sed -n 3p)" = "END_FRAME:2" ]
+}
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$FM_SESSION_JANITOR_LIB_DIR/fm-timeout-lib.sh"
 # shellcheck source=bin/fm-lease-lib.sh
@@ -240,22 +249,29 @@ fm_janitor_tmux_lone_pane() {  # <target> -> "<pane-id> <pane-pid>"
 }
 
 fm_janitor_tmux_pane_runs_launch() {  # <pane-pid> <spawn-gen> [meta]
-  local p comm args agents=0 omp=0 active=0
+  local tree p comm args agents=0 omp=0 active=0
   [ -z "${3:-}" ] || [ "$(fm_meta_get "$3" harness)" != omp ] || omp=1
   [ -n "$2" ] || return 1
   if ! declare -F fm_launch_proof_pid >/dev/null 2>&1; then
     # shellcheck source=bin/fm-launch-proof-lib.sh
     . "$FM_SESSION_JANITOR_LIB_DIR/fm-launch-proof-lib.sh"
   fi
-  fm_mp_read_pane_tree "$1" || return 1
-  for p in ${FM_MP_TREE_PIDS[@]+"${FM_MP_TREE_PIDS[@]}"}; do
+  local raw_tree frame_total
+  raw_tree=$(python3 "$FM_SESSION_JANITOR_LIB_DIR/fm_workspace_custody.py" pane-tree --lines --pane-pid "$1" 2>/dev/null) || return 1
+  frame_total=$(printf '%s\n' "$raw_tree" | wc -l | tr -d ' ')
+  [ "$frame_total" -ge 2 ] || return 1
+  [ "$(printf '%s\n' "$raw_tree" | sed -n "${frame_total}p")" = "END_FRAME:$((frame_total - 1))" ] || return 1
+  tree=$(printf '%s\n' "$raw_tree" | sed '$d')
+  [ -n "$tree" ] || return 1
+  while read -r p _; do
+    [ -n "$p" ] || continue
     comm=$(ps -o comm= -p "$p" 2>/dev/null) || return 1
     args=$(ps -o args= -p "$p" 2>/dev/null) || return 1
     [ "$(fm_agent_process_classify "$comm" "${args%% *}" "$args" "$p")" = agent ] || continue
     [ "$(fm_launch_proof_pid "$p" "$2")" = managed ] || return 1
     agents=$((agents + 1))
     [ "$omp" = 0 ] || [ "$(fm_launch_proof_herdr_verdict "$3" "$p")" != managed ] || active=1
-  done
+  done <<< "$tree"
   [ "$agents" -gt 0 ] && [ "$active" = "$omp" ]
 }
 
@@ -284,9 +300,9 @@ fm_janitor_tmux_window_all_panes_shell_only() {  # <target> <meta>
   local target=$1 meta=$2 pane_pid recorded_pid
   pane_pid=$(fm_janitor_tmux_lone_pane "$target") || return 1
   pane_pid=${pane_pid#* }
-  recorded_pid=$(fm_mp_pane_pid "$meta")
+  recorded_pid=$(fm_janitor_pane_pid "$meta")
   [ -n "$recorded_pid" ] && [ "$recorded_pid" = "$pane_pid" ] || return 1
-  fm_mp_pane_agent_gone "$meta"
+  fm_janitor_pane_agent_gone "$meta"
 }
 
 fm_janitor_endpoint_agent_gone() {  # <backend> <target> <meta>
@@ -297,7 +313,7 @@ fm_janitor_endpoint_agent_gone() {  # <backend> <target> <meta>
     herdr)
       fm_backend_herdr_target_observable "$target" || return 1
       [ "$(fm_backend_herdr_pane_presence_state "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE")" = present ] || return 1
-      fm_mp_pane_agent_gone "$meta"
+      fm_janitor_pane_agent_gone "$meta"
       ;;
     *) return 1 ;;
   esac

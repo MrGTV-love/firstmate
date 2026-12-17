@@ -9163,7 +9163,7 @@
     {
       "id": "workspace-custody-mount-and-slot-guard",
       "version": "1",
-      "owner": "bin/fm_workspace_custody.py, bin/fm_workspace_custody_fs.py, bin/fm_workspace_custody_ops.py, bin/fm-task-copy-lib.sh",
+      "owner": "bin/fm_core/safe_io.py, bin/fm_workspace_custody.py, bin/fm_workspace_custody_fs.py, bin/fm_workspace_custody_ops.py, bin/fm-task-copy-lib.sh",
       "invariant": "Host workspaces, bare caches, immutable .venv slots, and worker crash leases must verify local APFS/ext4/btrfs/xfs mounts via O_NOFOLLOW pathname-to-descriptor binding, lockfile-hashed seeds, and generation-fenced PID/bundle custody before admission or cleanup.",
       "layer": "runtime-block",
       "source": "WorkspaceCustody dir_fd O_NOFOLLOW pathname walks, Linux /proc/mounts octal decoding, Darwin fstatfs64, FM_WORKSPACE_PROVIDER toggle, strict JSON lease files, and OS PID liveness",
@@ -9215,6 +9215,34 @@
         {
           "file": "bin/fm_workspace_custody_fs.py",
           "match": "refusing cleanup across foreign entry"
+        },
+        {
+          "file": "bin/fm_core/safe_io.py",
+          "match": "refusing atomic write over symlink"
+        },
+        {
+          "file": "bin/fm_core/safe_io.py",
+          "match": "refusing atomic write over non-regular file"
+        },
+        {
+          "file": "bin/fm_core/project_hooks.py",
+          "match": "refusing to read a non-regular project hook manifest"
+        },
+        {
+          "file": "bin/fm_workspace_custody_hygiene.py",
+          "match": "refusing to write preserved data through a symlink"
+        },
+        {
+          "file": "bin/fm_workspace_custody_hygiene.py",
+          "match": "refusing to replace a non-regular preserved destination"
+        },
+        {
+          "file": "bin/fm-task-copy-lib.sh",
+          "match": "missing fm-workspace-custody-lib.sh and fm_workspace_custody.py; workspace custody refused"
+        },
+        {
+          "file": "bin/fm-task-copy-lib.sh",
+          "match": "missing fm-workspace-custody-lib.sh; workspace custody refused"
         }
       ]
     },

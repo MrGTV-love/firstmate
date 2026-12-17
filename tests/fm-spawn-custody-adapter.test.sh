@@ -763,8 +763,9 @@ def prep_sb(name):
     b.mkdir(parents=True, exist_ok=True)
     for item in src_bin.iterdir():
         if item.is_file(): shutil.copy2(item, b / item.name)
-    if (src_bin / "backends").is_dir():
-        shutil.copytree(src_bin / "backends", b / "backends", dirs_exist_ok=True)
+    for sub_dir in ("backends", "fm_core"):
+        if (src_bin / sub_dir).is_dir():
+            shutil.copytree(src_bin / sub_dir, b / sub_dir, dirs_exist_ok=True)
     return b
 
 def run_probe(name, bd, code):

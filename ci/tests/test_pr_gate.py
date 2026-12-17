@@ -2365,7 +2365,7 @@ class TestMergeGroupCumulativeAndSharding(unittest.TestCase):
             "bin/fm-remote-home-seed.sh",
             "bin/fm-merge-authority-lib.sh",
             "tests/fm-remote-secondmate-trace-context.test.sh",
-            "bin/fm-merge-prune-lib.sh",
+            "bin/fm-merge-prune.sh",
         ])
         _, m_16 = make_plan_for(by_weight[:16])
         _, m_24 = make_plan_for(by_weight[:24])

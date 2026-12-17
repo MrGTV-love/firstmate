@@ -6,177 +6,11 @@
 #   fm-merge-prune.sh run <task-id> [--now]   Make one attempt for the task; without --now only when its record is due.
 #   fm-merge-prune.sh sweep                   Make one attempt for every due record (at most 3).
 #
-# A merged task's pool copy used to stay until an hourly safety net or a human
-# removed it. bin/fm-pr-merge.sh arms a record once it has verified a merge, and
-# bin/fm-watch.sh arms one for a merge that happened elsewhere (the merge poll).
-# A detached sweep then asks the same authority as every other cleanup,
-# bin/fm-teardown.sh, never forced, with the automatic-reap admission marker
-# (FM_IDLE_REAP_ADMISSION=1) so a worker that is still busy, steered, held for
-# the captain or waiting on a decision is never closed. The record is
-# state/<id>.merge-prune. Nothing here waits for a human.
-#
-# Arming needs the task's metadata and the merge poll's
-# state/<id>.pr-poll-merge-notified marker for the PR recorded in it: only a
-# verified merge arms. Missing metadata or a different PR drops the record.
-#
-# Before teardown runs, every copy nested in the task's copy gets the commit,
-# stash and status proofs of the fallback (below). A teardown that succeeds
-# returns the slot with its nested copies in it, which the prune then removes
-# (below), or closes the task and holds the slot, so a nested copy with work of
-# its own keeps the whole slot with one wake and teardown does not run. Teardown ends a job working at the copy root,
-# so a job in the task's terminal pane (not a shell, the worker's agent, what it
-# started, or what it runs under) keeps the copy with one wake before teardown
-# runs, too.
-#
-# Transient refusals retry on later sweeps with backoff (60s, doubling to 3600s)
-# and stay silent: the task lease or project lock is held by another actor
-# (FM_LEASE_REFUSE_EXIT), teardown's retry status FM_PROJECT_LOCK_BUSY_EXIT (the
-# project lock is held or queued for, or a no-mistakes read teardown needed went
-# silent, so its answer is unknown), a teardown stopped because it went silent (no
-# output and no process-tree CPU progress for FM_MERGE_PRUNE_TEARDOWN_STALL_SECS,
-# default the repo-wide quiet interval; a teardown that is slow but working is never
-# cut, and one waiting on a no-mistakes read prints progress while it waits, so
-# teardown's own read is the one judge of a silent daemon), an admission refusal
-# (the worker is not finished yet), a
-# landing proof that went stale (the copy's HEAD moved while teardown ran), and a
-# lifecycle action already running. One wake is raised if a task is still not
-# pruned after 24 attempts.
-#
-# The fallback handles only the two refusal classes that really reach it, which
-# may be false positives that `treehouse destroy` will settle: the ship
-# deliverable teardown calls "not landed" (a squash-merged copy, which treehouse
-# counts merged) and a closeout driver's "exact tree not covered" for a nested
-# copy. Only then the fallback of bin/fm-merge-prune-lib.sh runs; every other
-# refusal, unknown text included, keeps the copy at once with one wake: a leaked
-# process, a launch agent rooted in the copy, a process whose ownership is not proven,
-# a live pipeline, a captain call, and an orphan nested copy refused for a HEAD
-# that is not proved landed or for ignored files (teardown never prints that
-# text; it preserves such files itself, and it prints a second refusal with the
-# HEAD one). Every refusal line of the output must be one of the two classes
-# (fallback_allowed names each message). A copy whose work is
-# pushed but not merged (a follow-up commit after the merge) stays with one wake:
-# the fallback proves the copy's HEAD is in the merged PR's head or that the
-# default branch carries its content, before it stops anything, because ending
-# the pane's idle shell returns the slot to the pool (reset to the default
-# branch), after which `treehouse destroy` could no longer see it as unmerged.
-# The fallback also runs only
-# for a task whose PR URL is https://github.com/<owner>/<repo>/pull/<n>, the
-# form teardown can finish the records of once the copy is gone; a PR of any
-# other provider keeps the copy with one wake.
-#
-# The fallback re-proves from the live copy, by the criteria of
-# treehouse-reap-clean, that the copy is a Treehouse pool slot of the task's
-# project (the repo's one test, fm_treehouse_pool_slot: the pool's
-# treehouse-state.json beside it and the project's git directory shared), and
-# that it and every nested copy has no changed or untracked file (the untracked
-# directory of a nested copy is not counted in the status of the copy that holds
-# it: each nested copy is proved on its own), holds no stash
-# entry of its own work, has every commit it reads landed (origin's default
-# branch carries its content, or, for the task's own copy, it is in the merged
-# PR's head; a commit that is only pushed is not landed),
-# holds only scratch or preserved ignored files (the disposable entries of
-# teardown's own list, scripts/hooks/_conformance_manifest.json included, plus
-# the exact tooling paths under data/ and state/ that bin/fm-merge-prune-lib.sh
-# lists; under .claude and .opencode only
-# Firstmate's own hook files, clones, scratch names and the one exact file
-# .claude/commit-intent.json when it is a valid Vernant CommitIntent that is
-# expired or names the task's recorded branch (kept in the prune record, because
-# teardown deletes the task record) are scratch, and the
-# search for nested copies enters dependency and environment trees), and has no
-# process inside. For a
-# linked worktree of the project the commit and stash proofs read only that
-# copy's work (never the project's other branches or other tasks' stashes); a
-# nested copy that is an independent clone, with its own git directory, is proved
-# in full: every local branch that is not landed and every stash keeps it. The
-# finished worker session is stopped first
-# (bin/fm-control.sh exit). That verb keeps the task's terminal pane open, and
-# the pane's idle shell, the one the pane entered the copy with, stays inside
-# the copy. That one process does not keep the copy, but treehouse refuses to
-# destroy a copy with a process working inside it, so it is ended with SIGHUP
-# just before the destroy: it must be a shell whose working directory is in the
-# copy, with no child process, that is a strict descendant of the pane's shell
-# (found by the pane's process id; tmux and herdr, any other backend exempts
-# nothing), and the exit verb must have stopped the agent. The pane's own shell is never ended, so a bare pane shell
-# inside the copy keeps the copy. SIGKILL is never sent, the pane stays open on
-# its outer shell, and a shell that does not go keeps the copy. Any other
-# process, such as a build, an editor or a test started in the pane, keeps the
-# copy. The Treehouse project lock is held from the worker stop to the destroy,
-# and the proof repeated while it and the task control lock are held makes no
-# fetch (it reuses the remote refs fetched before the locks), so a hung remote
-# never holds either lock. The finished-session check is asked again once the
-# project lock is held, right before the worker is stopped: a worker that was
-# steered or became busy since the first answer backs off, and nothing is
-# stopped, signalled or destroyed. A proof read that fails (the ignored-file
-# listing, the stash listing, the search for nested copies, an error from the
-# process check) never counts as finding nothing. The preserve-list files of the
-# copy and of each nested copy are copied to data/<id>/merge-prune-preserved/
-# with SHA-256 checksums before anything is removed. The slot-owner claim is
-# read again right before the signal, and a slot claimed by another task, or for
-# this task id by another home, is left alone. Then each nested copy whose
-# untracked directory shows in the copy's status (the project's .gitignore does
-# not cover it) is removed, because treehouse counts that directory as dirt
-# (fm_mp_remove_unignored_nested): an independent clone with its directory, a
-# linked worktree with a plain `git worktree remove`; one that git refuses to
-# remove keeps the copy with one wake. Then
-# `treehouse destroy <copy> --include-leased --yes` removes the copy (the same
-# call the reaper makes), and teardown runs again to finish the task's records.
-# No step uses --force, --include-unlanded or --include-in-use. In this
-# mode the admission check of that second teardown (bin/fm-idle-reap-lib.sh)
-# accepts the worker the exit verb stopped: its busy record is gone,
-# state/<id>.control-exit is present, its terminal pane positively shows no live
-# agent (only shells are left in it, and at most the one `treehouse get` that
-# opened the slot's subshell) and its last status event is `done`. The same
-# holds for a worker stopped that way before the merge, at the first teardown.
-# A `treehouse get` that has not exited after its idle shell is ended, or that
-# waits at a prompt, still passes; if anything else is then left in the pane,
-# that second teardown refuses, the prune backs off and retries it, and only
-# when the retries run out does it raise its one wake.
-#
-# Anything else stays, is never forced or discarded, and raises exactly ONE wake
-# naming the copy and the reason (recorded as sent only once the queue took it). A retained copy is retried silently every six
-# hours in case the cause cleared. The hourly `treehouse prune --all --yes`
-# safety net is not duplicated.
-#
-# A teardown that succeeds and returns the slot to the pool leaves it reset in
-# place, so the copy is still on disk with the task's record gone. The prune
-# then removes that copy itself (remove_returned), under the project lock, with
-# the same call and the same proofs as the fallback's destroy, and without any
-# force. It removes it only when the copy really was returned: a pool slot of
-# the project that Treehouse state records as not leased, read again under the
-# project lock and again when a retry resumes from the prune record. A copy that
-# the read proves teardown kept on purpose (its lease is still held, for another
-# task's record or for foreign copies, or no treehouse-state.json lies beside it,
-# so it is not a pool slot) is never removed: the outcome is the log line
-# "reaped: teardown completed; teardown kept the copy", with no wake and no
-# record. A read that cannot tell (the copy path unresolved, the lease state
-# unreadable or ambiguous, the pool-slot test not proving it a slot of the
-# project, no project recorded, the project lock path unresolved) is a quiet
-# retry that keeps the record and the copy, and raises the one wake when the
-# retries run out. Before the removal the slot's owner claim must be
-# this task's or absent, nothing may be inside it (a search indexer excepted),
-# each nested copy is proved on its own, the copy and each nested copy hold only
-# scratch or preserved ignored files, and the preserve-list files are copied to
-# data/<id>/merge-prune-preserved/ with SHA-256 checksums, as for the fallback.
-# The prune record is cleared only once the copy path is gone, except for a
-# returned slot another task's launch has claimed since, which is left alone with
-# one log line and no wake. A removal that is
-# refused keeps the record and the copy and raises the one wake; the retry needs
-# only the record, which keeps the copy and the project.
-#
-# A proof read that fails never counts as finding nothing, whether it printed
-# rows first or not: a process table (ps) or open-file listing (lsof) that exits
-# with an error or a message is a probe that failed, and keeps the copy.
-#
-# Outcomes are one line each in data/<id>/merge-prune.log. A pruned copy raises
-# no wake; only a copy that stays raises its one wake ("check: merge-prune kept
-# <copy> for <id>: <reason>"). The task's status file is never written.
-#
-# FM_MERGE_PRUNE=0 turns arming off. Test seams: FM_MERGE_PRUNE_TEARDOWN_BIN and
-# FM_MERGE_PRUNE_CONTROL_BIN replace bin/fm-teardown.sh and bin/fm-control.sh;
-# FM_MERGE_PRUNE_EXIT_WAIT bounds the seconds to wait for the stopped worker and
-# for the pane's idle shell to exit on SIGHUP.
-# docs/configuration.md owns the settings; regression coverage:
-# tests/fm-merge-prune.test.sh.
+# Runs bin/fm-teardown.sh unforced under FM_IDLE_REAP_ADMISSION=1 after a verified
+# merge, removes returned pool slots or squash-merged fallback copies only on live
+# LandedWorkProof, CopyHygiene, and Treehouse pane quiescence checks via
+# bin/fm_workspace_custody.py, preserves declared closeout records with SHA-256
+# manifests, retries transient refusals, and wakes once when retained.
 set -u
 LC_ALL=C
 export LC_ALL
@@ -197,16 +31,175 @@ SWEEP_LOCK="$STATE/.merge-prune-sweep.lock"
 . "$SCRIPT_DIR/fm-project-lock-lib.sh"
 # shellcheck source=bin/fm-task-copy-lib.sh
 . "$SCRIPT_DIR/fm-task-copy-lib.sh"
-# shellcheck source=bin/fm-merge-prune-lib.sh
-. "$SCRIPT_DIR/fm-merge-prune-lib.sh"
 
+CUSTODY_PY="$SCRIPT_DIR/fm_workspace_custody.py"
+FM_MP_VERDICT=
+FM_MP_REASON=
+FM_MP_PANE_SHELL=
+FM_MP_PR_HEAD=
+FM_MP_DEFAULTS=
+FM_MP_PRESERVE=()
+FM_MP_NESTED=()
+fm_mp_real() {
+  (cd "$1" 2>/dev/null && pwd -P)
+}
+# Split one --lines answer into FM_MP_FRAME only when the subprocess exited 0
+# and the last line is the matching END_FRAME:<n> terminator. A missing frame,
+# truncated list, or exception leaves the array empty so the caller fails closed.
+FM_MP_FRAME=()
+FM_MP_FRAME_N=0
+fm_mp_read_frame() {  # <output>
+  FM_MP_FRAME=()
+  FM_MP_FRAME_N=0
+  local line n=0
+  while IFS= read -r line; do
+    FM_MP_FRAME+=("$line")
+    n=$((n + 1))
+  done <<< "$1"
+  [ "$n" -ge 1 ] || return 1
+  FM_MP_FRAME_N=$n
+  [ "${FM_MP_FRAME[$((n - 1))]}" = "END_FRAME:$((n - 1))" ]
+}
+fm_mp_limit() {  # <key> <fallback-seconds>
+  local dur_home="${FM_DURATION_HOME:-${FM_HOME:-}}"
+  if [ -n "$dur_home" ] && [ ! -f "$dur_home/data/command-durations.jsonl" ]; then
+    printf '%s' "$2"
+    return 0
+  fi
+  python3 "$SCRIPT_DIR/fm-duration.py" limit "$1" --fallback "$2" --percentile 99 --margin 3 2>/dev/null \
+    || printf '%s' "$2"
+}
+fm_mp_pane_pid() {  # <meta-file>
+  python3 "$CUSTODY_PY" pane-pid --meta "$1" 2>/dev/null
+}
+fm_mp_find_nested() {  # <real-copy>
+  local out v=keep r="incomplete or failed output from find-nested for $1" idx
+  FM_MP_NESTED=()
+  if out=$(python3 "$CUSTODY_PY" find-nested --lines --copy "$1" 2>/dev/null) && fm_mp_read_frame "$out" && [ "$FM_MP_FRAME_N" -ge 3 ]; then
+    v=${FM_MP_FRAME[0]:-keep}
+    r=${FM_MP_FRAME[1]:-}
+    for idx in "${!FM_MP_FRAME[@]}"; do
+      [ "$idx" -ge 2 ] && [ "$idx" -lt $((FM_MP_FRAME_N - 1)) ] || continue
+      [ -z "${FM_MP_FRAME[$idx]}" ] || FM_MP_NESTED+=("${FM_MP_FRAME[$idx]}")
+    done
+  fi
+  FM_MP_VERDICT=$v
+  FM_MP_REASON=$r
+  [ "$v" = ok ]
+}
+_fm_mp_cached_default_for() {  # <copy>
+  local line
+  while IFS= read -r line; do
+    case "$line" in
+      "$1"$'\t'*) printf '%s' "${line##*$'\t'}"; return 0 ;;
+    esac
+  done <<< "$FM_MP_DEFAULTS"
+  return 1
+}
+fm_mp_prove_git() {  # <real-copy> [<pr-number>] [<fetch|nofetch>] [<own|all>]
+  local copy=$1 prn=${2:-} mode=${3:-fetch} scope=${4:-all} cached_def='' out n
+  local v=keep r="incomplete or failed output from prove-git for $copy" prh='' defb=''
+  local args=(prove-git --lines --copy "$copy" --scope "$scope")
+  [ -z "$prn" ] || args+=(--pr-number "$prn")
+  if [ "$mode" = nofetch ]; then
+    args+=(--nofetch)
+    [ -z "$prn" ] || [ -z "$FM_MP_PR_HEAD" ] || args+=(--cached-pr-head "$FM_MP_PR_HEAD")
+    cached_def=$(_fm_mp_cached_default_for "$copy" || true)
+    [ -z "$cached_def" ] || args+=(--cached-default-branch "$cached_def")
+  fi
+  for n in ${FM_MP_NESTED[@]+"${FM_MP_NESTED[@]}"}; do
+    args+=(--nested "$n")
+  done
+  if out=$(python3 "$CUSTODY_PY" "${args[@]}" 2>/dev/null) && fm_mp_read_frame "$out" && [ "$FM_MP_FRAME_N" -eq 5 ]; then
+    v=${FM_MP_FRAME[0]:-keep}
+    r=${FM_MP_FRAME[1]:-}
+    prh=${FM_MP_FRAME[2]:-}
+    defb=${FM_MP_FRAME[3]:-}
+  fi
+  if [ "$mode" != nofetch ]; then
+    [ -z "$prn" ] || FM_MP_PR_HEAD=$prh
+    [ -z "$defb" ] || FM_MP_DEFAULTS="$copy"$'\t'"$defb"$'\n'"$FM_MP_DEFAULTS"
+  fi
+  FM_MP_VERDICT=$v
+  FM_MP_REASON=$r
+  [ "$v" = ok ]
+}
+fm_mp_prove_ignored() {  # <real-copy>
+  local out v=keep r="incomplete or failed output from audit-hygiene for $1" idx
+  FM_MP_PRESERVE=()
+  if out=$(python3 "$CUSTODY_PY" audit-hygiene --lines --copy "$1" --task-branch "${R_BRANCH:-}" 2>/dev/null) && fm_mp_read_frame "$out" && [ "$FM_MP_FRAME_N" -ge 3 ]; then
+    v=${FM_MP_FRAME[0]:-keep}
+    r=${FM_MP_FRAME[1]:-}
+    for idx in "${!FM_MP_FRAME[@]}"; do
+      [ "$idx" -ge 2 ] && [ "$idx" -lt $((FM_MP_FRAME_N - 1)) ] || continue
+      [ -z "${FM_MP_FRAME[$idx]}" ] || FM_MP_PRESERVE+=("${FM_MP_FRAME[$idx]}")
+    done
+  fi
+  FM_MP_VERDICT=$v
+  FM_MP_REASON=$r
+  [ "$v" = ok ]
+}
+fm_mp_preserve_one() {  # <real-copy> <relative-path> <dest-dir>
+  local out
+  out=$(python3 "$CUSTODY_PY" preserve-entries --lines --copy "$1" --dest "$3" "$2" 2>/dev/null) \
+    && fm_mp_read_frame "$out" && [ "$FM_MP_FRAME_N" -eq 3 ] && [ "${FM_MP_FRAME[0]}" = ok ]
+}
+fm_mp_remove_unignored_nested() {  # <real-copy>
+  local out v=keep r="incomplete or failed output from remove-unignored-nested for $1" n
+  local args=(remove-unignored-nested --lines --copy "$1")
+  for n in ${FM_MP_NESTED[@]+"${FM_MP_NESTED[@]}"}; do
+    args+=(--nested "$n")
+  done
+  if out=$(python3 "$CUSTODY_PY" "${args[@]}" 2>/dev/null) && fm_mp_read_frame "$out" && [ "$FM_MP_FRAME_N" -eq 3 ]; then
+    v=${FM_MP_FRAME[0]:-keep}
+    r=${FM_MP_FRAME[1]:-}
+  fi
+  FM_MP_VERDICT=$v
+  FM_MP_REASON=$r
+  [ "$v" = ok ]
+}
+fm_mp_prove_pane_idle() {  # <real-copy> <pane-pid> [<meta-file>] [require-agent-gone]
+  local out v=keep r="incomplete or failed output from prove-pane-idle" meta=${3:-} require=${4:-}
+  local args=(prove-pane-idle --lines --copy "$1" --pane-pid "${2:-}")
+  [ -z "$meta" ] || args+=(--meta "$meta")
+  [ "$require" != require-agent-gone ] || args+=(--require-agent-gone)
+  if out=$(python3 "$CUSTODY_PY" "${args[@]}" 2>/dev/null) && fm_mp_read_frame "$out" && [ "$FM_MP_FRAME_N" -eq 3 ]; then
+    v=${FM_MP_FRAME[0]:-keep}
+    r=${FM_MP_FRAME[1]:-}
+  fi
+  FM_MP_VERDICT=$v
+  FM_MP_REASON=$r
+  [ "$v" = ok ]
+}
+fm_mp_prove_unused() {  # <real-copy> [<pane-pid>]
+  local out v=keep r="incomplete or failed output from prove-unused for $1" sp=''
+  FM_MP_PANE_SHELL=
+  if out=$(python3 "$CUSTODY_PY" prove-unused --lines --copy "$1" --pane-pid "${2:-}" 2>/dev/null) && fm_mp_read_frame "$out" && [ "$FM_MP_FRAME_N" -eq 4 ]; then
+    v=${FM_MP_FRAME[0]:-keep}
+    r=${FM_MP_FRAME[1]:-}
+    sp=${FM_MP_FRAME[2]:-}
+  fi
+  FM_MP_VERDICT=$v
+  FM_MP_REASON=$r
+  FM_MP_PANE_SHELL=$sp
+  [ "$v" = ok ]
+}
+fm_mp_pane_agent_gone() {  # <meta-file> <pane-pid>
+  local out
+  out=$(python3 "$CUSTODY_PY" pane-agent-gone --lines --meta "$1" --pane-pid "$2" 2>/dev/null) \
+    && fm_mp_read_frame "$out" && [ "$FM_MP_FRAME_N" -eq 3 ] && [ "${FM_MP_FRAME[0]}" = gone ]
+}
+fm_mp_end_pane_shell() {  # <pid> <pane-pid> <real-copy> <seconds>
+  local out
+  out=$(python3 "$CUSTODY_PY" end-pane-shell --lines --shell-pid "$1" --pane-pid "$2" --copy "$3" --wait-secs "$4" 2>/dev/null) \
+    && fm_mp_read_frame "$out" && [ "$FM_MP_FRAME_N" -eq 3 ] && [ "${FM_MP_FRAME[0]}" = ok ]
+}
 TEARDOWN_BIN="${FM_MERGE_PRUNE_TEARDOWN_BIN:-$SCRIPT_DIR/fm-teardown.sh}"
 CONTROL_BIN="${FM_MERGE_PRUNE_CONTROL_BIN:-$SCRIPT_DIR/fm-control.sh}"
 EXIT_WAIT="${FM_MERGE_PRUNE_EXIT_WAIT:-10}"
 case "$EXIT_WAIT" in ''|*[!0-9]*) EXIT_WAIT=10 ;; esac
 TEARDOWN_STALL_SECS=${FM_MERGE_PRUNE_TEARDOWN_STALL_SECS:-}
 case "$TEARDOWN_STALL_SECS" in ''|*[!0-9]*|0*) TEARDOWN_STALL_SECS=$(fm_progress_quiet_secs) ;; esac
-
 BACKOFF_START=60
 BACKOFF_CAP=3600
 RETAINED_RETRY=21600
@@ -232,21 +225,17 @@ clean_detail() {  # <text> -> single-line text, capped
   [ "${#text}" -le 300 ] || text="${text:0:300}..."
   printf '%s' "$text"
 }
-
 valid_id() {
   case "$1" in
     ''|.*|*[!A-Za-z0-9._-]*) return 1 ;;
   esac
   return 0
 }
-
 # The record: one key=value per line, rewritten atomically.
 R_PR=; R_ATTEMPTS=0; R_NEXT=0; R_STATE=pending; R_REASON=; R_WAKE=0; R_COPY=; R_ARMED=0; R_PROJECT=; R_RETURNED=0; R_BRANCH=
-
 rec_load() {  # <task-id>; 0 when a well-formed record was read
   local file="$STATE/$1.merge-prune" line version=
   R_PR=; R_ATTEMPTS=0; R_NEXT=0; R_STATE=pending; R_REASON=; R_WAKE=0; R_COPY=; R_ARMED=0; R_PROJECT=; R_RETURNED=0; R_BRANCH=
-  FM_MP_TASK_BRANCH=
   [ -f "$file" ] && [ ! -L "$file" ] || return 1
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
@@ -265,7 +254,6 @@ rec_load() {  # <task-id>; 0 when a well-formed record was read
     esac
   done < "$file"
   [ "$version" = fm-merge-prune-v1 ] || return 1
-  FM_MP_TASK_BRANCH=$R_BRANCH
   case "$R_ATTEMPTS$R_NEXT$R_WAKE$R_ARMED$R_RETURNED" in ''|*[!0-9]*) return 1 ;; esac
   [ -n "$R_PR" ]
 }
@@ -374,7 +362,8 @@ finish_kept() {  # <detail> <why>
 }
 
 backoff() {  # <detail>: a transient outcome, silent until the attempt limit
-  local delay=$BACKOFF_START i=1
+  local delay=$BACKOFF_START i=1 now
+  fm_epoch_seconds_to now
   R_ATTEMPTS=$((R_ATTEMPTS + 1))
   while [ "$i" -lt "$R_ATTEMPTS" ] && [ "$delay" -lt "$BACKOFF_CAP" ]; do
     delay=$((delay * 2))
@@ -383,7 +372,7 @@ backoff() {  # <detail>: a transient outcome, silent until the attempt limit
   [ "$delay" -le "$BACKOFF_CAP" ] || delay=$BACKOFF_CAP
   R_STATE=pending
   R_REASON=$1
-  R_NEXT=$((NOW + delay))
+  R_NEXT=$((now + delay))
   if [ "$R_ATTEMPTS" -ge "$WAKE_AFTER_ATTEMPTS" ]; then
     raise_wake "check: merge-prune $ID still not pruned after $R_ATTEMPTS attempts: $(clean_detail "$1")"
   fi
@@ -506,6 +495,21 @@ fallback_remove() {  # <real-copy> <pr-number>
     record_verdict "$real"
     return 1
   done
+  # The three positive gates before any signal: the pane positively shows no
+  # live agent, its process tree is idle for this copy, and lsof found no other
+  # holder. Any failed or truncated answer keeps the copy and sends nothing.
+  if [ -n "$pane" ]; then
+    if ! fm_mp_pane_agent_gone "$META" "$pane"; then
+      fm_lock_release "$LOCK_CONTROL" || true
+      retain "$real" "the task's terminal pane does not positively show the agent stopped"
+      return 1
+    fi
+    if ! fm_mp_prove_pane_idle "$real" "$pane" "$META" require-agent-gone; then
+      fm_lock_release "$LOCK_CONTROL" || true
+      record_verdict "$real"
+      return 1
+    fi
+  fi
   dest="$DATA/$ID/merge-prune-preserved/$NOW"
   if ! preserve_all "$real" "$dest"; then
     fm_lock_release "$LOCK_CONTROL" || true
@@ -574,7 +578,7 @@ fallback_remove() {  # <real-copy> <pr-number>
 preserve_all() {  # <real-copy> <dest>
   local real=$1 dest=$2 n label copies=("$1") tags=(root) i
   for n in ${FM_MP_NESTED[@]+"${FM_MP_NESTED[@]}"}; do
-    label=${n#"$real"/}
+    label=${n#"$real"/}; label=${label//_/_u}
     copies+=("$n")
     tags+=("nested-${label//\//__}")
   done
@@ -614,11 +618,9 @@ prove_all() {  # <real-copy> <pr-number> [nofetch]
   fm_mp_prove_git "$real" "$pr" "$mode" "$(proof_scope "$real" "$project")" || { record_verdict "$real"; return 1; }
   fm_mp_prove_ignored "$real" || { record_verdict "$real"; return 1; }
   prove_nested_git "$mode" || { record_verdict "$real"; return 1; }
-  if [ "${#FM_MP_NESTED[@]}" -gt 0 ]; then
-    for n in "${FM_MP_NESTED[@]}"; do
-      fm_mp_prove_ignored "$n" || { record_verdict "$real"; return 1; }
-    done
-  fi
+  for n in ${FM_MP_NESTED[@]+"${FM_MP_NESTED[@]}"}; do
+    fm_mp_prove_ignored "$n" || { record_verdict "$real"; return 1; }
+  done
   return 0
 }
 
@@ -837,7 +839,6 @@ attempt() {
     R_BRANCH=$branch
     rec_save "$ID" || true
   fi
-  FM_MP_TASK_BRANCH=$R_BRANCH
   prove_nested_first || return 0
   run_teardown
   if [ "$TD_RC" -eq 0 ]; then
@@ -926,7 +927,6 @@ cmd_arm() {  # <task-id> [--run]
   fi
   exit 0
 }
-
 cmd_run() {  # <task-id> [--now]
   local id=${1:-} force=0 pr real
   [ "${2:-}" != --now ] || force=1
@@ -972,7 +972,6 @@ cmd_run() {  # <task-id> [--now]
   attempt
   exit 0
 }
-
 cmd_sweep() {
   local rec id started=0
   [ -d "$STATE" ] || die "state directory not found: $STATE"
@@ -991,7 +990,6 @@ cmd_sweep() {
   done
   exit 0
 }
-
 case "${1:-}" in
   arm) { [ "$#" -eq 2 ] || { [ "$#" -eq 3 ] && [ "$3" = --run ]; }; } || die "usage: fm-merge-prune.sh arm <task-id> [--run]"; shift; cmd_arm "$@" ;;
   run) { [ "$#" -eq 2 ] || { [ "$#" -eq 3 ] && [ "$3" = --now ]; }; } || die "usage: fm-merge-prune.sh run <task-id> [--now]"; shift; cmd_run "$@" ;;

@@ -16,6 +16,8 @@ TMP_ROOT=$(fm_test_tmproot fm-spawn-leased-copy)
 export HISTFILE="$TMP_ROOT/terminal-history"
 LAB_HOME_HELPER="$ROOT/bin/fm-lab-home.sh"
 REAL_TMUX=$(command -v tmux)
+# Short /tmp path keeps Unix domain socket sun_path under macOS's 104-byte cap
+# when $TMPDIR resolves under /private/var/folders/... on macOS runners.
 LAB_TMUX_DIR=$(mktemp -d /tmp/fm-slc-tmux.XXXXXX)
 PIDS_TO_KILL=()
 HOMES_TO_TEARDOWN=()
@@ -35,6 +37,7 @@ cleanup() {
     [ -z "$lab_server" ] || fm_test_wait_until --while-alive "$lab_server" -- pid_gone "$lab_server" || rc=1
     rm -rf "$LAB_TMUX_DIR" 2>/dev/null || true
   fi
+
   for h in ${HOMES_TO_TEARDOWN[@]+"${HOMES_TO_TEARDOWN[@]}"}; do
     "$LAB_HOME_HELPER" teardown "$h" >/dev/null 2>&1 || rc=1
   done
@@ -304,12 +307,7 @@ SH
   PIDS_TO_KILL+=("$launcher_pid")
   printf 'backend=tmux\nwindow=firstmate:fm-t1\n' > "$meta"
 
-  bash -c '
-    . "$1/fm-merge-prune-lib.sh"
-    test_pane_pid=$2
-    fm_mp_pane_pid() { printf %s "$test_pane_pid"; }
-    fm_mp_pane_agent_gone "$3"
-  ' _ "$ROOT/bin" "$pane_pid" "$meta" 2>/dev/null || rc=$?
+  python3 "$ROOT/bin/fm_workspace_custody.py" pane-agent-gone --meta "$meta" --pane-pid "$pane_pid" 2>/dev/null || rc=$?
   [ "$rc" -ne 0 ] || fail "fm_mp_pane_agent_gone must not allow a treehouse get process in the pane"
   pass "fm_mp_pane_agent_gone rejects a treehouse get process"
 }

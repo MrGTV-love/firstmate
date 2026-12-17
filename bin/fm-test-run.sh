@@ -2636,9 +2636,15 @@ families_for_changed_path() {
       printf '%s\n' __script__:fm-test-run-bounds.test.sh
       printf '%s\n' __script__:fm-test-run-scheduler.test.sh
       ;;
-    bin/fm-merge-prune.sh|bin/fm-merge-prune-lib.sh)
+    bin/fm-merge-prune.sh)
       # The pool-copy prune after a merge, proven against a fake pool.
       printf '%s\n' "__script__:fm-merge-prune.test.sh"
+      ;;
+    bin/fm_core/*|bin/fm_workspace_custody_hygiene.py|bin/fm_workspace_custody_treehouse.py|bin/fm_workspace_custody_hygiene_cli.py)
+      printf '%s\n' "__script__:fm-workspace-custody-unified.test.sh"
+      printf '%s\n' "__script__:fm-workspace-custody.test.sh"
+      printf '%s\n' "__script__:fm-merge-prune.test.sh"
+      printf '%s\n' "__script__:fm-spawn-leased-copy.test.sh"
       ;;
     bin/fm-pr-*|bin/fm-guard-readiness.py|bin/fm-merge-local.sh|bin/fm-teardown.sh|bin/fm-teardown-nested-lib.sh|bin/fm-idle-session-reap.sh|bin/fm-review-diff.sh|\
     bin/fm-x-*|bin/fm-check*)
@@ -2864,7 +2870,7 @@ families_for_changed_path() {
           || printf '%s\n' "__unmapped__:$path"
       fi
       ;;
-    README.md|VISION.md|LICENSE|assets/*|docs/*|.gitignore)
+    README.md|VISION.md|GLOSSARY.md|LICENSE|assets/*|docs/*|.gitignore)
       ;;
     *)
       if families_for_manifest_paths "$path"; then

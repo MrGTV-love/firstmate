@@ -15,6 +15,7 @@ import sys
 import urllib.parse
 from typing import Any
 
+from fm_core.task_meta import parse_pr_url as _core_parse_pr_url, read_task_meta
 from fm_workspace_custody_fs import (
     WorkspaceRefusedError,
     is_strict_int,
@@ -26,11 +27,6 @@ from fm_workspace_custody_fs import (
 from fm_workspace_custody_ops import CustodyConfig, LeaseReceipt
 
 ALLOWED_PROVIDERS = frozenset({"treehouse", "custody-cow"})
-PR_URL_PATTERNS = (
-    ("github", re.compile(r"^https://github\.com/([^/]+/[^/]+)/pull/([1-9][0-9]*)/?$")),
-    ("gitlab", re.compile(r"^https://([^/]+)/(.+?)/-/merge_requests/([1-9][0-9]*)/?$")),
-    ("forgejo", re.compile(r"^https://([^/]+)/([^/]+/[^/]+)/pulls/([1-9][0-9]*)/?$")),
-)
 _SELF_BIN_DIR = Path(__file__).resolve().parent
 
 
@@ -102,14 +98,10 @@ def _parse_iso_epoch(raw: str | None) -> int | None:
 
 
 def parse_pr_url(url: str) -> tuple[str, str, str, int] | None:
-    for prov, pat in PR_URL_PATTERNS:
-        m = pat.fullmatch(url.strip())
-        if not m:
-            continue
-        if prov == "github":
-            return prov, "github.com", m.group(1), int(m.group(2))
-        return prov, m.group(1), m.group(2), int(m.group(3))
-    return None
+    parsed = _core_parse_pr_url(url)
+    if parsed is None:
+        return None
+    return parsed.provider, parsed.host, parsed.repo_path, parsed.number
 
 
 def _origin_repo_identity(bare_dir: Path) -> tuple[str, str] | None:
@@ -138,17 +130,7 @@ def _origin_repo_identity(bare_dir: Path) -> tuple[str, str] | None:
 
 
 def _read_meta_kv(meta_path: Path) -> dict[str, str]:
-    p_fd = open_dir_nofollow(str(meta_path.parent))
-    try:
-        raw = read_regular_nofollow(p_fd, meta_path.name).decode("utf-8")
-    finally:
-        os.close(p_fd)
-    out: dict[str, str] = {}
-    for line in raw.splitlines():
-        if "=" in line and not line.startswith("#"):
-            k, v = line.split("=", 1)
-            out[k.strip()] = v.strip()
-    return out
+    return dict(read_task_meta(meta_path).fields)
 
 
 def _backend_endpoint_dead(
@@ -742,8 +724,22 @@ def cli_main(argv: list[str] | None = None) -> int:
     p_rel.add_argument("--task-id", required=True)
     p_rel.add_argument("--attempt-gen", type=int, required=True)
 
+    from fm_workspace_custody_hygiene_cli import (
+        HYGIENE_AND_GIT_CMDS,
+        TREEHOUSE_PANE_CMDS,
+        dispatch_hygiene_and_git_cmd,
+        dispatch_treehouse_pane_cmd,
+        register_hygiene_and_treehouse_subparsers,
+    )
+
+    register_hygiene_and_treehouse_subparsers(sub)
+
     args = parser.parse_args(argv)
     try:
+        if args.cmd in HYGIENE_AND_GIT_CMDS:
+            return dispatch_hygiene_and_git_cmd(args, _SELF_BIN_DIR)
+        if args.cmd in TREEHOUSE_PANE_CMDS:
+            return dispatch_treehouse_pane_cmd(args, _SELF_BIN_DIR)
         if args.cmd == "resolve-provider":
             print(resolve_workspace_provider(Path(args.config_dir) if args.config_dir else None, args.env_value))
             return 0
