@@ -19,10 +19,10 @@ A refusal that says it could not refresh a remote decided on the last-known refs
 Otherwise that blocked reading is the gate working, not a stuck worker, so steer the worker on the commit the refusal names rather than waiting.
 A direct-PR worker pushes that commit to its PR branch, and a local-only worker commits it on its ship branch.
 Tell the captain the PR's full `https://...` URL copied from the worker's ready line or the task's `pr=` metadata and a concise outcome summary.
-A captain instruction to merge is explicit authority; `yolo` (green, in-scope PRs only) and the standing merge rule in AGENTS.md section 7 are the standing routine merge authority.
-`bin/fm-pr-merge.sh` enforces commit/run-derived author-group coverage or the captain's recorded live-head merge words through `bin/fm-review-record.py`, whose header owns the rule and its harm-model rationale.
-For the next action on a registered PR, use `bin/fm-pr-auto-review.py`, whose header owns the decision from review evidence to guarded merge.
-An accepted independent PASS is a landing input, not a request for a new review or for the captain's approval.
+A captain instruction to merge is explicit authority; `yolo` (green, in-scope PRs only) and the modular standing merge rule (`docs/merge-policy.json`, enforced by `bin/fm_merge_policy.py` per AGENTS.md section 7) are the standing merge authority.
+`bin/fm-pr-merge.sh` enforces commit/run-derived author-group coverage or the captain's recorded live-head merge words through `bin/fm-review-record.py` and delegates standing policy enforcement to `bin/fm_merge_policy.py`.
+For the next action on a registered PR, use `bin/fm-pr-auto-review.py`, which delegates pre-merge hold rules to `bin/fm_merge_policy.py` (`docs/merge-policy.json`).
+An accepted independent PASS plus green required CI lands automatically under active policy (`independent-review-and-green-ci-v1`), not a request for a new review or for the captain's approval.
 `bin/fm-pr-auto-review.py state <id>` reads the current state and `events <id>` the history (nothing is written to the task's status log), and [Automatic review and merge](../../../docs/configuration.md#automatic-review-and-merge-configreview-runner) owns the review runner setting and every state.
 A `fail` or `held:` reading carries a report path or reason for the task's owner, and a merge the pass refuses is retried on the next pass.
 For any custom `state/<id>.check.sh` you write yourself, keep it an ordinary single-link mode-`0700` file, print one line only when firstmate should wake, print nothing otherwise, never sit silent and CPU-idle for `FM_CHECK_TIMEOUT` (the watcher stops such a check and treats that pass as unknown), then bind its current bytes with `bin/fm-check-register.sh <id>` before the watcher may execute it.

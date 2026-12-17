@@ -80,6 +80,8 @@ FM_PROTECTED_FILES = frozenset({
     "bin/fm-review-runner.py",
     "bin/fm_dod_store.py",
     "bin/fm_review_policy.py",
+    "bin/fm_merge_policy.py",
+    "docs/merge-policy.json",
     "bin/fm_review_staging.py",
     "bin/fm-review-diff.sh",
     "bin/fm-premise-redesign-check.py",

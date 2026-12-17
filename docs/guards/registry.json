@@ -199,7 +199,8 @@
     "mechanical-file-size-ratchet",
     "implicit-home-dev-worktree-refusal",
     "backlog-worker-meta-coupling",
-    "merge-stacked-pr-custody"
+    "merge-stacked-pr-custody",
+    "standing-merge-policy"
   ],
   "guards": [
     {
@@ -9520,6 +9521,47 @@
         {
           "file": "bin/fm-pr-merge-stacked-lib.sh",
           "match": "printf 'error: child PR #%s fetched tip %s does not match snapshotted head %s; refusing merge\\n' \\"
+        }
+      ]
+    },
+    {
+      "id": "standing-merge-policy",
+      "version": "1",
+      "owner": "bin/fm_merge_policy.py",
+      "invariant": "Merge policy loads fail-closed from docs/merge-policy.json or regular single-link non-symlink config/merge-policy.json (rejecting disabled v1 floor require_* flags), verifies PASS report SHA-256 integrity, and applies standing/override holds across auto-review and direct multi-forge merges.",
+      "layer": "runtime-block",
+      "source": "docs/merge-policy.json, optional home config/merge-policy.json, state/review-records.jsonl report_sha256 digests, and task metadata",
+      "trigger": "policy JSON is missing/corrupt/symlinked/hardlinked/floor-false, CI/review/fast-guard preconditions fail, recorded PASS report integrity fails, or an active policy hold (protected class, report fact, or yolo) is triggered without verified attended override",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Repair docs/merge-policy.json or config/merge-policy.json, repair/re-record qualifying PASS review reports, satisfy green CI / independent PASS / fast guards, or pass verified attended override when clearing an owner-choice hold.",
+      "budget": 1,
+      "budget_reason": "Single deterministic fail-closed policy evaluation per auto-review or direct merge attempt.",
+      "telemetry": "Not instrumented under a separate telemetry family id; emits review-integrity/protected/policy-hold wakes and structured stderr refusals.",
+      "test": "tests/fm-merge-policy.test.sh",
+      "tier": "A",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm_merge_policy.py",
+          "match": "return MergeDecision(\"refuse\",",
+          "count": 3
+        },
+        {
+          "file": "bin/fm_merge_policy.py",
+          "match": "print(f\"error: refusing merge (",
+          "count": 3
+        },
+        {
+          "file": "bin/fm_merge_policy.py",
+          "match": "error: refusing merge (review-integrity): missing verified review basis output",
+          "count": 1
         }
       ]
     }

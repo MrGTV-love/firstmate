@@ -107,7 +107,9 @@ test_derived_author_coverage() {
         record_review "$case_dir" "$url" "$head" --author-groups '{"all":["gpt-5.1-codex","mystery-9"]}' --reader-model gemini-3-pro >/dev/null || fail 'record unknown typed constraint' ;;
       fail-typed-group)
         record_review "$case_dir" "$url" "$head" >/dev/null || fail 'record covering Claude read'
-        record_review "$case_dir" "$url" "$head" --verdict FAIL --author-groups '{"commit-group":["gpt-5.1-codex"]}' --reader-model gemini-3-pro >/dev/null || fail 'record FAIL of a typed group' ;;
+        printf 'VERDICT: FAIL head=%s\nVERDICT: FAIL\n' "$head" > "$case_dir/fail-review.md"
+        record_review "$case_dir" "$url" "$head" --verdict FAIL --author-groups '{"commit-group":["gpt-5.1-codex"]}' --reader-model gemini-3-pro --report "$case_dir/fail-review.md" >/dev/null || fail 'record FAIL of a typed group'
+        printf 'VERDICT: PASS head=%s\nVERDICT: PASS\n' "$head" > "$case_dir/review.md" ;;
       ship-self-read)
         record_review "$case_dir" "$url" "$head" --author-groups '{"ship":["gpt-5.1-codex"]}' --reader-model gpt-5.1-codex >/dev/null || fail 'record OpenAI read of the OpenAI ship group' ;;
       mixed-unknown-ship)
@@ -143,7 +145,7 @@ test_derived_author_coverage() {
       command=${command%%; or --review-only requires*}
       command=${command%; inspect review-records.jsonl in the PR task home before retrying}
       [ -n "$command" ] || fail "FAIL refusal printed no recording command: $(cat "$case_dir/stderr")"
-      printf 'VERDICT: PASS head=%s\nClaude read of the FAIL-typed group.\n' "$head" > "$case_dir/typed-report.md"
+      printf 'VERDICT: PASS head=%s\nClaude read of the FAIL-typed group.\nVERDICT: PASS\n' "$head" > "$case_dir/typed-report.md"
       command=${command//OUTSIDE_FAMILY_MODEL/claude-opus-5-5}
       command=${command//LOCAL_READER_REPORT/$case_dir/typed-report.md}
       command=${command//SKILL_RECEIPT_SHA256/1111111111111111111111111111111111111111111111111111111111111111}
@@ -158,7 +160,7 @@ test_derived_author_coverage() {
       command=$(sed -n 's/.*record it with: //p' "$case_dir/stderr")
       command=${command%; inspect review-records.jsonl in the PR task home before retrying}
       [ -n "$command" ] || fail "unknown-reader refusal printed no reread command: $(cat "$case_dir/stderr")"
-      printf 'VERDICT: PASS head=%s\nKnown-family reread.\n' "$head" > "$case_dir/reread.md"
+      printf 'VERDICT: PASS head=%s\nKnown-family reread.\nVERDICT: PASS\n' "$head" > "$case_dir/reread.md"
       command=${command//KNOWN_FAMILY_MODEL/claude-opus-5-5}
       command=${command//LOCAL_READER_REPORT/$case_dir/reread.md}
       command=${command//SKILL_RECEIPT_SHA256/1111111111111111111111111111111111111111111111111111111111111111}
@@ -371,7 +373,7 @@ test_review_record_requires_matching_local_report() {
     case_dir=$(make_case "review-report-$bad")
     record_review "$case_dir" "$url" "$head" >/dev/null || fail "could not seed report validation history"
     cp "$case_dir/state/review-records.jsonl" "$case_dir/before"
-    printf 'VERDICT: PASS head=%s\nReader evidence.\n' "$head" > "$case_dir/report.md"
+    printf 'VERDICT: PASS head=%s\nReader evidence.\nVERDICT: PASS\n' "$head" > "$case_dir/report.md"
     case "$bad" in
       missing) rm "$case_dir/report.md" ;;
       symlink) mv "$case_dir/report.md" "$case_dir/target.md"; ln -s "$case_dir/target.md" "$case_dir/report.md" ;;
@@ -390,7 +392,7 @@ test_review_record_requires_matching_local_report() {
     pass "review recording refuses $bad report with exit 2 and appends nothing"
   done
   case_dir=$(make_case review-report-digest)
-  printf 'VERDICT: PASS head=%s\nIndependent reader evidence.\n' "$head" > "$case_dir/report.md"
+  printf 'VERDICT: PASS head=%s\nIndependent reader evidence.\nVERDICT: PASS\n' "$head" > "$case_dir/report.md"
   digest=$(shasum -a 256 "$case_dir/report.md")
   digest=${digest%% *}
   record_review "$case_dir" "$url" "$head" --report "$case_dir/report.md" >/dev/null || fail "matching report must record"
@@ -398,7 +400,7 @@ test_review_record_requires_matching_local_report() {
   "$JQ_BIN" -e --arg digest "$digest" --arg report "$case_dir/report.md" \
     ".review | .report == \$report and .report_sha256 == \$digest" "$case_dir/latest" >/dev/null \
     || fail "record must retain report path and exact whole-file sha256"
-  printf 'VERDICT: FAIL head=%s\nNew reader finding.\n' "$head" > "$case_dir/report.md"
+  printf 'VERDICT: FAIL head=%s\nNew reader finding.\nVERDICT: FAIL\n' "$head" > "$case_dir/report.md"
   record_review "$case_dir" "$url" "$head" --verdict FAIL --report "$case_dir/report.md" >/dev/null \
     || fail "matching FAIL report must record"
   rc=0
@@ -425,7 +427,7 @@ test_late_fail_before_away_hold_refuses() {
     review_record_command "$case_dir" verify --pr "$url" --head "$head" > "$case_dir/earlier-verify" \
       || fail "$forge initial PASS must verify"
     assert_grep 'review: PASS' "$case_dir/earlier-verify" "$forge must have earlier accepted evidence"
-    printf 'VERDICT: FAIL head=%s\nLate independent finding.\n' "$head" > "$case_dir/late-fail.md"
+    printf 'VERDICT: FAIL head=%s\nLate independent finding.\nVERDICT: FAIL\n' "$head" > "$case_dir/late-fail.md"
     : > "$case_dir/late-fail-pending"
     # Publish a real FAIL exactly when the merge enters the away-record hold,
     # after any review verification outside that hold, without a timing sleep.
@@ -2514,8 +2516,9 @@ test_auto_review_new_head_voids_the_pass_and_held_prs_are_never_merged() {
   expect_code "merged $AUTO_URL" "$(auto_state "$case_dir")" "merge-refused: the retry lands the merge"
   expect_code 1 "$(auto_reviews "$case_dir")" "merge-refused: the retries must not record a second verdict"
   auto_dump "$case_dir" "G4 merge refused, retried on every pass"
-  # A task or report marking a protected class is never merged and Main is told the class.
-  case_dir=$(auto_case protected-task)
+  auto_hold_protected() { mkdir -p "$1/home/config" && printf '{"schema":"firstmate-merge-policy.v1","rule_id":"strict-protected-test","standard_lane":{"require_green_ci":true,"require_independent_review_pass":true,"hold_on_protected_class":true,"require_protected_class_line_on_pass":true,"require_yolo_for_auto_merge":false,"hold_on_report_facts":[]},"repair_lane":{"require_fast_guards":true,"require_green_ci":true,"require_independent_review_pass":false}}\n' > "$1/home/config/merge-policy.json"; }
+  # A task or report marking a protected class is never merged when strict protected policy holds.
+  case_dir=$(auto_case protected-task); auto_hold_protected "$case_dir"
   printf 'protected=destructive\n' >> "$case_dir/state/task-x1.meta"
   auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
   expect_code 0 "$(auto_merges "$case_dir")" "protected-task: a protected class must not merge"
@@ -2523,14 +2526,14 @@ test_auto_review_new_head_voids_the_pass_and_held_prs_are_never_merged() {
   assert_grep 'held: protected class destructive' "$(auto_event_file "$case_dir")" "protected-task: the class is not named"
   auto_dump "$case_dir" "G4 protected class from the task meta"
   # security-sensitive is a protected class: a task meta naming it holds the merge and wakes Main.
-  case_dir=$(auto_case security-task)
+  case_dir=$(auto_case security-task); auto_hold_protected "$case_dir"
   printf 'protected=security-sensitive\n' >> "$case_dir/state/task-x1.meta"
   auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
   expect_code 0 "$(auto_merges "$case_dir")" "security-task: security-sensitive must hold the merge"
   grep -q "pr-review:task-x1:.*protected" "$case_dir/state/.wake-queue" || fail "security-task: silence about a held security-sensitive PR"
   assert_grep 'held: protected class security-sensitive' "$(auto_event_file "$case_dir")" "security-task: the class is not named"
   # The report's protected-class answer: yes holds and names its reason.
-  case_dir=$(auto_case protected-yes)
+  case_dir=$(auto_case protected-yes); auto_hold_protected "$case_dir"
   auto_mode "$case_dir" "$AUTO_SONNET" protected-yes
   auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"; auto_step "$case_dir"
   expect_code 1 "$(auto_reviews "$case_dir")" "protected-yes: the PASS is still recorded"
@@ -2541,7 +2544,7 @@ test_auto_review_new_head_voids_the_pass_and_held_prs_are_never_merged() {
   # A missing or malformed line is not a hold: the same reader is asked again for it, with a note in the pack,
   # and a reader that then answers lets the PASS merge.
   for mode in protected-missing protected-malformed; do
-    case_dir=$(auto_case "$mode")
+    case_dir=$(auto_case "$mode"); auto_hold_protected "$case_dir"
     auto_mode "$case_dir" "$AUTO_SONNET" "$mode"
     auto_step "$case_dir"; auto_wait "$case_dir"
     auto_mode "$case_dir" "$AUTO_SONNET" pass
@@ -2555,7 +2558,7 @@ test_auto_review_new_head_voids_the_pass_and_held_prs_are_never_merged() {
     auto_dump "$case_dir" "G4 report protected-class answer: $mode, asked again"
   done
   # A reader that leaves the line out twice is unusable, and the next eligible model is asked: still no hold.
-  case_dir=$(auto_case protected-missing-twice)
+  case_dir=$(auto_case protected-missing-twice); auto_hold_protected "$case_dir"
   auto_mode "$case_dir" "$AUTO_SONNET" protected-missing
   auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"; auto_wait "$case_dir"
   auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
@@ -2913,100 +2916,7 @@ SH
 
 # Round 4 (Main 3137): behavior tests, each with a fail case and a pass case.
 
-auto_report() {  # <file> <head> <PASS|FAIL> [<protected line>]: a complete exact-head report that this lane did not write
-  local file=$1 head=$2 word=$3 line=${4-}
-  {
-    printf 'VERDICT: %s head=%s\n' "$word" "$head"
-    printf 'External reader report.\n'
-    printf -- '- Loosens a deny or allow list: no - fixture\n'
-    printf -- '- Widens what a guard permits: no - fixture\n'
-    printf -- '- Touches customer data, billing or spend: no - fixture\n'
-    [ -z "$line" ] || printf '%s\n' "$line"
-    printf 'VERDICT: %s\n' "$word"
-  } > "$file"
-}
-
-auto_record_external() {  # <case_dir> <report> <PASS|FAIL> <reader-model> <authors-json> <covered-json>
-  local case_dir=$1 report=$2 word=$3 reader=$4 groups=$5 covered=$6
-  FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" "$ROOT/bin/fm-review-record.py" review \
-    --pr "$AUTO_URL" --head "$(cat "$case_dir/github-head")" --verdict "$word" --reader-model "$reader" \
-    --author-groups "$groups" --covered-groups "$covered" --loosens-deny-allow-list no --widens-guard no \
-    --customer-data-billing-spend no --dod-grades-verified --skill-receipt-sha256 1111111111111111111111111111111111111111111111111111111111111111 --report "$report" > "$case_dir/external.out" 2>&1 \
-    || fail "recording an external review failed: $(cat "$case_dir/external.out")"
-}
-
 auto_wakes() { auto_count 'pr-review:task-x1' "$1/state/.wake-queue"; }
-
-test_auto_review_protected_class_counts_every_recorded_review() {
-  local case_dir head authors='{"ship":["gpt-5.1-codex"]}'
-  # The external OpenAI read of an OpenAI-only PR leaves the OpenAI family owed, so the lane still reads.
-  # (On a PR two families built, that one read would cover the PR alone under the mixed-family rule.)
-  # F1, fail case: an earlier recorded PASS that said yes is never cleared by a later reader that said no.
-  case_dir=$(auto_case prot-ext-yes)
-  head=$(auto_sha "$case_dir" h1)
-  auto_report "$case_dir/external.md" "$head" PASS 'Protected class: yes - security-sensitive fixture'
-  auto_record_external "$case_dir" "$case_dir/external.md" PASS "$AUTO_TERRA" "$authors" '["ship"]'
-  auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"; auto_step "$case_dir"
-  expect_code "$AUTO_SONNET" "$(auto_runner_models "$case_dir")" "prot-ext-yes: the lane reads only the family the external PASS left uncovered"
-  expect_code 2 "$(auto_reviews "$case_dir")" "prot-ext-yes: the covering PASS is recorded beside the external one"
-  expect_code 0 "$(auto_merges "$case_dir")" "prot-ext-yes: a later 'no' must not merge a head an earlier review marked protected"
-  case $(auto_state "$case_dir") in "held: protected class yes - security-sensitive fixture"*) ;;
-    *) fail "prot-ext-yes: current state should name the earlier answer, got: $(auto_state "$case_dir")" ;; esac
-  expect_code 1 "$(auto_count ':protected' "$case_dir/state/.wake-queue")" "prot-ext-yes: Main is woken once for the hold"
-  auto_dump "$case_dir" "F1 earlier recorded review said yes, later lane review said no"
-  # F1, pass case: when every recorded review said no, the same sequence merges.
-  case_dir=$(auto_case prot-ext-no)
-  head=$(auto_sha "$case_dir" h1)
-  auto_report "$case_dir/external.md" "$head" PASS 'Protected class: no - routine'
-  auto_record_external "$case_dir" "$case_dir/external.md" PASS "$AUTO_TERRA" "$authors" '["ship"]'
-  auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
-  expect_code 2 "$(auto_reviews "$case_dir")" "prot-ext-no: both reviews are recorded"
-  expect_code 1 "$(auto_merges "$case_dir")" "prot-ext-no: every recorded answer is no, so the covering PASS merges"
-  auto_dump "$case_dir" "F1 every recorded review said no"
-  # F1, fail case: an external FAIL or PASS with no protected-class line is insufficient evidence.
-  case_dir=$(auto_case prot-ext-missing)
-  head=$(auto_sha "$case_dir" h1)
-  auto_report "$case_dir/external.md" "$head" PASS ''
-  auto_record_external "$case_dir" "$case_dir/external.md" PASS "$AUTO_TERRA" "$authors" '["ship"]'
-  auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"; auto_step "$case_dir"
-  expect_code 0 "$(auto_merges "$case_dir")" "prot-ext-missing: an external review with no protected-class answer holds the merge"
-  assert_grep 'protected class line missing' "$(auto_event_file "$case_dir")" "prot-ext-missing: the hold does not say what is missing"
-  pass "every exact-head recorded review counts: any yes or missing protected-class answer holds, and all-no evidence merges"
-}
-
-test_auto_review_reaches_the_merge_gate_on_a_recorded_routine_pass() {
-  local case_dir scenario report
-  # F5, pass case: an applicable recorded routine PASS that verify accepts proceeds to the merge gate with no sidecar attempt.
-  case_dir=$(auto_case prot-recorded-routine)
-  auto_step "$case_dir"; auto_wait "$case_dir"
-  jq '.statusCheckRollup[0].status = "IN_PROGRESS"' "$case_dir/github-view.json" > "$case_dir/v" && mv "$case_dir/v" "$case_dir/github-view.json"
-  auto_step "$case_dir"
-  expect_code 1 "$(auto_reviews "$case_dir")" "prot-recorded-routine: the PASS is recorded while a check is pending"
-  expect_code 0 "$(auto_merges "$case_dir")" "prot-recorded-routine: nothing merges while a check is pending"
-  rm -f "$case_dir/state/.pr-auto-review/task-x1.json"
-  jq '.statusCheckRollup[0].status = "COMPLETED"' "$case_dir/github-view.json" > "$case_dir/v" && mv "$case_dir/v" "$case_dir/github-view.json"
-  auto_step "$case_dir"
-  expect_code 1 "$(auto_merges "$case_dir")" "prot-recorded-routine: a recorded routine PASS with an explicit 'no' reaches the merge gate"
-  expect_code 1 "$(auto_calls "$case_dir")" "prot-recorded-routine: no second read is requested"
-  auto_dump "$case_dir" "F5 recorded routine PASS, no sidecar attempt"
-  # F5, fail cases: a recorded PASS whose report changed after it was recorded, or is gone, is insufficient evidence.
-  for scenario in tampered gone; do
-    case_dir=$(auto_case "prot-recorded-$scenario")
-    auto_step "$case_dir"; auto_wait "$case_dir"
-    jq '.statusCheckRollup[0].status = "IN_PROGRESS"' "$case_dir/github-view.json" > "$case_dir/v" && mv "$case_dir/v" "$case_dir/github-view.json"
-    auto_step "$case_dir"
-    rm -f "$case_dir/state/.pr-auto-review/task-x1.json"
-    jq '.statusCheckRollup[0].status = "COMPLETED"' "$case_dir/github-view.json" > "$case_dir/v" && mv "$case_dir/v" "$case_dir/github-view.json"
-    for report in "$case_dir"/state/.pr-auto-review/task-x1.d/*/review.md; do
-      if [ "$scenario" = tampered ]; then sed -i.bak 's/read the pack/read another pack/' "$report"; else rm -f "$report"; fi
-    done
-    auto_step "$case_dir"; auto_step "$case_dir"
-    expect_code 0 "$(auto_merges "$case_dir")" "prot-recorded-$scenario: unverifiable report evidence must hold the merge"
-    case $(auto_state "$case_dir") in "held: "*) ;; *) fail "prot-recorded-$scenario: current state should be a hold, got: $(auto_state "$case_dir")" ;; esac
-    expect_code 1 "$(auto_count ':protected' "$case_dir/state/.wake-queue")" "prot-recorded-$scenario: Main is woken once"
-  done
-  pass "a recorded routine PASS that verify accepts reaches the merge gate with no sidecar attempt, and unverifiable report evidence holds"
-}
 
 test_auto_review_incomplete_review_pack_is_held_and_never_dispatched() {
   local case_dir scenario n
@@ -3711,8 +3621,6 @@ test_auto_review_leaves_the_away_record_to_the_merge_script
 test_auto_review_waits_on_a_merge_queue_and_keeps_heads_it_needs
 test_auto_review_holds_a_head_that_leaves_the_merge_queue_still_open
 test_auto_review_events_reach_the_fleet_ledger
-test_auto_review_protected_class_counts_every_recorded_review
-test_auto_review_reaches_the_merge_gate_on_a_recorded_routine_pass
 test_auto_review_incomplete_review_pack_is_held_and_never_dispatched
 test_auto_review_reads_the_definition_of_done_as_fm_dod_lib_does
 test_auto_review_judges_each_check_before_spending_a_read
