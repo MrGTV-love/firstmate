@@ -15,7 +15,8 @@ This skill checks one promise about that path with the TLC model checker, over e
 - **Property (safety, `NoUnseenConsumption`):** a row leaves `state/.wake-queue` only after main was shown it.
 - **Property (safety, `NoReceiptRowRetiredUnread`):** an on-receipt row, such as `check: captain inbox note <id>`, leaves the queue only after its owner's receipt exists (`bin/fm-inbox.sh drain --ack <id>` for a note).
 - **Property (liveness, `EveryWakeConsumed`):** every on-present row that reaches the queue, and every on-receipt row once its receipt exists, is eventually consumed.
-- **Harm when broken:** a wake about a stuck task disappears unseen, or a note's only reminder is retired while the note is unread, and firstmate never reaches out about it.
+- **Property (safety, `AtMostOneUnclaimedPerLedgerKey`):** for each capped ledger key (`open-loop-ledger*`), at most one admitted row for that key is unclaimed by `mainClaim` at once.
+- **Harm when broken:** a wake about a stuck task disappears unseen, a note's only reminder is retired while the note is unread and firstmate never reaches out about it, or duplicate `open-loop-ledger*` rows accumulate unboundedly while unclaimed.
 
 Rows have one of two kinds.
 On-present rows (signal, stale, check, deadline) may retire once main was shown them, because the clock raises a lost one again.
@@ -40,7 +41,7 @@ Never reintroduce a write or read path that can make the counter go backwards.
 
 | Model action | Code | Commit last confirmed |
 | --- | --- | --- |
-| `AppendBegin`, `AppendFinish`, `AppendCrash` | `bin/fm-wake-lib.sh` `_fm_wake_append_row_locked`, the counter read, queued-seq floor, temp-file write and `mv`, and row append (`:2923-2953`) | `e0a5924ee` plus the later queued-seq floor change |
+| `AppendBegin`, `AppendFinish`, `AppendCrash` | `bin/fm-wake-lib.sh` `_fm_wake_ledger_files_valid_locked`, `_fm_wake_ledger_pending_locked`, and `_fm_wake_append_row_locked`: per-key `open-loop-ledger*` unclaimed guard (`:2780-2800`, `:2930-2933`), counter read, queued-seq floor, temp-file write and `mv`, and row append (`:2947-2987`) | `e0a5924ee` plus the queued-seq floor and `open-loop-ledger*` per-key cap changes |
 | `PowerLoss` | no code: the counter and queue writes are unsynced | `e0a5924ee` plus the later queued-seq floor change |
 | `Drain` | `bin/fm-wake-drain.sh` `main_claim_candidate_locked` (`:217`) with no cutoff, the actor view and print (`:1300-1333`), `ACK_THROUGH` (`:1326`) | `e0a5924ee` |
 | `AckFix` | `bin/fm-wake-drain.sh` first ack lock hold: `PRESENTED_MAX`, claim candidate with cutoff, `ACK_ROWS_TMP`, claim commit (`:1058-1092`) | `e0a5924ee` |
@@ -59,11 +60,12 @@ Each model action is one hold of `.wake-queue.lock` or one unlocked step, as in 
 
 - Bounds: 3 appends and 1 producer crash or power loss; the same result holds at 5 appends with 3.
 - Actor: main only.
-  Branch grants (`.branch-eligible-rows`) are left out; main consuming a row a stale grant reserved is documented design (`docs/watcher-continuity.md`), not modelled here.
+  Branch grants (`.branch-eligible-rows`) and pre-existing duplicate queues are left out; main consuming a row a stale grant reserved is documented design (`docs/watcher-continuity.md`), and behavior tests verify branch grant claim-loss and pre-duplicated queues outside this model.
 - Fairness: main's drain and acknowledgement are weakly fair, so `EveryWakeConsumed` holds only while main runs; `verify-task-lifecycle` checks what reaches the captain when main never does.
   Receipt owners have no fairness.
 - Left out: the recovery marker and its generation, spills, check-event dedupe, status presentation, teardown pruning, torn `>>` lines, queue rows lost to a power loss, an acknowledgement cutoff reused after a power loss, and a main session dying between drain and ack.
 - Rows that `fm_wake_print_deduped` folds into a later row of the same kind and key count as shown.
+- Coalesced duplicate `open-loop-ledger*` appends are a no-op returning `0` in shell and do not emit new rows; `AppendBegin` models admitted appends (`EveryWakeConsumed` covers admitted wakes).
 - A pass covers this model at these bounds, not the shell scripts themselves.
 
 ## Run it
@@ -71,6 +73,7 @@ Each model action is one hold of `.wake-queue.lock` or one unlocked step, as in 
 ```sh
 .agents/skills/verify-wake-queue/check.sh                                   # WakeQueue.cfg
 .agents/skills/verify-wake-queue/check.sh variants/ack-before-receipt.cfg   # one past mistake
+.agents/skills/verify-wake-queue/check.sh variants/ledger-keys-coexist.cfg  # multi-key witness
 ```
 
 Exit 0 means every property holds; TLC exits nonzero on a violation (12 for an invariant, 13 for a temporal property) and prints a path to it.

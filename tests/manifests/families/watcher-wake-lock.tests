@@ -28,6 +28,7 @@ fm-turnend-guard.test.sh
 fm-turnend-non-supervisor.test.sh
 fm-wake-daemon-lifecycle-e2e.test.sh
 fm-wake-drain-unread-status.test.sh
+fm-wake-open-loop-cap.test.sh
 fm-wake-queue.test.sh
 fm-watch-arm.test.sh
 fm-watch-checkpoint.test.sh

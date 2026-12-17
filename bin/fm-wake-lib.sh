@@ -2775,6 +2775,30 @@ fm_wake_clean_field() {
 }
 # While fm_wake_append waits for the queue lock, its row is the pending record
 # that fm_wake_pending_settle can make durable from an FM_LOCK_WAIT_TICK hook.
+_FM_WAKE_LEDGER_VALIDATED=0 _FM_WAKE_LEDGER_MROWS='' _FM_WAKE_LEDGER_BROWS=''
+_fm_wake_ledger_reset_locked() { _FM_WAKE_LEDGER_VALIDATED=0; _FM_WAKE_LEDGER_MROWS=''; _FM_WAKE_LEDGER_BROWS=''; }
+_fm_wake_ledger_files_valid_locked() {
+  local p mr="$STATE/.main-eligible-rows" br="$STATE/.branch-eligible-rows"
+  _FM_WAKE_LEDGER_MROWS='' _FM_WAKE_LEDGER_BROWS=''
+  for p in "$FM_WAKE_QUEUE" "$mr"; do
+    if [ -L "$p" ] || { [ -e "$p" ] && { [ ! -f "$p" ] || [ ! -r "$p" ]; }; }; then printf 'fm_wake_append: %s is unreadable or not a regular file\n' "$p" >&2; return 1; fi
+  done
+  if [ -s "$mr" ]; then fm_wake_grant_rows_valid "$mr" >/dev/null 2>&1 || { printf 'fm_wake_append: main claim %s has invalid sequence rows\n' "$mr" >&2; return 1; }; _FM_WAKE_LEDGER_MROWS=$mr; fi
+  if [ -s "$br" ] && [ ! -L "$br" ] && fm_wake_branch_grant_live "$br" "$STATE/.branch-eligible-owner" 2>/dev/null; then _FM_WAKE_LEDGER_BROWS=$br; fi
+  _FM_WAKE_LEDGER_VALIDATED=1
+}
+_fm_wake_ledger_preflight_locked() { case "$1:$(printf '%s' "$2" | fm_wake_clean_field)" in check:open-loop-ledger*) _fm_wake_ledger_files_valid_locked ;; esac; }
+_fm_wake_ledger_pending_locked() {
+  local found
+  [ "$_FM_WAKE_LEDGER_VALIDATED" -eq 1 ] || _fm_wake_ledger_files_valid_locked || return 2
+  [ -s "$FM_WAKE_QUEUE" ] || return 1
+  found=$(FM_WAKE_LEDGER_KEY="$1" FM_WAKE_MROWS="$_FM_WAKE_LEDGER_MROWS" FM_WAKE_BROWS="$_FM_WAKE_LEDGER_BROWS" LC_ALL=C awk -F '\t' '
+    BEGIN { key = ENVIRON["FM_WAKE_LEDGER_KEY"]; for (i = 1; i <= 2; i++) { f = (i == 1 ? ENVIRON["FM_WAKE_MROWS"] : ENVIRON["FM_WAKE_BROWS"]); if (f != "") { while ((st = (getline line < f)) > 0) if (line ~ /^[0-9]+$/) claimed[line] = 1; if (st < 0) { err = 1; exit 1 }; close(f) } } }
+    NF >= 5 && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 == "check" && $4 == key && !($2 in claimed) { found = 1; exit 0 }
+    END { if (err) exit 1; print found + 0 }' "$FM_WAKE_QUEUE") || return 2
+  case "$found" in 1) return 0 ;; 0) return 1 ;; *) return 2 ;; esac
+}
+
 FM_WAKE_PENDING_KIND=
 FM_WAKE_PENDING_KEY=
 FM_WAKE_PENDING_PAYLOAD=
@@ -2785,10 +2809,12 @@ fm_wake_append() {
     FM_WAKE_PENDING_KIND=
     return 1
   fi
-  _fm_wake_spill_replay_locked || status=$?
+  _fm_wake_ledger_reset_locked
+  if _fm_wake_ledger_preflight_locked "$1" "${2-}"; then _fm_wake_spill_replay_locked || status=$?; else status=$?; fi
   if [ "$status" -eq 0 ] && [ -n "$FM_WAKE_PENDING_KIND" ]; then
     _fm_wake_append_row_locked "$@" pending || status=$?
   fi
+  _fm_wake_ledger_reset_locked
   FM_WAKE_PENDING_KIND=
   fm_lock_release "$FM_WAKE_QUEUE_LOCK"
   return "$status"
@@ -2847,7 +2873,9 @@ fm_wake_spill_replay() {
   set -- "$STATE"/.wake-spill.[0-9]*
   [ -f "$1" ] || return 0
   fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || return 1
+  _fm_wake_ledger_reset_locked
   _fm_wake_spill_replay_locked || status=$?
+  _fm_wake_ledger_reset_locked
   fm_lock_release "$FM_WAKE_QUEUE_LOCK"
   return "$status"
 }
@@ -2869,13 +2897,16 @@ _fm_wake_spill_replay_locked() {
 # deletes consumed rows under the same lock) acquire the lock once, run this and
 # their own write, then release. Spilled rows are appended first, in order.
 fm_wake_append_locked() {
-  _fm_wake_spill_replay_locked || return 1
-  _fm_wake_append_row_locked "$@"
+  local status=0
+  _fm_wake_ledger_reset_locked
+  _fm_wake_ledger_preflight_locked "$1" "${2-}" && _fm_wake_spill_replay_locked && _fm_wake_append_row_locked "$@" || status=$?
+  _fm_wake_ledger_reset_locked
+  return "$status"
 }
 
 _fm_wake_append_row_locked() {
   local kind=$1 key=$2 payload=$3 clean_key clean_payload epoch seq seq_file seq_tmp status
-  local recovery_marker pending_event
+  local recovery_marker pending_event ledger_rc
   case "$kind" in
     signal|stale|check|heartbeat) ;;
     *) printf 'fm_wake_append: invalid wake kind: %s\n' "$kind" >&2; return 2 ;;
@@ -2894,6 +2925,10 @@ _fm_wake_append_row_locked() {
         ' "$FM_WAKE_QUEUE") || return 1
         [ "$pending_event" != 1 ] || return 0
       fi
+      ;;
+    check:open-loop-ledger*)
+      ledger_rc=0; _fm_wake_ledger_pending_locked "$clean_key" || ledger_rc=$?
+      case "$ledger_rc" in 0) return 0 ;; 1) ;; *) return 1 ;; esac
       ;;
   esac
   epoch=$(date +%s)
