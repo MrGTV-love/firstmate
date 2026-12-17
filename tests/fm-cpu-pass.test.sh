@@ -467,7 +467,7 @@ test_no_python_validates_pass_counts() {
 make_runner_repo() {  # <repo>
   local repo=$1
   mkdir -p "$repo/bin" "$repo/tests"
-  cp "$ROOT/bin/fm-test-run.sh" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" \
+  cp "$ROOT/bin/fm-test-run.sh" "$ROOT/bin/fm_repo_inventory.py" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" \
     "$ROOT/bin/fm-timeout-lib.sh" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
   chmod +x "$repo/bin/fm-test-run.sh" "$repo/bin/fm-cpu-pass.sh"

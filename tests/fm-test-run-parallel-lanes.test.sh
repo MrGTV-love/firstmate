@@ -21,6 +21,7 @@ test_list_scheduled_non_lane_selections_use_serial_weights() {
   repo="$tmp/repo"
   mkdir -p "$repo/bin" "$repo/tests"
   cp "$RUNNER" "$repo/bin/fm-test-run.sh" && cp -R "$ROOT/tests/manifests" "$repo/tests/"
+  cp "$ROOT/bin/fm_repo_inventory.py" "$repo/bin/"
   for script in "${scripts[@]}"; do
     printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/$script"
     chmod +x "$repo/$script"
@@ -190,6 +191,7 @@ test_portable_parallel_run_order_matches_list_scheduled() {
   [ -n "$jobs" ] || fail "coverage guard must report parallel_jobs"
   mkdir -p "$repo/bin" "$repo/tests"
   cp "$RUNNER" "$runner" && cp -R "$ROOT/tests/manifests" "$repo/tests/"
+  cp "$ROOT/bin/fm_repo_inventory.py" "$(dirname "$runner")/"
   cp "$ROOT/bin/fm-duration.py" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
   lanes=$("$RUNNER" --list-lanes | grep '^portable-parallel-[0-9][0-9]*$')

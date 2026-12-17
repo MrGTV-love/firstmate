@@ -9,6 +9,8 @@ set -u
 
 RUNNER="$ROOT/bin/fm-test-run.sh"
 REFRESHER="$ROOT/bin/fm-refresh-test-hints.sh"
+TMP_BASE=${TMPDIR:-/tmp}
+TMP_BASE=${TMP_BASE%/}
 
 assert_present "$RUNNER" "bin/fm-test-run.sh is missing"
 assert_present "$REFRESHER" "bin/fm-refresh-test-hints.sh is missing"
@@ -28,6 +30,7 @@ test_list_scheduled_proven_isolated_uses_serial_weights() {
   repo="$tmp/repo"
   mkdir -p "$repo/bin" "$repo/tests"
   cp "$RUNNER" "$repo/bin/fm-test-run.sh" && cp -R "$ROOT/tests/manifests" "$repo/tests/"
+  cp "$ROOT/bin/fm_repo_inventory.py" "$repo/bin/"
   while IFS= read -r script; do
     printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/$script"
     chmod +x "$repo/$script"
@@ -54,12 +57,13 @@ test_list_scheduled_proven_isolated_uses_serial_weights() {
 
 test_parallel_hint_contracts_fail_closed() {
   local tmp repo name out first
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-parallel-contract.XXXXXX")
+  tmp=$(mktemp -d "${TMP_BASE}/fm-parallel-contract.XXXXXX")
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
   repo="$tmp/repo"
   mkdir -p "$repo/bin" "$repo/tests"
   cp "$RUNNER" "$repo/bin/fm-test-run.sh"
+  cp "$ROOT/bin/fm_repo_inventory.py" "$repo/bin/"
   cp -R "$ROOT/tests/manifests" "$repo/tests/"
   for name in "$ROOT"/tests/*.test.sh; do
     : >"$repo/tests/${name##*/}"
@@ -101,12 +105,13 @@ test_parallel_hint_contracts_fail_closed() {
 
 test_manifest_validation_fails_closed() {
   local tmp repo out row
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-manifests.XXXXXX")
+  tmp=$(mktemp -d "${TMP_BASE}/fm-test-manifests.XXXXXX")
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
   repo="$tmp/repo"
   mkdir -p "$repo/bin" "$repo/tests"
   cp "$RUNNER" "$repo/bin/fm-test-run.sh"
+  cp "$ROOT/bin/fm_repo_inventory.py" "$repo/bin/"
   cp -R "$ROOT/tests/manifests" "$repo/tests/"
   chmod +x "$repo/bin/fm-test-run.sh"
 
@@ -190,13 +195,14 @@ test_manifest_validation_fails_closed() {
 }
 
 test_manifest_paths_and_changed_selection() {
-  local tmp repo out script
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-manifest-paths.XXXXXX")
+  local tmp repo out row valid_paths
+  tmp=$(mktemp -d "${TMP_BASE}/fm-manifest-paths.XXXXXX")
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
   repo="$tmp/repo"
+  valid_paths="$tmp/valid.paths"
   mkdir -p "$repo/bin" "$repo/tests"
-  cp "$RUNNER" "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
+  cp "$RUNNER" "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm_repo_inventory.py" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
   cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
   cp -R "$ROOT/tests/manifests" "$repo/tests/"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-brief.test.sh"
@@ -207,17 +213,15 @@ test_manifest_paths_and_changed_selection() {
   git -C "$repo" init -q
   git -C "$repo" config user.name test
   git -C "$repo" config user.email test@example.invalid
+  # Valid additive rows for an unmapped script and one that also has a curated
+  # rule, so both selection sources can be shown working before a malformed row
+  # is introduced.
   printf '%s\t%s\n' \
     bin/fm-custom-manifest.sh __script__:fm-brief.test.sh \
     bin/fm-tier1-reap.sh __script__:fm-brief.test.sh \
-    bin/fm-misspelled-family.sh pure-contract-unt \
-    bin/fm-missing-script.sh __script__:fm-absent.test.sh \
-    bin/fm-helper-target.sh __script__:git-config-helpers.sh \
-    >"$repo/tests/manifests/families/pure-contract-unit.paths"
+    >"$valid_paths"
+  cp "$valid_paths" "$repo/tests/manifests/families/pure-contract-unit.paths"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-custom-manifest.sh"
-  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-misspelled-family.sh"
-  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-missing-script.sh"
-  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-helper-target.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-tier1-reap.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-tier1-reap.test.sh"
   git -C "$repo" add -A
@@ -234,15 +238,48 @@ test_manifest_paths_and_changed_selection() {
   out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --changed --base HEAD~1 --list) \
     || fail "curated mapping selection with a .paths rule failed"
   assert_contains "$out" "tests/fm-tier1-reap.test.sh" "a .paths rule must not suppress the curated mapping"
+  assert_contains "$out" "tests/fm-brief.test.sh" "a .paths rule must add to, not replace, the curated mapping"
 
-  for script in fm-misspelled-family fm-missing-script fm-helper-target; do
-    printf '# tweak\n' >>"$repo/bin/$script.sh"
-    git -C "$repo" commit -q -am "touch $script"
-    if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --changed --base HEAD~1 --list 2>&1); then
-      fail "a .paths rule with an unresolved target must refuse $script.sh: $out"
+  # Unmatched malformed or CRLF .paths rows fail --check-coverage closed without
+  # blocking --changed on unrelated paths; matched malformed or CRLF rows fail
+  # both --changed and --changed-mapped-only closed.
+  for s_fault in fm-misspelled-family fm-missing-script fm-helper-target fm-crlf-target; do
+    printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/$s_fault.sh"
+  done
+  git -C "$repo" add bin/fm-misspelled-family.sh bin/fm-missing-script.sh bin/fm-helper-target.sh bin/fm-crlf-target.sh
+  git -C "$repo" commit -q -m "add fault targets"
+  for spec in \
+    "fm-misspelled-family:bin/fm-misspelled-family.sh	pure-contract-unt" \
+    "fm-missing-script:bin/fm-missing-script.sh	__script__:fm-absent.test.sh" \
+    "fm-helper-target:bin/fm-helper-target.sh	__script__:git-config-helpers.sh" \
+    "fm-crlf-target:bin/fm-crlf-target.sh	__script__:fm-brief.test.sh"$'\r'; do
+    target_stem=${spec%%:*}
+    row=${spec#*:}
+    printf '%s\n' "$row" >>"$repo/tests/manifests/families/pure-contract-unit.paths"
+    if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
+      fail "malformed .paths row must fail --check-coverage: $target_stem"
     fi
-    assert_contains "$out" "invalid path rule in" "$script.sh refusal must name the invalid rule"
-    assert_contains "$out" "invalid path rule matched source path: bin/$script.sh" "$script.sh refusal must name the source path"
+    # Unmatched changed path continues to select cleanly in both changed modes.
+    printf '# tweak\n' >>"$repo/bin/fm-tier1-reap.sh"
+    out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --base HEAD --list 2>&1) \
+      || fail "unmatched malformed .paths row ($target_stem) must not block --changed: $out"
+    assert_contains "$out" "tests/fm-tier1-reap.test.sh" "unmatched .paths fault must preserve unrelated curated selection"
+    out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --changed-mapped-only --base HEAD --list 2>&1) \
+      || fail "unmatched malformed .paths row ($target_stem) must not block --changed-mapped-only: $out"
+    assert_contains "$out" "tests/fm-tier1-reap.test.sh" "mapped-only unmatched .paths fault must preserve curated selection"
+    git -C "$repo" checkout -q -- bin/fm-tier1-reap.sh
+    # Matched changed path fails closed in both changed modes.
+    printf '# tweak\n' >>"$repo/bin/$target_stem.sh"
+    if out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --base HEAD --list 2>&1); then
+      fail "matched malformed .paths row ($target_stem) must fail --changed: $out"
+    fi
+    assert_contains "$out" "invalid path rule" "matched --changed refusal must name invalid path rule ($target_stem)"
+    if out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --changed-mapped-only --base HEAD --list 2>&1); then
+      fail "matched malformed .paths row ($target_stem) must fail --changed-mapped-only: $out"
+    fi
+    assert_contains "$out" "invalid path rule" "matched mapped-only refusal must name invalid path rule ($target_stem)"
+    git -C "$repo" checkout -q -- "bin/$target_stem.sh"
+    cp "$valid_paths" "$repo/tests/manifests/families/pure-contract-unit.paths"
   done
 
   printf '# touch\n' >>"$repo/tests/manifests/weight-hints.tsv"
@@ -252,7 +289,7 @@ test_manifest_paths_and_changed_selection() {
   assert_contains "$out" "tests/fm-test-manifests.test.sh" "weight-hints change must select manifest suite"
   assert_contains "$out" "tests/fm-ci-workflow.test.sh" "weight-hints change must select CI workflow suite"
 
-  pass "per-family .paths and weight-hints.tsv drive --changed selection, and unresolved rule targets fail closed"
+  pass "per-family .paths and weight-hints.tsv drive --changed selection, and malformed rows fail closed in both modes"
 }
 
 make_refresh_fixture() {
@@ -298,7 +335,7 @@ EOF
 
 test_refresh_test_hints_script() {
   local tmp repo art hints out content rc row before
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-refresh-hints-test.XXXXXX")
+  tmp=$(mktemp -d "${TMP_BASE}/fm-refresh-hints-test.XXXXXX")
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
   repo="$tmp/repo"
@@ -426,7 +463,7 @@ EOF
 
 test_refresh_test_hints_from_github() {
   local tmp repo stub out rc
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-refresh-hints-gh.XXXXXX")
+  tmp=$(mktemp -d "${TMP_BASE}/fm-refresh-hints-gh.XXXXXX")
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
   repo="$tmp/repo"
@@ -504,7 +541,7 @@ make_lane_artifacts() {
 
 test_refresh_test_hints_lane_evidence() {
   local tmp repo hints prior lanes both broken partial direct out lanes_out lanes_hints rc body before
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-refresh-hints-lanes.XXXXXX")
+  tmp=$(mktemp -d "${TMP_BASE}/fm-refresh-hints-lanes.XXXXXX")
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
   repo="$tmp/repo"
@@ -639,12 +676,12 @@ test_refresh_test_hints_lane_evidence() {
 
 test_family_index_is_injective() {
   local tmp repo out
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-family-index.XXXXXX")
+  tmp=$(mktemp -d "${TMP_BASE}/fm-family-index.XXXXXX")
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
   repo="$tmp/repo"
   mkdir -p "$repo/bin" "$repo/tests"
-  cp "$RUNNER" "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
+  cp "$RUNNER" "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm_repo_inventory.py" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
   cp -R "$ROOT/tests/manifests" "$repo/tests/"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-brief.test.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm_brief.test.sh"
@@ -664,11 +701,78 @@ test_family_index_is_injective() {
 test_manifests_check_out_with_lf() {
   local attrs
   attrs=$(git -C "$ROOT" check-attr eol -- tests/manifests/weight-hints.tsv \
+    tests/manifests/lint-weight-hints.tsv tests/manifests/path-rules.tsv \
     tests/manifests/families/pure-contract-unit.tests tests/manifests/families/pure-contract-unit.paths)
   assert_contains "$attrs" "tests/manifests/weight-hints.tsv: eol: lf" "weight-hints.tsv must check out with LF"
+  assert_contains "$attrs" "tests/manifests/lint-weight-hints.tsv: eol: lf" "lint-weight-hints.tsv must check out with LF"
+  assert_contains "$attrs" "tests/manifests/path-rules.tsv: eol: lf" "path-rules.tsv must check out with LF"
   assert_contains "$attrs" "tests/manifests/families/pure-contract-unit.tests: eol: lf" ".tests manifests must check out with LF"
   assert_contains "$attrs" "tests/manifests/families/pure-contract-unit.paths: eol: lf" ".paths manifests must check out with LF"
   pass "test manifests are pinned to LF line endings"
+}
+
+test_path_rules_and_python_package_import_discovery() {
+  local tmp repo out
+  tmp=$(mktemp -d "${TMP_BASE}/fm-path-rules-inv.XXXXXX")
+  # shellcheck disable=SC2064
+  trap "rm -rf '$tmp'" RETURN
+  repo="$tmp/repo"
+  mkdir -p "$repo/bin/fm_demo_pkg" "$repo/tests"
+  cp "$RUNNER" "$ROOT/bin/fm_repo_inventory.py" "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
+  cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
+  cp -R "$ROOT/tests/manifests" "$repo/tests/"
+  chmod +x "$repo/bin/fm-test-run.sh" "$repo/bin/fm_repo_inventory.py"
+  for name in "$ROOT"/tests/*.test.sh; do
+    printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/${name##*/}"
+    chmod +x "$repo/tests/${name##*/}"
+  done
+
+  # Malformed path-rules.tsv and lint-weight-hints.tsv must fail --check-coverage closed.
+  printf 'bin/fm-bad.sh\tnonexistent-family\n' >>"$repo/tests/manifests/path-rules.tsv"
+  if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
+    fail "malformed path-rules.tsv must fail --check-coverage"
+  fi
+  assert_contains "$out" "invalid curated path rule" "path-rules refusal must explain why"
+  cp "$ROOT/tests/manifests/path-rules.tsv" "$repo/tests/manifests/path-rules.tsv"
+
+  printf 'bin/fm-lint.sh\tnot-a-number\n' >>"$repo/tests/manifests/lint-weight-hints.tsv"
+  if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
+    fail "malformed lint-weight-hints.tsv must fail --check-coverage"
+  fi
+  assert_contains "$out" "malformed lint weight hints manifest" "lint-weight-hints refusal must explain why"
+  cp "$ROOT/tests/manifests/lint-weight-hints.tsv" "$repo/tests/manifests/lint-weight-hints.tsv"
+
+  # Transitive Python package discovery without editing runner code or path-rules.tsv:
+  # submod.py -> __init__.py -> fm-demo-cli.py -> tests/fm-brief.test.sh
+  cat >"$repo/bin/fm_demo_pkg/submod.py" <<'PY'
+def value() -> int:
+    return 1
+PY
+  cat >"$repo/bin/fm_demo_pkg/__init__.py" <<'PY'
+from fm_demo_pkg.submod import value
+__all__ = ["value"]
+PY
+  cat >"$repo/bin/fm-demo-cli.py" <<'PY'
+import fm_demo_pkg
+print(fm_demo_pkg.value())
+PY
+  cat >"$repo/tests/fm-brief.test.sh" <<'SH'
+#!/usr/bin/env bash
+python3 "$ROOT/bin/fm-demo-cli.py"
+SH
+  chmod +x "$repo/tests/fm-brief.test.sh"
+  git -C "$repo" init -q
+  git -C "$repo" config user.name test
+  git -C "$repo" config user.email test@example.invalid
+  git -C "$repo" add -A
+  git -C "$repo" commit -q -m init
+
+  printf '# change leaf module\n' >>"$repo/bin/fm_demo_pkg/submod.py"
+  out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --changed --base HEAD --list) \
+    || fail "transitive Python package changed selection failed: $out"
+  assert_contains "$out" "tests/fm-brief.test.sh" "changing a nested Python submodule must select its transitive test consumer"
+
+  pass "path-rules.tsv and lint-weight-hints.tsv validate strictly and Python package imports discover consumers automatically"
 }
 
 fm_test_only
@@ -683,3 +787,4 @@ test_refresh_test_hints_from_github
 test_refresh_test_hints_lane_evidence
 test_family_index_is_injective
 test_manifests_check_out_with_lf
+test_path_rules_and_python_package_import_discovery

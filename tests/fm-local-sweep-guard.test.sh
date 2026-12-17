@@ -20,6 +20,7 @@ TMP=$(fm_test_tmproot fm-local-sweep-guard)
 REPO="$TMP/repo"
 mkdir -p "$REPO/bin" "$REPO/tests/manifests/families"
 cp "$ROOT/bin/fm-test-run.sh" "$REPO/bin/fm-test-run.sh"
+cp "$ROOT/bin/fm_repo_inventory.py" "$REPO/bin/fm_repo_inventory.py"
 cp "$ROOT/bin/fm-duration.py" "$REPO/bin/fm-duration.py"
 cp "$ROOT/bin/fm-duration-lib.sh" "$REPO/bin/fm-duration-lib.sh"
 cp "$ROOT/tests/git-config-helpers.sh" "$REPO/tests/git-config-helpers.sh"
@@ -41,6 +42,7 @@ chmod +x "$REPO/tests/fm-probe.test.sh"
 
 printf 'fm-probe.test.sh\n' >"$REPO/tests/manifests/families/standalone.tests"
 printf 'portable-serial\ttests/fm-probe.test.sh\t100\n' >"$REPO/tests/manifests/weight-hints.tsv"
+cp "$ROOT/tests/manifests/path-rules.tsv" "$REPO/tests/manifests/path-rules.tsv"
 
 gitc() { git -C "$REPO" -c user.name=fixture -c user.email=fixture@example.invalid "$@"; }
 gitc init -q -b main

@@ -382,6 +382,24 @@ test_changed_dependency_selection_and_unmapped_failure() {
   rm -f "$repo/src/unmapped.ts"
   listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD)
   [ -z "$listed" ] || fail "a retired unmapped source without consumers selected tests: $listed"
+
+  # A deleted unmapped bin/ module whose surviving code names nothing emits
+  # __unmapped__, falling back to the complete suite under --changed and
+  # skipping cleanly under --changed-mapped-only.
+  printf '\n' >>"$repo/bin/unmapped-source.sh"
+  git -C "$repo" add bin/unmapped-source.sh
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm unmapped-source-change
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid rm -q bin/unmapped-source.sh
+  (cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) >"$tmp/del-out" 2>"$tmp/del-err" \
+    || fail "a deleted unmapped bin module without consumers must fall back to the complete suite cleanly"
+  grep -Fxq tests/fm-backend-orca.test.sh "$tmp/del-out" \
+    || fail "a deleted unconsumed unmapped bin module did not select the complete suite"
+  grep -Fq 'no changed-test mapping for source path: bin/unmapped-source.sh' "$tmp/del-err" \
+    || fail "the complete-suite selection does not name the deleted unmapped bin module: $(cat "$tmp/del-err")"
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --changed-mapped-only --base HEAD) \
+    || fail "a deleted unconsumed unmapped bin module must stay clean under --changed-mapped-only"
+  [ -z "$listed" ] || fail "mapped-only selected tests for a deleted unconsumed bin module: $listed"
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm unmapped-source-deletion
   rm -rf "$tmp"
   pass "changed selection covers dependents, takes the complete suite for live unmapped source, and accepts retired unconsumed source"
 }

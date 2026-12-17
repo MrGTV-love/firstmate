@@ -51,7 +51,7 @@ If you have changed away from the firstmate home in an interactive shell, invoke
 | `fm-lab-home.sh`         | Mint disposable lab homes, manage isolated tmux socket directories, and stop a lab's tmux servers and owned processes at teardown or when its owner ends; teardown never stops a Herdr session through Herdr's session records, and reaps only what the reaper's ownership proof attributes to the lab, including a Herdr server provisioned from inside it |
 | `fm-live-lab.sh`         | Build and operate a disposable live supervision lab; see its header for usage and readiness contract |
 | `fm-herdr-ci-cleanup.sh` | Snapshot and tear down only job-owned `fm-lab-*` sessions in the Herdr CI lane       |
-| `fm-test-run.sh`         | Behavior-test runner: selection, portable lanes, bounded concurrency, budgets, coverage guard, timing/JSON; refuses to execute in the repository primary checkout when `FM_TASK_ID` marks a task worker |
+| `fm-test-run.sh`         | Behavior-test runner: selection from `tests/manifests/path-rules.tsv` and `tests/manifests/families/*.paths`, portable lanes, bounded concurrency, budgets, coverage guard, timing/JSON; refuses to execute in the repository primary checkout when `FM_TASK_ID` marks a task worker |
 | [`fm-test-fixed-waits.py`](../bin/fm-test-fixed-waits.py) | List and refuse fixed wall-clock bounds that decide a test's positive outcome; `fm-lint.sh` runs its check, and its header owns the patterns and annotations |
 | [`fm-test-reap-orphans.sh`](../bin/fm-test-reap-orphans.sh) | Reap processes provably owned by an ended lab or test run; its header owns the safety contract |
 | [`fm-scratch-legacy-reap.sh`](../bin/fm-scratch-legacy-reap.sh) | One-time removal of old unowned scratch entries from before `fm-scratch-lib.sh` in the directory named by the required `--tmpdir`; dry run unless `--apply` |
@@ -238,6 +238,7 @@ If you have changed away from the firstmate home in an interactive shell, invoke
 | `fm-voice-client.py`     | The laptop end of the spoken interface: capture, playback, and turn timing over SSH; audio devices unverified |
 | `fm_voice_frame.py`      | The wire format both machines share, copied to the laptop beside the client          |
 | `fm_voice_records.py`    | What a spoken answer may read, and the handover that queues real work                |
+| `fm_repo_inventory.py`   | Scan transitive Python AST imports, shell sources, and ESM references under `bin/` so `--changed` resolves internal modules automatically; curated overrides stay in `tests/manifests/path-rules.tsv` |
 
 ## Task-owned Docker teardown
 

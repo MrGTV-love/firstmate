@@ -1069,12 +1069,12 @@ for name, weight in zip("abcdef", [600, 500, 400, 300, 200, 100]):
     path = f"tests/{name}.test.sh"
     (root / path).write_text("#!/usr/bin/env bash\nexit 0\n")
     hints.append(f"{path}\t{weight}")
-runner = root / "bin/fm-lint.sh"
-text = runner.read_text()
-start = text.index("  cat <<'EOF'\n", text.index("fm_lint_partition_weight_hints() {")) + len("  cat <<'EOF'\n")
-end = text.index("\nEOF", start)
+manifests = root / "tests/manifests"
+manifests.mkdir(parents=True, exist_ok=True)
 # Include the runner, its resolver, and backend roots in the fixture's cost model.
-runner.write_text(text[:start] + "\n".join(hints + ["bin/fm-lint.sh\t1", "bin/fm-tools-lib.sh\t1", "bin/fm-tool.sh\t1", "bin/backends/noop.sh\t1"]) + text[end:])
+(manifests / "lint-weight-hints.tsv").write_text(
+    "\n".join(hints + ["bin/fm-lint.sh\t1", "bin/fm-tools-lib.sh\t1", "bin/fm-tool.sh\t1", "bin/backends/noop.sh\t1"]) + "\n"
+)
 PY
   : > "$tmp/union"
   for part in 1of3 2of3 3of3; do
