@@ -574,3 +574,53 @@ FIND_CALLS=$(wc -l < "$TMP_ROOT/find.log" | tr -d ' ')
 assert_not_contains "$(cat "$TMP_ROOT/find.log")" "fm-fleet-tasks" "the sweep entered unrelated fm-* clutter"
 assert_contains "$(cat "$TMP_ROOT/find.log")" "fm-test-run.clutter-run" "the sweep skipped a runner container"
 pass "the sweep never enters unrelated fm-* entries, so host clutter cannot set its cost"
+
+# Per-script startup sweeps in tests/lib.sh must skip proven-live sibling owners
+# (both top-level fm-test-owners and parallel fm-test-run.*/w*/tmp workers) and
+# dead shells already stamped .reaped, spawning zero find scans in steady state,
+# while still reaping newly killed shells once and deferring .reaped when an
+# active nested lab server remains running.
+STORM_TMP="$TMP_ROOT/storm-tmp"
+mkdir -p "$STORM_TMP/fm-test-owners" "$STORM_TMP/fm-test-run.live-par/w1/tmp/fm-test-owners"
+start_owner
+LIVE_SHELL_REC="$STORM_TMP/fm-test-owners/$OWNER.live01"
+LIVE_SHELL_ROOT="$STORM_TMP/fm-test-live-root.01"
+mkdir -p "$LIVE_SHELL_REC" "$LIVE_SHELL_ROOT/deep/a/b"
+printf '%s\n%s\n' "$OWNER" "$(fm_test_pid_identity "$OWNER")" > "$LIVE_SHELL_REC/.fm-test-fixture"
+printf '%s\n%s\n' "$OWNER" "$(fm_test_pid_identity "$OWNER")" > "$LIVE_SHELL_ROOT/.fm-test-fixture"
+printf '%s\n' "$LIVE_SHELL_ROOT" > "$LIVE_SHELL_REC/cleanup"
+
+PAR_LIVE_REC="$STORM_TMP/fm-test-run.live-par/w1/tmp/fm-test-owners/$OWNER.par01"
+PAR_LIVE_ROOT="$STORM_TMP/fm-test-run.live-par/w1/tmp/fm-test-par-live.01"
+mkdir -p "$PAR_LIVE_REC" "$PAR_LIVE_ROOT/deep/c/d"
+printf '%s\n%s\n' "$OWNER" "$(fm_test_pid_identity "$OWNER")" > "$PAR_LIVE_REC/.fm-test-fixture"
+printf '%s\n%s\n' "$OWNER" "$(fm_test_pid_identity "$OWNER")" > "$PAR_LIVE_ROOT/.fm-test-fixture"
+printf '%s\n' "$PAR_LIVE_ROOT" > "$PAR_LIVE_REC/cleanup"
+
+env TMPDIR="$STORM_TMP" FM_TEST_LIB="$ROOT/tests/lib.sh" FM_TEST_MODE=killed \
+  FM_TEST_PIDFILE="$TMP_ROOT/storm-killed.pid" FM_TEST_SKIP_ORPHAN_REAP=1 bash "$TMP_ROOT/child.sh" >/dev/null 2>&1
+wait_file "$TMP_ROOT/storm-killed.pid" || fail "storm killed test did not start its stub"
+STORM_KILLED_STUB=$(cat "$TMP_ROOT/storm-killed.pid")
+track "$STORM_KILLED_STUB" "$(cat "$TMP_ROOT/storm-killed.pid.identity")"
+alive "$STORM_KILLED_STUB" || fail "storm killed stub did not outlive its owner"
+
+# First startup reaps the newly killed shell's stub and stamps its record .reaped, without scanning live sibling roots.
+: > "$TMP_ROOT/find.log"
+# shellcheck disable=SC2016
+env PATH="$TMP_ROOT/find-shim:$PATH" FM_TEST_FIND_LOG="$TMP_ROOT/find.log" FM_TEST_REAL_FIND="$(command -v find)" \
+  TMPDIR="$STORM_TMP" FM_TEST_LIB="$ROOT/tests/lib.sh" FM_TEST_SKIP_ORPHAN_REAP=0 bash -c '. "$FM_TEST_LIB"' >/dev/null 2>&1
+wait_gone "$STORM_KILLED_STUB" || fail "first startup sweep did not reap newly killed stub"
+assert_not_contains "$(cat "$TMP_ROOT/find.log")" "fm-test-live-root" "startup sweep ran find on a live top-level sibling root"
+assert_not_contains "$(cat "$TMP_ROOT/find.log")" "fm-test-par-live" "startup sweep ran find on a live parallel runner root"
+KILLED_STAMP_COUNT=$(find "$STORM_TMP/fm-test-owners" -mindepth 2 -maxdepth 2 -name .reaped | wc -l | tr -d ' ')
+[ "$KILLED_STAMP_COUNT" -eq 1 ] || fail "expected 1 .reaped dead-shell stamp after first sweep, got $KILLED_STAMP_COUNT"
+
+# Second startup with only live siblings and already-.reaped dead shells spawns zero find processes during startup.
+: > "$TMP_ROOT/find.log"
+# shellcheck disable=SC2016
+env PATH="$TMP_ROOT/find-shim:$PATH" FM_TEST_FIND_LOG="$TMP_ROOT/find.log" FM_TEST_REAL_FIND="$(command -v find)" \
+  STORM_STARTUP_LOG="$TMP_ROOT/startup-find.log" TMPDIR="$STORM_TMP" FM_TEST_LIB="$ROOT/tests/lib.sh" FM_TEST_SKIP_ORPHAN_REAP=0 \
+  bash -c '. "$FM_TEST_LIB"; cp "$FM_TEST_FIND_LOG" "$STORM_STARTUP_LOG"' >/dev/null 2>&1
+FIND_CALLS=$(wc -l < "$TMP_ROOT/startup-find.log" | tr -d ' ')
+[ "$FIND_CALLS" -eq 0 ] || fail "steady-state startup sweep ran $FIND_CALLS find calls instead of 0: $(cat "$TMP_ROOT/startup-find.log")"
+pass "startup sweep skips live siblings and .reaped dead shells with zero steady-state find scans"
