@@ -239,8 +239,8 @@ da_seed_plan_policy_repo() {
   cp "$ROOT/CLAUDE.md" "$ROOT/AGENTS.md" "$dst/"
   [ ! -f "$ROOT/.no-mistakes.yaml" ] || cp "$ROOT/.no-mistakes.yaml" "$dst/"
   ln -s "../.agents/skills" "$dst/.claude/skills"
-  cp "$DA_PR_GATE" "$dst/ci/pr-gate.py"
-  cp "$ROOT/ci/tests/test_pr_gate.py" "$dst/ci/tests/test_pr_gate.py"
+  cp "$DA_PR_GATE" "$ROOT/ci/pr_gate_macos_smoke.py" "$dst/ci/"
+  cp "$ROOT/ci/tests/test_pr_gate.py" "$ROOT/ci/tests/test_pr_gate_macos_smoke.py" "$dst/ci/tests/"
   cp "$ROOT/bin/fm-fast-guards.sh" "$ROOT/bin/fm-pr-guards.sh" \
     "$ROOT/bin/fm-tool.sh" "$ROOT/bin/fm-tools.tsv" "$ROOT/bin/fm-tools-lib.sh" \
     "$ROOT/bin/fm-duration.py" \

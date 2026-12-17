@@ -19,6 +19,7 @@ import argparse
 import concurrent.futures
 import datetime
 import hashlib
+import importlib.util
 import json
 import math
 import os
@@ -54,15 +55,16 @@ CLASS_PRECEDENCE = {
 
 MAX_LINUX_SHARDS = 8
 MAX_MACOS_SHARDS = 8
-# Cap pull_request macOS shards at 4 (4 fixed + 8 Linux + 4 macOS = 16 <= 16 PR
-# jobs; small/medium PRs still pack 1-2 shards via MACOS_TARGET_WORKER_S=180.0).
-# Combined with the fixed contracts-macos job, one heavy PR can occupy all
-# 5 of 5 public macOS runner slots while contracts-macos runs (freeing 1 slot
-# once contracts-macos finishes), trading 5-of-5 peak single-PR occupancy against
-# deterministic 30m timeouts (~1984s -> ~992s est_s/shard on 44-45 units; wall
-# time stays bounded by the heaviest indivisible unit such as 600s
-# fm-captain-hold-cleanup until measured live on #729). merge_group keeps 8.
-PR_MAX_MACOS_SHARDS = 4
+def _load_smoke_module():
+    spec = importlib.util.spec_from_file_location("pr_gate_macos_smoke", str(Path(__file__).resolve().parent / "pr_gate_macos_smoke.py"))
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+_SMOKE = _load_smoke_module()
+PR_MAX_MACOS_SHARDS, PR_MACOS_SMOKE_BUDGET_S = _SMOKE.PR_MAX_MACOS_SHARDS, _SMOKE.PR_MACOS_SMOKE_BUDGET_S
+pack_pr_macos_smoke_shards, verify_macos_smoke_plan = _SMOKE.pack_pr_macos_smoke_shards, _SMOKE.verify_macos_smoke_plan
 LINUX_TARGET_WORKER_S = 420.0
 # weight-hints.tsv stores Linux durations; macOS Bash 3.2 runners execute ~2.3x slower.
 MACOS_TARGET_WORKER_S = 180.0
@@ -261,6 +263,7 @@ def resolve_git_identity(repo: Path, base_ref: Optional[str]) -> Dict[str, str]:
     parents = parts[1:] if len(parts) > 1 else []
 
     env_head = validate_expected_head(head_commit)
+    base_ref = _SMOKE.resolve_workflow_dispatch_base(repo, base_ref, parents, run_git)
     if len(parents) >= 2:
         is_merge_commit = "true"
         default_base = parents[0]
@@ -468,7 +471,7 @@ def select_changed_tests(
     all_tests: Optional[List[str]] = None
 
     for rel in changed_files:
-        if rel in (".github/workflows/pr-gate.yml", "ci/pr-gate.py"):
+        if rel in (".github/workflows/pr-gate.yml", "ci/pr-gate.py", "ci/pr_gate_macos_smoke.py"):
             canary = "tests/fm-ci-rerun.test.sh"
             if (repo / canary).is_file() and not is_live_only_test(canary):
                 selected.add(canary)
@@ -809,6 +812,7 @@ def build_plan(
     repo: Path, base_ref: Optional[str], include_worktree: bool
 ) -> Dict[str, Any]:
     merge_group = is_merge_group_event()
+    full_macos = merge_group or os.environ.get("GITHUB_EVENT_NAME", "").strip() == "workflow_dispatch"
     git_id = resolve_git_identity(repo, base_ref)
     changed_files = list_changed_files(repo, git_id["merge_base"], include_worktree)
     flags = compute_flags(changed_files)
@@ -823,9 +827,10 @@ def build_plan(
     )
     if flags["has_shell_or_py"]:
         macos_units = [u for u in changed_units if u.get("portable_macos", True)]
-        macos_cap = MAX_MACOS_SHARDS if merge_group else PR_MAX_MACOS_SHARDS
-        macos_shards = lpt_pack_shards(
-            macos_units, macos_cap, MACOS_TARGET_WORKER_S
+        macos_shards = (
+            lpt_pack_shards(macos_units, MAX_MACOS_SHARDS, MACOS_TARGET_WORKER_S)
+            if full_macos
+            else pack_pr_macos_smoke_shards(macos_units, changed_files, max_shards=PR_MAX_MACOS_SHARDS)
         )
     else:
         macos_shards = []
@@ -844,6 +849,7 @@ def build_plan(
         "changed_units": changed_units,
         "linux_shards": linux_shards,
         "macos_shards": macos_shards,
+        "macos_mode": "full" if full_macos else "smoke",
         "required_lanes": required_lanes,
     }
     check_merge_group_budget(repo, plan)
@@ -1210,7 +1216,8 @@ def run_plan_policy_checks(repo: Path, plan: Dict[str, Any]) -> List[Dict[str, A
                     ["bash", str(fg_helper), "--root", str(repo), "--base", merge_base, "--ci"],
                     repo,
                     "POLICY_REFUSAL",
-                    timeout_s=180,
+                    # measured: value=1800 date=2026-12-12 host=mac-studio-and-ci margin=3 samples=22 max=587.87 stopped=0 runaway=hung_plan_policy_fast_guards_subprocess
+                    timeout_s=1800,
                     fail_on_skip=True,
                     remediation="Fix fast-guards, partition, coverage, defaults, correct, sweep, or guard-lint failures",
                 )
@@ -2855,9 +2862,10 @@ def verify_plan_completeness(
         uid = str(unit.get("id", ""))
         if unit.get("portable_linux", True) and uid not in assigned_lin:
             return False, f"UNASSIGNED_LINUX_UNIT: {uid}"
-        if plan.get("flags", {}).get("has_shell_or_py") and unit.get("portable_macos", True):
-            if uid not in assigned_mac:
-                return False, f"UNASSIGNED_MACOS_UNIT: {uid}"
+        if (plan.get("macos_mode") or "full") != "smoke" and plan.get("flags", {}).get("has_shell_or_py") and unit.get("portable_macos", True) and uid not in assigned_mac:
+            return False, f"UNASSIGNED_MACOS_UNIT: {uid}"
+    if (plan.get("macos_mode") or "full") == "smoke":
+        return verify_macos_smoke_plan(plan, units, assigned_mac, max_shards=PR_MAX_MACOS_SHARDS, merge_group=is_merge_group_event() or os.environ.get("GITHUB_EVENT_NAME", "").strip() == "workflow_dispatch")
     return True, "ok"
 
 

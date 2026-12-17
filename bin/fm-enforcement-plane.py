@@ -87,6 +87,7 @@ FM_PROTECTED_FILES = frozenset({
     "bin/fm-merge-authority-lib.sh",
     "skills/define-done-and-grading/scripts/check_contract.py",
     "ci/pr-gate.py",
+    "ci/pr_gate_macos_smoke.py",
     "docs/cold-verifier-constitution.md",
     "docs/guards/registry.json",
     "docs/defaults/registry.json",
