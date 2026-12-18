@@ -377,7 +377,7 @@ for share, key, trips in (('0.05', 'duty.below-floor', True), ('0.2', 'duty.abov
     done = tmp / f'{key}.done'
     begun = time.monotonic()
     duty_run = subprocess.run([sys.executable, str(tenfold_clock), str(helper), 'run', key, '--', sys.executable, '-c', duty, share, '15', str(done)],
-                              env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='600'), cwd=workrepo, capture_output=True, text=True)
+                              env=dict(env, FM_DURATION_NO_PROGRESS_SECS='30' if trips else '60', FM_DURATION_ABSOLUTE_SECS='600'), cwd=workrepo, capture_output=True, text=True)
     duty_elapsed = time.monotonic() - begun
     if trips:
         assert duty_run.returncode == 124 and 'no_progress' in duty_run.stderr and not done.exists(), (key, duty_run.returncode, duty_run.stderr)
