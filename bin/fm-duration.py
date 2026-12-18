@@ -5721,15 +5721,44 @@ def git(*args):
     return subprocess.run(['git', '-C', str(ROOT), *args], capture_output=True, text=True, check=True).stdout
 
 
-def sources(base):
+def flagged_bin_sources():
+    """Tracked bin paths hidden from git diff by index flags."""
+    return [e[2:] for e in git('ls-files', '-v', '-z', '--', 'bin').split('\0') if len(e) > 2 and e[1] == ' ' and e[0] != 'H']
+
+
+def tracked_bin_symlinks():
+    """Tracked bin symlinks whose target edits git diff may not show."""
+    return [e.split('\t', 1)[1] for e in git('ls-files', '-s', '-z', '--', 'bin').split('\0') if e.startswith('120000 ') and '\t' in e]
+
+
+def changed_bin_sources(base):
+    """Changed, untracked, index-flagged, or symlinked legacy bin sources."""
+    diff = git('diff', '--name-only', '--no-renames', '-z', base, '--', 'bin')
+    untracked = git('ls-files', '--others', '-z', '--', 'bin')
+    paths = (*diff.split('\0'), *untracked.split('\0'), *flagged_bin_sources(), *tracked_bin_symlinks())
+    return sorted({p for p in paths if p and Path(p).suffix in ('.sh', '.py', '.js', '.ts', '.pl')})
+
+
+def sources(base, paths=None):
     process = None
     if base:
         process = subprocess.Popen(['git', '-C', str(ROOT), 'cat-file', '--batch'], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     try:
-        for path in sorted((ROOT / 'bin').rglob('*')):
+        if paths is None:
+            def _fail_walk(error):
+                raise error
+
+            found = []
+            for dirpath, dirnames, filenames in os.walk(ROOT / 'bin', onerror=_fail_walk):
+                dirnames.sort()
+                found.extend(Path(dirpath) / name for name in sorted(filenames))
+            candidates = sorted(found)
+        else:
+            candidates = [ROOT / path for path in paths]
+        for path in candidates:
             if not path.is_file() or path.suffix not in ('.sh', '.py', '.js', '.ts', '.pl'):
                 continue
-            relative = str(path.relative_to(ROOT))
+            relative = path.relative_to(ROOT).as_posix()
             previous = ''
             if process:
                 process.stdin.write((base + ':' + relative + '\n').encode())
@@ -5777,7 +5806,7 @@ def check_literals(base, report):
     base = git('rev-parse', '--verify', base + '^{commit}').strip()
     moved = moved_limits()
     failures = []
-    for relative, current, original in sources(base):
+    for relative, current, original in sources(base, changed_bin_sources(base)):
         previous = collections.Counter((statement, value) for _, statement, value, _ in literals(original))
         previous.update({(statement, value): count for (path, statement, value), count in moved.items() if path == relative})
         for line, statement, value, annotated in literals(current):
